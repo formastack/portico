@@ -124,6 +124,15 @@ the output of `meson compile -C build update-wayland-listeners` when that
 target is available. The [platform guide](../cross-platform.md#support-tiers)
 distinguishes native build, rendering and conformance evidence.
 
+Run `meson test -C build wayland_ime` with wayland-server installed to
+check session boundaries, selection updates, late replies and the 4,000-byte
+surrounding-text limit on a private protocol connection. For deployment,
+test the target compositor and input method together. Compose and commit
+in a long multilingual document. Change only the selection anchor, then
+move between two fields during composition. Verify that the new field
+receives only its own text. Check cancellation, undo and focus recovery.
+Record the input method and engine versions alongside the results.
+
 For a physical Vulkan device, pass the driver's manifest and select a
 compatible renderer for the private compositor. For example, on a system
 with an Intel ICD and a working EGL render node, run

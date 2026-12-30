@@ -105,27 +105,25 @@ struct wp_offer_mimes {
     bool gnome_copied_files; /* x-special/gnome-copied-files */
 };
 
+/* text-input-v3 limits the UTF-8 string in set_surrounding_text to 4000 bytes. */
+enum : uint32_t { WP_SURROUNDING_MAX = 4000 };
+
 typedef struct wp_ime_state {
     struct zwp_text_input_manager_v3 *manager;
     struct zwp_text_input_v3 *input;
     struct wl_surface *surface;
 
-    /* Per-widget IM ownership: the text input is enabled exactly while the
-     * window has keyboard focus AND a ui text widget is focused
-     * (re-evaluated once per frame after portico_ui_end — see wp_ime_update).
-     * `surr` is the last surrounding text reported to the compositor, so
-     * set_surrounding_text goes out only on content/cursor changes. */
-    bool active;
-    char *surr;
-    size_t surr_len;
-    uint32_t surr_cursor;
+    uint32_t serial, enabled_serial;
+    uint64_t field_id;
+    bool active, multiline, has_surrounding;
+    char surrounding[WP_SURROUNDING_MAX + 1];
+    uint32_t length, cursor, anchor;
     int32_t cursor_x, cursor_y, cursor_w, cursor_h;
     bool cursor_valid;
 
-    /* Pending IME state (double-buffered by text-input-v3 done event).
-     * commit is sized like portico_window_input.text_utf8: a full-sentence IME
-     * conversion must survive staging before the boundary-aware append
-     * clips it into the per-frame accumulator. */
+    /* Only done publishes a batch for the next input frame. */
+    uint64_t edit_field;
+    uint32_t delete_before, delete_after;
     struct {
         char commit[PORTICO_WINDOW_TEXT_MAX];
         char preedit[PORTICO_WINDOW_PREEDIT_MAX];

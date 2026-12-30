@@ -296,6 +296,12 @@ retains and releases them without touching the heap
   a strip the clip removes.
 - **IME composition** previews replacement of the current selection while
   surrounding text and selection offsets remain in committed UTF-8 bytes.
+  On Wayland, set a stable, distinct `field_id` for each editor and keep
+  `selection_anchor` equal to `cursor` for an empty selection. The window
+  sends at most 4,000 bytes around the selection to text-input-v3, rebasing
+  both endpoints. When the selection alone exceeds that limit, the session
+  omits surrounding text until the entire selection fits again. The editor
+  keeps its complete value. A change of field ends the previous session.
   Custom skins iterate `preedit_marks[0..preedit_mark_count)` in order during
   emission. Each `portico_ui_preedit_mark` (Rust `PreeditMark`) carries a
   scrolled `rect` and an `active_clause` flag. A logical range may occupy

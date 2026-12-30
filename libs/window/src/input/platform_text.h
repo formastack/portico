@@ -31,19 +31,6 @@ size_t portico_window_utf8_append(char *dst, size_t cap, const char *src, size_t
  * NUL), truncating on a code-point boundary when it does not fit. */
 void portico_window_utf8_copy(char *dst, size_t cap, const char *src);
 
-/* Compare-and-update "memento" for report-only-on-change protocols (e.g.
- * text-input-v3 set_surrounding_text): keeps a heap copy of the last
- * reported (text, cursor) in the out-params and returns true exactly when
- * (text, len, cursor) differs from it — meaning the caller should
- * re-report. On allocation failure the memento is left unchanged and true
- * is returned (report now, retry the copy next time). */
-bool portico_window_text_memento_update(char **saved, size_t *saved_len, uint32_t *saved_cursor,
-                                        const char *text, size_t len, uint32_t cursor);
-
-/* Forget the memento (frees the heap copy). Call when the reporting
- * session ends, so the next session re-reports even identical text. */
-void portico_window_text_memento_clear(char **saved, size_t *saved_len, uint32_t *saved_cursor);
-
 /* Is `cp` a code point the backends must deliver as COMMITTED TEXT
  * (portico_window_input.text_utf8)? False for control characters: the C0 range
  * (Return \r, Tab \t, Backspace \b, …) AND the DEL character 0x7f.

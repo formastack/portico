@@ -10,6 +10,9 @@
   Deliver drops only through the drop handler. Respect allowed source
   actions and report the negotiated result. Text targets accept copies.
   Rust receives the full staged text instead of a 1,023-byte prefix.
+- Keep long Wayland editor contexts within the text-input-v3 message limit.
+  Report both selection endpoints, restart composition when changing fields
+  and ignore late replies from the previous editor.
 - Keep Wayland clipboard and drag transfers within the window lifetime.
   Reject incomplete reads and cancel pending transfers during teardown.
   Clear pending broken-pipe signals before transfer workers exit.
