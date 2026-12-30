@@ -3,7 +3,7 @@
 These applications use Portico's window, UI and app libraries with
 Optics graphics and text. For smaller examples, see the
 [starters](../getting_started/)
-([ADR-0171](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0171-curated-examples-taxonomy-and-showcase-design-system.md)).
+([ADR-0171](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0171-curated-examples-taxonomy-and-showcase-design-system.md)).
 For the Android NativeActivity host example, see
 [`examples/android/`](../android/) and the
 [Android guide](../../docs/how-to/run-on-android.md).

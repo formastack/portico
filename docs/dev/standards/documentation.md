@@ -69,7 +69,7 @@ replacement, mark the earlier record `superseded` and link the direct
 successor in its status line. Preserve each identifier, path and original
 date. Repair links and metadata without rewriting settled decisions.
 
-Starting with [ADR-0216](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0216-project-governance-and-engineering-standards.md),
+Starting with [ADR-0216](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0216-project-governance-and-engineering-standards.md),
 every decided record must include a `Decider` and a dated `Decision record`
 or review link. Leave these pending on drafts. Retain the original
 attribution of older decisions.

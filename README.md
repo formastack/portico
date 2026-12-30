@@ -19,7 +19,7 @@ Windows and NativeActivity on Android.
 | Widgets in an existing host | [portico-ui](libs/ui/include/portico/ui.h) | optics-gfx and optics-text |
 | A window, renderer and widgets together | [`portico_app_run`](libs/app/include/portico/app.h) | portico-render and portico-ui |
 
-[Optics](https://github.com/ming2k/optics) is the sibling graphics SDK.
+[Optics](https://github.com/formastack/optics) is the sibling graphics SDK.
 Portico owns the native window, event loop and frame schedule. Its optional
 render adapter connects them to Optics, which owns GPU resources,
 swapchains and submission. The application chooses navigation, data
@@ -50,8 +50,8 @@ With the Linux [prerequisites](docs/dev/guides/setup.md) installed, clone
 the two repositories into the same parent directory and build Optics first.
 
 ```sh
-git clone https://github.com/ming2k/optics.git
-git clone https://github.com/ming2k/portico.git
+git clone https://github.com/formastack/optics.git
+git clone https://github.com/formastack/portico.git
 cd portico
 meson setup ../optics/build ../optics
 meson compile -C ../optics/build

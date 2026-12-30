@@ -175,29 +175,29 @@ retains and releases them without touching the heap
   adjoining families to `optics_text_spacing` or `Text::spacing`. Include the
   line prefix for script context. The result is in logical pixels. Paragraph
   layout already accounts for span boundaries.
-- **Custom font families and fallback chains** ([ADR-0208](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0208-custom-font-family-registration.md),
-  [ADR-0228](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0228-custom-font-fallback-chains-and-unregistration.md)):
+- **Custom font families and fallback chains** ([ADR-0208](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0208-custom-font-family-registration.md),
+  [ADR-0228](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0228-custom-font-fallback-chains-and-unregistration.md)):
   `optics_text_register_font_family` / `optics_text_unregister_font_family` and
   `portico_ui_register_font_family` / `portico_ui_unregister_font_family` register
   generational custom families from caller-supplied font bytes with ordered
   fallback chains (pointing to built-in generics or another live custom family).
   Rust: `Text::register_font_family`, `Ui::register_font_family`,
   `unregister_font_family`.
-- **Unified single-tree tooltips and placement physics** ([ADR-0229](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0229-unified-single-tree-tooltips-and-placement-physics.md)):
+- **Unified single-tree tooltips and placement physics** ([ADR-0229](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0229-unified-single-tree-tooltips-and-placement-physics.md)):
   `portico_ui_box.tooltip` populates `semantics.description` when unset and
   waits for 500 ms of continuous hover on the same widget before displaying
   a hint. The pointer at reveal supplies a fixed anchor, offset 12 logical
   pixels right and 18 down. Input-driven hosts should keep building while
   `portico_ui_anim_pending` holds. Waiting alone causes no repaint.
   Explicit `PlaceOpts::tooltip(rect)` overlays retain caller-controlled
-  timing and rectangle placement. See [ADR-0233](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0233-pointer-tooltip-dwell.md).
+  timing and rectangle placement. See [ADR-0233](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0233-pointer-tooltip-dwell.md).
   The automatic hint appears at `portico_ui_end` as a pinned `PORTICO_UI_BAND_TOOLTIP` container
   (promoting above higher owner bands such as `PORTICO_UI_BAND_NOTIFY`), with
   automatic wrapping, vertical flip on bottom overflow, and viewport margin
   clamping. `PORTICO_UI_PLACE_TOOLTIP` and `PORTICO_UI_PLACE_BACKDROP` resolve in
   the placement solver, and `BAND_TOOLTIP` / `PLACE_TOOLTIP` default to
   hit-transparent unless `interactive = true`. Rust: `PlaceOpts::tooltip`.
-- **Pointer modality and direct touch scroll** ([ADR-0230](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0230-touch-modality-scroll-physics-and-android-host-integration.md)):
+- **Pointer modality and direct touch scroll** ([ADR-0230](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0230-touch-modality-scroll-physics-and-android-host-integration.md)):
   `portico_window_pointer_kind` / `portico_ui_pointer_kind` (`MOUSE`, `TOUCH`,
   `PEN`; Rust `PointerKind`) lets widgets suppress hover visuals, hover
   feedback, link-span hover cursors, and hover tooltips on touch input while

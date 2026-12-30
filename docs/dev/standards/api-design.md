@@ -10,7 +10,7 @@ configuration in a single `const portico_<mod>_<item>_opts *` or `_desc *`.
 - Keep scalar accessors and lifecycle operations positional.
 - Pure math and geometry kernels, including path verbs, keep operands
   positional and are exempt from the parameter limit under
-  [ADR-0166](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0166-one-way-library-graph-and-enforced-invariants.md).
+  [ADR-0166](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0166-one-way-library-graph-and-enforced-invariants.md).
 
 Express variants through fields such as `variant` or `axis`. Avoid suffixes
 such as `_ex`, `_wrapped`, `_sized` and `_primary`. Pass item configuration

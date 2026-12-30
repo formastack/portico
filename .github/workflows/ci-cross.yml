@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: ming2k/optics
+          repository: formastack/optics
           ref: ${{ vars.OPTICS_REF || 'main' }}
           path: optics
           persist-credentials: false

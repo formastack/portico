@@ -133,7 +133,7 @@ a reduced-motion toggle frame five pages:
 | `1` | Typography | Shaped Latin, CJK, and BiDi lines; Sans/Serif/Mono switching re-shapes without clipping ascenders or descenders. |
 | `2` | Controls | Button variants, checkboxes, segmented density, sliders; text field caret, selection, and clipboard round-trip. |
 | `3` | Layout & Data | Closable tab strip, responsive 3-column grid, tree view, sortable/resizable data grid. |
-| `4` | Overlays & DnD | Anchored popup menu near a window edge, modal backdrop that blocks the controls underneath, drag source dropped into the target below (per-backend support: [ADR-0086](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0086-cross-platform-drag-and-drop-subsystem.md)). |
+| `4` | Overlays & DnD | Anchored popup menu near a window edge, modal backdrop that blocks the controls underneath, drag source dropped into the target below (per-backend support: [ADR-0086](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0086-cross-platform-drag-and-drop-subsystem.md)). |
 | `5` | Motion | Closed-form spring playground (`<portico/ui/motion.h>`); toggle reduced motion and confirm the response snaps. |
 
 `Esc` exits.

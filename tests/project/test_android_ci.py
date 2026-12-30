@@ -103,7 +103,7 @@ class AndroidDeviceCI(unittest.TestCase):
             self.assertNotIn("if", step)
         for name, checkout in (("optics", optics), ("portico", portico)):
             self.assertEqual(checkout["uses"], "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")
-            self.assertEqual(checkout["with"], {"repository": "ming2k/" + name, "ref": "main",
+            self.assertEqual(checkout["with"], {"repository": "formastack/" + name, "ref": "main",
                                                 "path": name, "persist-credentials": "false"})
         self.assertEqual(revision["id"], "optics")
         self.assertEqual(revision["run"].splitlines(),

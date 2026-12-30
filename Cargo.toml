@@ -8,7 +8,7 @@ exclude = ["crates/portico-render-sys", "crates/portico-app", "crates/portico-ap
 version = "0.0.138"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/ming2k/portico"
+repository = "https://github.com/formastack/portico"
 rust-version = "1.85"
 
 [workspace.dependencies]

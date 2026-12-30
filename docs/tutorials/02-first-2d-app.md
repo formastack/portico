@@ -58,7 +58,7 @@ frame with `optics_gfx_arena_reset`, build an `optics_gfx_path` with
 `optics_gfx_path_create` (`[[nodiscard]]`), wrap it via
 `optics_gfx_geom_path` (with `width = 0.0f` for a fill), and pass it to
 `optics_gfx_encoder_draw_geometry`.
-See [ADR-0001](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0001-project-foundations.md) for the value-vs-handle
+See [ADR-0001](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0001-project-foundations.md) for the value-vs-handle
 split.
 
 ## Step 4 — Animate with the Transform Stack
@@ -117,6 +117,6 @@ static portico_window_event_disposition on_event(portico_window_event *ev, void 
 
 | Want to... | Read |
 |---|---|
-| Drive `optics_gfx_device`, `optics_gfx_surface`, and `optics_gfx_canvas` directly | [How to record and present a frame](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/how-to/record-and-present-a-frame.md) |
-| Render headless without a window | [How to render offscreen](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/how-to/render-offscreen.md) |
-| See every canvas & encoder method | [`libs/gfx/include/optics/gfx/canvas.h`](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/libs/gfx/include/optics/gfx/canvas.h) |
+| Drive `optics_gfx_device`, `optics_gfx_surface`, and `optics_gfx_canvas` directly | [How to record and present a frame](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/how-to/record-and-present-a-frame.md) |
+| Render headless without a window | [How to render offscreen](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/how-to/render-offscreen.md) |
+| See every canvas & encoder method | [`libs/gfx/include/optics/gfx/canvas.h`](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/libs/gfx/include/optics/gfx/canvas.h) |

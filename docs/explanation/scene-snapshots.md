@@ -78,7 +78,7 @@ must uphold Canvas state, target exclusivity and device requirements.
 
 Frame-scoped node opacity (`portico_ui_set_opacity`) is modulated directly into each
 node's compiled draw commands by scaling the straight sRGB alpha byte
-([ADR-0109](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0109-premultiplied-command-opacity-scissor-bounded-layers-and-glyph-run-batching.md),
-[ADR-0211](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0211-straight-srgb-color-contract-and-linear-premultiplication.md)),
+([ADR-0109](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0109-premultiplied-command-opacity-scissor-bounded-layers-and-glyph-run-batching.md),
+[ADR-0211](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0211-straight-srgb-color-contract-and-linear-premultiplication.md)),
 so animated panel and HUD fades execute inside the single active Canvas pass
 without spawning per-node offscreen render passes.

@@ -8,7 +8,7 @@ storage availability.
 Use the [NativeActivity example](../../examples/android/main.c) to run
 Canvas alone or the full C stack on an arm64-v8a phone. The example targets
 Android API 36 and requires API 33 or later. Check the
-[Vulkan device requirements](https://github.com/ming2k/optics/blob/main/docs/explanation/vulkan-backend.md#device-selection)
+[Vulkan device requirements](https://github.com/formastack/optics/blob/main/docs/explanation/vulkan-backend.md#device-selection)
 before assuming a phone will work. In particular, a Vulkan 1.3 driver with
 only 128 bytes of push constants cannot run the current shaders.
 
@@ -362,7 +362,7 @@ signing process when [packaging with Gradle](#reuse-the-android-host-in-gradle).
 
 ## Integrate the C libraries
 
-The [Optics cross file generator](https://github.com/ming2k/optics/blob/main/tools/android/cross.py)
+The [Optics cross file generator](https://github.com/formastack/optics/blob/main/tools/android/cross.py)
 accepts `--ndk /path/to/ndk` and `--api 35`. For a Canvas-only host using
 Portico's event loop, configure both projects with the same cross file.
 
@@ -423,7 +423,7 @@ With a custom window loop, create the device once with
 `optics_gfx_surface_native_desc` of that kind to the surface descriptor.
 Pass a live `ANativeWindow *` in `handle_a` and leave `handle_b` null.
 Create a canvas for that surface. Follow the
-[frame lifecycle](https://github.com/ming2k/optics/blob/main/docs/how-to/record-and-present-a-frame.md) and handle both acquire
+[frame lifecycle](https://github.com/formastack/optics/blob/main/docs/how-to/record-and-present-a-frame.md) and handle both acquire
 and present results.
 
 | Event or result | Action |
@@ -446,7 +446,7 @@ The native host supports touch, hardware keys and text clipboard requests.
 Touch contacts carry `PORTICO_WINDOW_POINTER_TOUCH` / `PORTICO_UI_POINTER_TOUCH`
 modality so widgets suppress desktop hover and hover tooltips, and
 `portico_ui_scroll_begin` supports direct touch drag and momentum fling
-([ADR-0230](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0230-touch-modality-scroll-physics-and-android-host-integration.md)).
+([ADR-0230](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0230-touch-modality-scroll-physics-and-android-host-integration.md)).
 `portico_window_a11y_prefs_query()` reads Android `Configuration.fontScale`,
 `Settings.Global.animator_duration_scale`, and
 `Settings.Secure.high_text_contrast_enabled`.
@@ -464,6 +464,6 @@ restore system navigation. Repeating the same choice each frame is safe.
 The bridge discards callbacks from earlier registrations after pause or
 focus loss. Stock NativeActivity omits this bridge, the Java editor and
 the virtual node provider.
-See [ADR-0225](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0225-android-native-vulkan.md) and
-[ADR-0230](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0230-touch-modality-scroll-physics-and-android-host-integration.md)
+See [ADR-0225](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0225-android-native-vulkan.md) and
+[ADR-0230](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0230-touch-modality-scroll-physics-and-android-host-integration.md)
 for the boundaries.

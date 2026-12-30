@@ -1,6 +1,6 @@
 # How to run and explore interactive examples
 
-Portico organizes its desktop examples into two curated tiers ([ADR-0171](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0171-curated-examples-taxonomy-and-showcase-design-system.md)), alongside an experimental Android host:
+Portico organizes its desktop examples into two curated tiers ([ADR-0171](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0171-curated-examples-taxonomy-and-showcase-design-system.md)), alongside an experimental Android host:
 
 - **`examples/getting_started/`** — minimal, single-concept starters for learning each architectural path.
 - **`examples/showcase/`** — flagship desktop UI applications sharing a unified design system (`examples/showcase/common/design.h`).

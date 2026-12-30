@@ -5,7 +5,7 @@
 This charter binds everyone who makes, reviews or implements decisions
 for Portico. It defines who may decide, what must be recorded and where
 each rule belongs. Its policy follows the original Optics charter in
-[ADR-0216](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0216-project-governance-and-engineering-standards.md).
+[ADR-0216](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0216-project-governance-and-engineering-standards.md).
 
 ## Authority
 

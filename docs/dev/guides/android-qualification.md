@@ -15,7 +15,7 @@ physical devices to verify audible output and controller hotplug. The platform r
 | Window or input | Run the desktop service and recovery tests. Exercise the real Activity on a device for changes involving Java, JNI or the looper. |
 | Vulkan | Run the desktop Vulkan suite and the Android native suite. Compare the same pixels and shaders on the intended drivers. |
 | Build, SDK or package | Run the Python tooling tests and the [hosted Android job](../../../.github/workflows/ci.yml). Inspect the staged SDK and final APKs. |
-| Candidate revision | Run the complete device procedure below on each target. Complete [release qualification](https://github.com/ming2k/optics/blob/main/docs/dev/guides/release.md#android-device-qualification) separately. |
+| Candidate revision | Run the complete device procedure below on each target. Complete [release qualification](https://github.com/formastack/optics/blob/main/docs/dev/guides/release.md#android-device-qualification) separately. |
 
 ## Check changes without a phone
 
@@ -141,7 +141,7 @@ invocation. A previous report cannot satisfy a failed retry.
 ## Provision a dedicated runner
 
 Use a separate **private** controller repository. The public repository
-must have no access to the runner. Read [ADR-0226](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0226-android-device-qualification.md)
+must have no access to the runner. Read [ADR-0226](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0226-android-device-qualification.md)
 and [GitHub's security guide](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)
 before granting USB access.
 
@@ -264,5 +264,5 @@ Keep the raw report, approved budget and baseline revision together.
 Run a manual `nightly` first. Then set the **controller** variable
 `OPTICS_ANDROID_DEVICE_NIGHTLY=true` for the daily 18:17 UTC schedule
 (02:17 Singapore time the next day). Unset it to stop scheduling hardware
-work. The separate [release check](https://github.com/ming2k/optics/blob/main/docs/dev/guides/release.md#enable-the-android-release-check)
+work. The separate [release check](https://github.com/formastack/optics/blob/main/docs/dev/guides/release.md#enable-the-android-release-check)
 remains off until explicitly configured in the source repository.

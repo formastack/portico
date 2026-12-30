@@ -1,7 +1,7 @@
 # Application architecture
 
 Portico is a cross-platform framework for native applications.
-[Optics](https://github.com/ming2k/optics) provides graphics infrastructure
+[Optics](https://github.com/formastack/optics) provides graphics infrastructure
 for interactive software. A game can use Portico for controllers and audio
 while keeping its own renderer. A document editor can use the same platform
 services with Portico's window, widgets and Optics integration.
@@ -133,7 +133,7 @@ presentation worker.
 
 Leave frame submission and presentation to the adapter. Applications
 that own the entire graphics loop can instead follow the Optics guide to
-[recording and presenting a frame](https://github.com/ming2k/optics/blob/main/docs/how-to/record-and-present-a-frame.md),
+[recording and presenting a frame](https://github.com/formastack/optics/blob/main/docs/how-to/record-and-present-a-frame.md),
 including depth attachments and surface recovery.
 
 ## Ownership of view state
@@ -193,4 +193,4 @@ scope's models itself. There is no later `nav_end` to report them.
 
 - [Portico as a sibling native application framework](../adr/0001-native-application-framework.md)
 - [Renderer-independent native services and presentation](../adr/0002-renderer-independent-platform.md)
-- [Widget state destructors and reachable routes](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0198-retained-state-destructors-and-reachable-routes.md)
+- [Widget state destructors and reachable routes](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0198-retained-state-destructors-and-reachable-routes.md)

@@ -1,6 +1,6 @@
 # Inspect and Debug a UI
 
-Portico ships an in-process runtime DevTools instrument (`<portico/ui/devtools.h>`) built on top of a permanent public introspection ABI (`<portico/ui.h>`), specified in [ADR-0195](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0195-runtime-devtools-architecture-and-gating.md).
+Portico ships an in-process runtime DevTools instrument (`<portico/ui/devtools.h>`) built on top of a permanent public introspection ABI (`<portico/ui.h>`), specified in [ADR-0195](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0195-runtime-devtools-architecture-and-gating.md).
 
 - **Compile-time gated**: governed by Meson's `-Ddevtools=auto|enabled|disabled` option (`auto` enables DevTools in debug builds and compiles them out completely in release builds).
 - **Dockable & resizable**: defaults to **Right** dock (reserving viewport space so DevTools never occludes the application), with one-click switching to **Bottom** (side-by-side split) or **Float** (overlay with drop shadow) and interactive edge dragging.

@@ -25,14 +25,14 @@ when placing a new capability.
   and `ui`. The application shell combines those libraries. The host
   provides application directories and lifecycle events. The application
   owns persistence formats, migrations, navigation and background policy.
-- Preserve the [one-way graph](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0166-one-way-library-graph-and-enforced-invariants.md).
+- Preserve the [one-way graph](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0166-one-way-library-graph-and-enforced-invariants.md).
   Only `app` connects `ui` to the window loop through `render`. Keep
   `window` and `ui` free of each other's headers. A new dependency edge
   requires an ADR.
-- Follow [library naming](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0170-semantic-module-naming-and-optics-namespace.md).
+- Follow [library naming](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0170-semantic-module-naming-and-optics-namespace.md).
   Each `libs/<mod>/` installs headers under `include/portico/`, exports
   `portico_<mod>_` symbols and publishes `portico-<mod>` crates.
-- Keep the [core independent of asset formats and branded materials](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0174-pure-graphics-ui-core-retire-format-parsers-3d-and-materials.md).
+- Keep the [core independent of asset formats and branded materials](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0174-pure-graphics-ui-core-retire-format-parsers-3d-and-materials.md).
   Callers decode documents and images before passing graphics primitives
   to the library.
 - Review whether callers can already compose a proposed operation.
@@ -60,12 +60,12 @@ The [presenter](../../../libs/window/include/portico/window/presentation.h)
 owns its published frame data. The Optics adapter releases its graphics
 surface before the window backend releases the native handles.
 
-Route swapchain damage through the [gfx frame ledger](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0205-window-presenters-record-damage-in-the-gfx-ledger.md).
-The [Wayland cursor backend](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0217-wayland-cursor-surface-damage.md)
+Route swapchain damage through the [gfx frame ledger](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0205-window-presenters-record-damage-in-the-gfx-ledger.md).
+The [Wayland cursor backend](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0217-wayland-cursor-surface-damage.md)
 owns its separate shared-memory surfaces. The purity check enforces the
 call sites and private compositor tests verify the target objects.
 
-Keep [configured window state](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0218-configured-window-frame-ownership.md)
+Keep [configured window state](https://github.com/formastack/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0218-configured-window-frame-ownership.md)
 in `window`. The application chooses control layout and hit testing from
 the applied snapshot. A static platform capability cannot tell a host
 who owns the current window frame.

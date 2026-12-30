@@ -147,7 +147,7 @@ dependencies = [
 [[package]]
 name = "optics-build"
 version = "0.0.137"
-source = "git+https://github.com/ming2k/optics?rev=0ede9c92d057a0febbeb144db760c295edf9daa8#0ede9c92d057a0febbeb144db760c295edf9daa8"
+source = "git+https://github.com/formastack/optics?rev=a6f3f675f163fd76c69a682648ef09d9bbb3a559#a6f3f675f163fd76c69a682648ef09d9bbb3a559"
 dependencies = [
  "bindgen",
  "pkg-config",
@@ -156,7 +156,7 @@ dependencies = [
 [[package]]
 name = "optics-gfx"
 version = "0.0.137"
-source = "git+https://github.com/ming2k/optics?rev=0ede9c92d057a0febbeb144db760c295edf9daa8#0ede9c92d057a0febbeb144db760c295edf9daa8"
+source = "git+https://github.com/formastack/optics?rev=a6f3f675f163fd76c69a682648ef09d9bbb3a559#a6f3f675f163fd76c69a682648ef09d9bbb3a559"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
@@ -165,7 +165,7 @@ dependencies = [
 [[package]]
 name = "optics-gfx-sys"
 version = "0.0.137"
-source = "git+https://github.com/ming2k/optics?rev=0ede9c92d057a0febbeb144db760c295edf9daa8#0ede9c92d057a0febbeb144db760c295edf9daa8"
+source = "git+https://github.com/formastack/optics?rev=a6f3f675f163fd76c69a682648ef09d9bbb3a559#a6f3f675f163fd76c69a682648ef09d9bbb3a559"
 dependencies = [
  "optics-build",
 ]
