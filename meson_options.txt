@@ -1,0 +1,5 @@
+option('ui', type : 'boolean', value : true, description : 'Build UI and application shell with optics-text')
+option('devtools', type : 'feature', value : 'auto', description : 'Enable in-process UI developer tools (auto in debug builds)')
+option('examples', type : 'boolean', value : false, description : 'Build native application examples')
+option('tests', type : 'boolean', value : false, description : 'Build Portico tests')
+option('fuzz', type : 'boolean', value : false, description : 'Build native fuzzing harnesses')

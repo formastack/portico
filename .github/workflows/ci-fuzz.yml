@@ -1,0 +1,118 @@
+name: ci-fuzz
+
+# Fuzzing gate. Two modes:
+#
+#   * PR smoke (pull_request): builds the harnesses with libFuzzer
+#     (clang + -fsanitize=fuzzer,address), replays the committed seed
+#     corpus through the real fuzzing engine, and runs a short bounded
+#     campaign per target so a fresh crash is caught within minutes of
+#     landing, not days later.
+#
+#   * Daily long-run (schedule): the same targets for 5 minutes each
+#     with -fork=1 to parallelise across cores. Crashes are uploaded as
+#     workflow artifacts; a crashing input found here must be
+#     minimised and committed back into the seed corpus as a
+#     regression test.
+#
+# tests/support probes for the libFuzzer runtime. Only an engine-linked
+# executable registers the corpus test required below.
+
+on:
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  libfuzzer:
+    name: libFuzzer (fuzz_${{ matrix.name }}, clang)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {module: ui, name: ui_store}
+          - {module: ui, name: ui_store_model}
+    defaults:
+      run:
+        working-directory: portico
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portico
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ming2k/optics
+          ref: ${{ vars.OPTICS_REF || 'main' }}
+          path: optics
+          persist-credentials: false
+
+      - name: Prepare the native toolchain
+        run: bash tools/ci/setup-linux.sh clang-19
+
+      - name: Configure (libFuzzer + ASan)
+        run: |
+          meson setup ../optics/build ../optics --buildtype=debugoptimized -Db_sanitize=address -Db_lundef=false
+          meson compile -C ../optics/build
+          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=debugoptimized -Db_sanitize=address -Db_lundef=false -Dfuzz=true -Dtests=true
+
+      - name: Build and replay the committed corpus with libFuzzer
+        run: meson test -C build --suite fuzz --print-errorlogs "fuzz_${{ matrix.name }}_corpus"
+
+      - name: Bounded fuzz campaign
+        id: campaign
+        run: |
+          set -e
+          # PR smoke: 60s. Daily run: 300s (5 min) per target.
+          runs_per_target=60
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            runs_per_target=300
+          fi
+          mkdir -p /tmp/fuzz-corpus /tmp/fuzz-artifacts
+          dir="libs/${{ matrix.module }}/tests/fuzz"
+          # -fork=1 parallelises across cores; -ignore_crashes=0 makes any
+          # finding fail the job immediately.
+          ASAN_OPTIONS=abort_on_error=1:detect_leaks=1 \
+          LSAN_OPTIONS=suppressions=$PWD/tools/config/lsan.supp \
+            timeout 600 "./build/$dir/fuzz_${{ matrix.name }}" \
+              -fork=1 -ignore_crashes=0 \
+              -max_total_time=$runs_per_target \
+              -rss_limit_mb=2560 \
+              -artifact_prefix=/tmp/fuzz-artifacts/ \
+              /tmp/fuzz-corpus "$dir/corpus/${{ matrix.name }}"
+
+      # Corpus feedback loop (daily runs only): the campaign's explored
+      # corpus — every input that reached new coverage — is uploaded as
+      # an artifact so the next maintainer action can fold it back into
+      # the committed seeds (libs/*/tests/fuzz/corpus/*). Without this, every
+      # cron run re-explores from the same starting set. Fold manually:
+      # download the artifact, run each file through the standalone
+      # driver (meson test --suite fuzz), dedupe by coverage if large,
+      # and commit the survivors as a "fuzz corpus refresh" commit.
+      - name: Upload explored corpus (daily)
+        if: github.event_name == 'schedule'
+        uses: actions/upload-artifact@v4
+        with:
+          name: explored-corpus-fuzz_${{ matrix.name }}
+          path: /tmp/fuzz-corpus/
+          if-no-files-found: ignore
+
+      - name: Upload crash artifacts
+        if: failure() && steps.campaign.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: crashes-fuzz_${{ matrix.name }}
+          path: /tmp/fuzz-artifacts/
+          if-no-files-found: ignore

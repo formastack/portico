@@ -1,0 +1,10 @@
+[package]
+workspace = "../.."
+name = "portico-platform"
+description = "Application directories independent of the Portico window and UI runtimes"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true

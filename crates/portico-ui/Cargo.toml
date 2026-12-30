@@ -1,0 +1,24 @@
+[package]
+workspace = "../.."
+name = "portico-ui"
+description = "Safe idiomatic Rust bindings to ui, the Portico immediate-mode UI toolkit"
+publish = false
+links = "portico_ui_rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+portico-ui-sys = { workspace = true }
+optics-gfx = { workspace = true }
+
+[build-dependencies]
+optics-build = { workspace = true }
+
+[features]
+# Force a static link of the Portico and Optics archives; the default links the shared
+# objects. OPTICS_STATIC /
+# OPTICS_DYNAMIC in the environment override it.
+static = ["portico-ui-sys/static", "optics-gfx/static"]

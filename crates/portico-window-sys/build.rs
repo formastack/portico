@@ -1,0 +1,33 @@
+//! Build script for `portico-window-sys`.
+
+use optics_build::{SysLibConfig, probe_and_link, write_bindings};
+
+fn main() {
+    let probed = probe_and_link(&SysLibConfig {
+        pkg_name: "portico-window",
+        env_prefix: "PORTICO_WINDOW",
+        dep_env_prefixes: &["OPTICS_GFX"],
+        include_libs: &["window"],
+        extra_pkg_config_includes: &[],
+    });
+
+    let bindings = probed
+        .bindgen_builder()
+        // Only bindgen portico_window_* types and functions. optics_gfx_* types are bound by
+        // optics-gfx-sys and re-exported below so one Rust definition exists.
+        .allowlist_function("portico_window_.*")
+        .allowlist_type("portico_window_.*")
+        .allowlist_var("PORTICO_WINDOW_.*")
+        .blocklist_type("optics_gfx_.*")
+        .blocklist_function("optics_gfx_.*")
+        .blocklist_var("OPTICS_GFX_.*")
+        .raw_line(
+            "pub use optics_gfx_sys::{optics_gfx_canvas, optics_gfx_color, optics_gfx_device, optics_gfx_encoder, \
+             optics_gfx_frame, optics_gfx_point, optics_gfx_rect, optics_gfx_result};",
+        )
+        .layout_tests(true)
+        .generate()
+        .expect("bindgen failed to generate window bindings");
+
+    write_bindings(&bindings);
+}

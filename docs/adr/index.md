@@ -1,0 +1,13 @@
+# Portico decisions
+
+Portico begins with the application framework extracted from
+[Optics](https://github.com/ming2k/optics/tree/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr).
+Identifiers in inherited source comments refer to that historical register.
+New Portico decisions are recorded here. Follow the
+[decision process](../governance.md#decisions) and [record format](template.md).
+
+## Records
+
+| # | Decision | Status | Amended by |
+|---|---|---|---|
+| 0001 | [Portico as a sibling native application framework](0001-native-application-framework.md) | Accepted |  |

@@ -1,0 +1,125 @@
+# Use Portico from a Rust Project
+
+Keep the two source trees as siblings. Portico's Cargo workspace resolves
+its Optics dependencies by path. The application in this example lives
+alongside both trees.
+
+```text
+projects/
+  optics/
+  portico/
+  hello/
+```
+
+## 1. Install the prerequisites
+
+Install Rust 1.85 or newer, libclang for bindgen, pkg-config and the
+[native build dependencies](../tutorials/01-getting-started.md). Set
+`LIBCLANG_PATH` to libclang's directory if the build script cannot find it.
+Use the Optics version pinned in [Cargo.toml](../../Cargo.toml).
+
+## 2. Build the native libraries
+
+From `projects/`, build Optics first so Meson can discover its packages.
+Keep the default text configuration for UI applications.
+
+```sh
+meson setup optics/build optics
+meson compile -C optics/build
+export OPTICS_BUILD_DIR="$PWD/optics/build"
+export PKG_CONFIG_PATH="$OPTICS_BUILD_DIR/meson-uninstalled${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+meson setup portico/build portico
+meson compile -C portico/build
+export PORTICO_BUILD_DIR="$PWD/portico/build"
+```
+
+If you have complete checkouts with no existing builds or preinstalled
+packages, you can skip this step. The Cargo build scripts will compile
+both projects into separate caches.
+
+## 3. Add the dependency
+
+Run `cargo new hello` from `projects/`. In `hello/Cargo.toml`, add this line
+under `[dependencies]`.
+
+```toml
+portico-app = { path = "../portico/crates/portico-app", features = ["static"] }
+```
+
+Use the re-exported `portico_app::{ui, window, gfx}` modules when working
+with the application shell. This keeps one definition of each native
+handle across the Rust interfaces. For a headless UI or standalone platform
+directories, see the [crate table](../explanation/rust-bindings.md#crate--subsystem-mapping).
+
+Replace `hello/src/main.rs` with the following application.
+
+```rust
+use portico_app::{Application, Config, RunError};
+
+fn main() -> Result<(), RunError> {
+    let mut count = 0;
+    Application::run(Config::new("Counter")?, |frame, _| {
+        frame.column().show(|frame| {
+            if frame.button("Count") {
+                count += 1;
+            }
+            frame.label(&format!("Clicks: {count}"));
+        });
+    })
+}
+```
+
+## 4. Point the build at the libraries
+
+The variables below select the two projects independently. Use absolute
+paths. The build scripts require an exact version match for each component.
+Keep all headers and libraries from the same revision of their project.
+
+| Source | Optics | Portico |
+| --- | --- | --- |
+| Meson build | `OPTICS_BUILD_DIR` | `PORTICO_BUILD_DIR` |
+| Prebuilt SDK prefix | `OPTICS_PREBUILT_DIR` | `PORTICO_PREBUILT_DIR` |
+| Installed pkg-config packages | `OPTICS_USE_INSTALLED=1` | `PORTICO_USE_INSTALLED=1` |
+| Explicit native source override | `OPTICS_SOURCE_DIR` | `PORTICO_SOURCE_DIR` |
+
+For installed packages, add both pkg-config directories to
+`PKG_CONFIG_PATH`. The installed C packages still require the sibling Rust
+sources for Cargo path resolution. To disable Meson auto-build for both
+projects, set `OPTICS_NO_AUTO_BUILD=1`. Set `OPTICS_CACHE_DIR` to relocate
+the build caches. For Cargo and Rust Analyzer to use the same builds,
+set the variables in `hello/.cargo/config.toml` under `[env]`.
+
+## 5. Make the shared libraries loadable
+
+Skip this step for the static example above. To use
+[shared libraries](choose-a-static-or-shared-link.md), remove the `static`
+feature. For a development build on Linux or macOS, relay the runtime
+library paths to your binary by adding this section to `hello/Cargo.toml`.
+
+```toml
+[build-dependencies]
+optics-build = { path = "../optics/crates/optics-build" }
+```
+
+Create `hello/build.rs`.
+
+```rust
+fn main() {
+    optics_build::relay_rpaths(&["DEP_PORTICO_APP_RS_RPATHS"], false);
+}
+```
+
+The relay includes the upstream Optics paths. On Windows, the build helper
+stages DLLs next to the Cargo binaries. For deployment, package matching
+shared libraries and configure the platform's loader search path.
+
+## 6. Build and run
+
+From `hello/`, run `cargo run` in a graphical session. Click **Count** and
+check that the number increments.
+
+For a display-free smoke test, run
+`cargo test --locked -p portico-app --test headless_e2e headless_app_e2e_cpu`
+from `portico/`. For a mobile entry point, see the
+[Android guide](run-on-android.md) and the
+[Rust NativeActivity example](../../crates/portico-android/examples/portico_mobile.rs).

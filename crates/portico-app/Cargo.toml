@@ -1,0 +1,29 @@
+[package]
+workspace = "../.."
+name = "portico-app"
+description = "Safe Rust bindings to app: the application shell that runs a UI in a native window"
+publish = false
+links = "portico_app_rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+portico-app-sys = { workspace = true }
+portico-window = { workspace = true }
+portico-ui = { workspace = true }
+optics-gfx = { workspace = true }
+
+[build-dependencies]
+optics-build = { workspace = true }
+
+[[example]]
+name = "hello"
+
+[features]
+# Force a static link of the Portico and Optics archives; the default links the shared
+# objects. OPTICS_STATIC /
+# OPTICS_DYNAMIC in the environment override it.
+static = ["portico-app-sys/static", "portico-window/static", "portico-ui/static", "optics-gfx/static"]

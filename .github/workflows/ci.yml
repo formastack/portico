@@ -1,0 +1,415 @@
+name: ci
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: |
+          pipx install 'clang-format==22.1.8'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check tracked sources
+        shell: bash
+        run: |
+          git ls-files -z -- '*.c' '*.h' '*.m' '*.cpp' |
+            xargs -0 -r clang-format --dry-run --Werror --
+
+  workflow-lint:
+    name: workflow lint (actionlint)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint GitHub Actions workflows
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color -shellcheck= -pyflakes=
+
+      - name: Lint the private Android controller template
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color -shellcheck= -pyflakes= tools/android/ci-android-device.yml
+
+      - name: Check tracked shell scripts
+        shell: bash
+        run: git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --
+
+      - name: Test device runner isolation without credentials
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-yaml
+          /usr/bin/python3 -B tests/project/test_android_ci.py
+
+  build-and-test:
+    name: build & test (${{ matrix.runner }}, ${{ matrix.compiler }}, ${{ matrix.config }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Exercise the Clang floor on both native architectures. Compare the
+        # newer Clang and the GCC floor under the same Ubuntu release.
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        config: [release, asan-ubsan]
+        compiler: [clang-19]
+        include:
+          - runner: ubuntu-26.04
+            compiler: clang-22
+            config: release
+            consumer_cc: gcc-15
+            consumer_cxx: g++-15
+          - runner: ubuntu-26.04
+            compiler: gcc-15
+            config: release
+            consumer_cc: clang-22
+            consumer_cxx: clang++-22
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        working-directory: portico
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portico
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ming2k/optics
+          ref: ${{ vars.OPTICS_REF || 'main' }}
+          path: optics
+          persist-credentials: false
+
+      - name: Prepare the native toolchain and Slang
+        run: |
+          bash tools/ci/setup-linux.sh ${{ matrix.compiler }}
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk sway
+
+      - name: Configure (release)
+        if: matrix.config == 'release'
+        run: |
+          meson setup ../optics/build ../optics --buildtype=release
+          meson compile -C ../optics/build
+          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Dexamples=true -Dtests=true \
+            -Dfuzz=${{ startsWith(matrix.compiler, 'gcc-') }}
+
+      - name: Configure (asan+ubsan)
+        if: matrix.config == 'asan-ubsan'
+        run: |
+          meson setup ../optics/build ../optics --buildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false
+          meson compile -C ../optics/build
+          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false -Dexamples=true -Dtests=true
+
+      - name: Verify Meson selected the requested C and C++ toolchains
+        run: |
+          jq -e --arg compiler "${{ matrix.compiler }}" '
+            [.host.c, .host.cpp] | all(
+              (.id + "-" + ((.version // "") | split(".")[0])) == $compiler and
+              (.id != "clang" or .linker_id == "ld.lld")
+            )' build/meson-info/intro-compilers.json || {
+              meson introspect --compilers build
+              exit 1
+            }
+
+      - name: Compile
+        run: meson compile -C build
+
+      - name: "Test (headless: unit + e2e + lint + tooling)"
+        run: |
+          meson test -C build --no-rebuild --print-errorlogs \
+            --suite unit --suite e2e --suite lint --suite tooling
+
+      - name: Replay all committed seeds with the standalone driver
+        if: startsWith(matrix.compiler, 'gcc-')
+        run: meson test -C build --suite fuzz --no-rebuild --print-errorlogs
+
+      # Let the loader select the native manifest. Check the actual driver ID in device_hardware.
+      - name: "Test (integration: Lavapipe)"
+        env:
+          VK_LOADER_DRIVERS_SELECT: 'lvp_icd.*'
+          OPTICS_TEST_REQUIRE_CJK: 1
+          OPTICS_TEST_REQUIRE_GPU: 1
+          OPTICS_TEST_REQUIRE_LAVAPIPE: 1
+          OPTICS_TEST_REQUIRE_VALIDATION: 1
+          # The runner has no GPU; Phase B0's device_hardware gate otherwise
+          # deliberately fails on llvmpipe. The software lane reports the
+          # device and still asserts the compute prerequisites.
+          OPTICS_GFX_ALLOW_SOFTWARE_DEVICE: 1
+          # Leak detection & diagnostic hardening are ON: the root meson.build
+          # registers the default 'sanitizer' test setup (active under any b_sanitize)
+          # that binds LSAN_OPTIONS (tools/config/lsan.supp), abort behaviors, and timeouts.
+        run: |
+          export VK_LAYER_SETTINGS_PATH="$PWD/tools/config/vk_layer_settings.txt"
+          # Each Lavapipe process uses all runner cores. Avoid competing
+          # software GPUs while retaining the normal frame fence deadline.
+          meson test -C build --suite integration --no-rebuild -j 1 --print-errorlogs --max-lines 500
+
+      # Conforms tier (ADR-0202): real Wayland window on headless sway +
+      # lavapipe, injecting real wl_pointer motion/click via a virtual pointer and
+      # checking both portico_window_event delivery and PORTICO_WINDOW_CAPTURE pixels.
+      - name: "Test (conformance: headless sway + native input)"
+        run: |
+          export VK_LAYER_SETTINGS_PATH="$PWD/tools/config/vk_layer_settings.txt"
+          if [ "${{ matrix.config }}" = release ]; then
+            export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          fi
+          python3 -B tools/ci/wayland.py conformance build --no-rebuild --logbase conformance
+          if [ "${{ matrix.config }}" = asan-ubsan ]; then
+            grep -q 'validation=on, headless=no' build/meson-logs/conformance.txt
+          fi
+          if grep -E 'vulkan-validation:0:|VUID-|Validation Error|SYNC-HAZARD' build/meson-logs/conformance.txt; then
+            exit 1
+          fi
+
+      - name: "Verify installed prefix (pkg-config + C23 & C++23 consumer smoke)"
+        if: matrix.config == 'release'
+        run: bash tools/ci/check-installed-prefix.sh build ../optics/build
+
+      - name: Verify installed libraries with the other compiler
+        if: matrix.consumer_cc
+        env:
+          CC: ${{ matrix.consumer_cc }}
+          CXX: ${{ matrix.consumer_cxx }}
+        run: |
+          # Ubuntu packages the C++ driver in g++-N or clang-N.
+          package=$CC
+          if [[ $CC == gcc-* ]]; then package=$CXX; fi
+          sudo apt-get install -y --no-install-recommends "$package"
+          bash tools/ci/check-installed-prefix.sh build ../optics/build
+
+      - name: Record release performance on Lavapipe
+        if: matrix.config == 'release'
+        shell: bash
+        env:
+          OPTICS_GFX_ALLOW_SOFTWARE_DEVICE: 1
+          VK_LOADER_DRIVERS_SELECT: 'lvp_icd.*'
+          OPTICS_PERF_SAMPLES: 20
+          OPTICS_PERF_REPORT_JSON: ${{ github.workspace }}/portico/build/optics-perf-report.json
+        run: |
+          meson test -C build --suite bench --no-rebuild -v bench_suite | tee build/optics-perf-summary.txt
+          jq -e '.hardware.gpu_available and (.gpu_scenarios | length > 0)' "$OPTICS_PERF_REPORT_JSON"
+          {
+            echo "## Portico performance ($CC, $(uname -m))"
+            echo '```text'
+            cat build/optics-perf-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload performance report artifact
+        if: matrix.config == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: optics-perf-report-${{ matrix.compiler }}-${{ runner.arch }}
+          path: |
+            portico/build/optics-perf-report.json
+            portico/build/meson-info/intro-compilers.json
+            portico/build/meson-info/intro-machines.json
+          if-no-files-found: error
+
+  feature-matrix:
+    name: window-only static build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        working-directory: portico
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portico
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ming2k/optics
+          ref: ${{ vars.OPTICS_REF || 'main' }}
+          path: optics
+          persist-credentials: false
+      - name: Prepare the native toolchain
+        run: |
+          bash tools/ci/setup-linux.sh clang-19
+          sudo apt-get install -y --no-install-recommends sway
+
+      - name: Build the window-only static library
+        run: |
+          meson setup ../optics/build ../optics --buildtype=release -Ddefault_library=static -Dtext=false
+          meson compile -C ../optics/build
+          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Ddefault_library=static -Dui=false -Dtests=true
+          meson compile -C build
+
+      - name: Test the reduced stack on Lavapipe
+        env:
+          VK_LOADER_DRIVERS_SELECT: 'lvp_icd.*'
+          OPTICS_GFX_ALLOW_SOFTWARE_DEVICE: 1
+          OPTICS_TEST_REQUIRE_GPU: 1
+          OPTICS_TEST_REQUIRE_LAVAPIPE: 1
+        run: meson test -C build --no-rebuild -j 1 --print-errorlogs
+
+      - name: Exercise Wayland failure injection with static linking
+        run: python3 -B tools/ci/wayland.py conformance build --no-rebuild 'wayland_frame_failure_*'
+
+  android:
+    name: Android arm64-v8a (Vulkan SDK and NativeActivity APKs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NDK_VERSION: '29.0.14206865'
+    defaults:
+      run:
+        working-directory: portico
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portico
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ming2k/optics
+          ref: ${{ vars.OPTICS_REF || 'main' }}
+          path: optics
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Prepare NDK, SDK build tools and Slang
+        run: |
+          bash tools/ci/setup-linux.sh cross
+          sudo apt-get install -y --no-install-recommends libclang-19-dev
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;$NDK_VERSION" 'platforms;android-36' 'build-tools;36.0.0'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Package the reusable Android host
+        run: |
+          python3 -B tools/android/aar.py build-android
+          test -s build-android/portico-window.aar
+
+      - name: Check the staged Android SDK and native test plans
+        run: python3 -B tools/android/check_sdk.py build-android --build
+
+      - name: Check unsigned release APKs before creating any debug key
+        run: |
+          python3 -B -m unittest discover -s tools/android
+          python3 -B tools/android/build.py build-android --release
+          python3 -B tools/android/build.py build-android --release --canvas
+          test -s build-android/release/ui/portico-unsigned.apk
+          test -s build-android/release/canvas/portico-unsigned.apk
+          test -z "$(find build-android -name '*.keystore' -print -quit)"
+
+      - name: Check signed debug APKs with and without Java
+        run: |
+          python3 -B tools/android/build.py build-android
+          python3 -B tools/android/build.py build-android --canvas
+          python3 -B tests/project/test_install_plan.py build-android/ui
+
+      - name: Inspect the Rust NativeActivity example
+        env:
+          LIBCLANG_PATH: /usr/lib/llvm-19/lib
+        run: python3 -B tools/android/check_rust.py build-android
+
+  rust-crates:
+    name: rust crates (workspace)
+    runs-on: ubuntu-24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        working-directory: portico
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portico
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ming2k/optics
+          ref: ${{ vars.OPTICS_REF || 'main' }}
+          path: optics
+          persist-credentials: false
+      - name: Prepare the native toolchain
+        run: bash tools/ci/setup-linux.sh clang-19
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Build the C libraries for Cargo
+        run: |
+          meson setup ../optics/build ../optics --buildtype=release
+          meson compile -C ../optics/build
+          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release
+          meson compile -C build
+
+      - name: cargo fmt + clippy + test (dynamic & static)
+        env:
+          VK_LOADER_DRIVERS_SELECT: 'lvp_icd.*'
+          OPTICS_GFX_ALLOW_SOFTWARE_DEVICE: 1
+          OPTICS_TEST_REQUIRE_GPU: 1
+          OPTICS_BUILD_DIR: ${{ github.workspace }}/optics/build
+          PORTICO_BUILD_DIR: ${{ github.workspace }}/portico/build
+          PKG_CONFIG_PATH: ${{ github.workspace }}/optics/build/meson-uninstalled
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          OPTICS_STATIC=1 cargo test --workspace --locked
+
+  rust-crates-msrv:
+    name: rust crates (MSRV 1.85.0)
+    runs-on: ubuntu-24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        working-directory: portico
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portico
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ming2k/optics
+          ref: ${{ vars.OPTICS_REF || 'main' }}
+          path: optics
+          persist-credentials: false
+      - name: Prepare the native toolchain
+        run: bash tools/ci/setup-linux.sh clang-19
+
+      - name: Install Rust 1.85.0
+        run: rustup toolchain install 1.85.0 --profile minimal
+
+      - name: Install C libraries into a private prefix
+        run: |
+          meson setup ../optics/build ../optics --buildtype=release --prefix "$RUNNER_TEMP/sdk" --libdir lib
+          meson install -C ../optics/build
+          PKG_CONFIG_PATH="$RUNNER_TEMP/sdk/lib/pkgconfig" meson setup build --buildtype=release --prefix "$RUNNER_TEMP/sdk" --libdir lib
+          meson install -C build
+
+      - name: Check workspace on MSRV
+        env:
+          OPTICS_USE_INSTALLED: 1
+          PORTICO_USE_INSTALLED: 1
+          PKG_CONFIG_PATH: ${{ runner.temp }}/sdk/lib/pkgconfig
+        run: cargo +1.85.0 check --workspace --all-targets --locked

@@ -1,0 +1,117 @@
+name: ci-cross
+
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-windows
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: build & test (windows-2025, D3D12, ${{ matrix.msystem }})
+    runs-on: windows-2025
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - msystem: CLANG64
+            cc: clang
+            cxx: clang++
+          - msystem: UCRT64
+            cc: gcc
+            cxx: g++
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    defaults:
+      run:
+        working-directory: portico
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portico
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ming2k/optics
+          ref: ${{ vars.OPTICS_REF || 'main' }}
+          path: optics
+          persist-credentials: false
+
+      - name: Install Slang compiler
+        shell: pwsh
+        run: |
+          $ver = "2026.21"
+          $archive = Join-Path $env:RUNNER_TEMP "slang.zip"
+          Invoke-WebRequest -Uri "https://github.com/shader-slang/slang/releases/download/v$ver/slang-$ver-windows-x86_64.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne "4b6f509e73397175ed36a341beb7ad15f4fff5feaf5f6d95fecf896c0d86b8de") {
+            throw "Unexpected Slang archive digest"
+          }
+          Expand-Archive -Path $archive -DestinationPath C:\slang -Force
+
+      - name: Install Microsoft DXIL compiler and validator for Slang
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "dxc.zip"
+          Invoke-WebRequest "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne "c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113") {
+            throw "Unexpected DXC archive digest"
+          }
+          Expand-Archive $archive "$env:RUNNER_TEMP/dxc"
+          foreach ($dll in "dxcompiler.dll", "dxil.dll") {
+            Copy-Item "$env:RUNNER_TEMP/dxc/bin/x64/$dll" "C:/slang/bin/" -Force
+          }
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          pacboy: >-
+            ${{ matrix.cc }}:p meson:p ninja:p pkgconf:p
+            freetype:p harfbuzz:p fribidi:p
+
+      - name: Configure
+        shell: msys2 {0}
+        run: |
+          export PATH="/c/slang/bin:$PATH"
+          meson setup ../optics/build ../optics --buildtype=debugoptimized
+          meson compile -C ../optics/build
+          meson setup build -Dtests=true --buildtype=debugoptimized \
+            -Dpkg_config_path="$(cygpath -m "$PWD/../optics/build/meson-uninstalled")"
+          echo "$(cygpath -w "$PWD/../optics/build/libs/gfx")" >> "$GITHUB_PATH"
+          echo "$(cygpath -w "$PWD/../optics/build/libs/text")" >> "$GITHUB_PATH"
+
+      - name: Compile
+        shell: msys2 {0}
+        run: |
+          export PATH="/c/slang/bin:$PATH"
+          meson compile -C build
+
+      - name: Test (headless layers)
+        shell: msys2 {0}
+        run: |
+          export PATH="/c/slang/bin:$PATH"
+          meson test -C build --no-rebuild --print-errorlogs \
+            --suite unit --suite e2e --suite lint --suite tooling
+
+      - name: Verify installed prefix with C23 and C++23 consumers
+        shell: msys2 {0}
+        run: bash tools/ci/check-installed-prefix.sh build ../optics/build
+
+      - name: Render Portico with D3D12 WARP
+        shell: msys2 {0}
+        env:
+          OPTICS_GFX_D3D12_WARP: "1"
+          OPTICS_TEST_REQUIRE_GPU: "1"
+          OPTICS_TEST_REQUIRE_CONFORMS: "1"
+        run: |
+          export PATH="/c/slang/bin:$PATH"
+          # WARP uses the entire CPU pool for each software device.
+          meson test -C build --no-rebuild -j 1 --print-errorlogs --suite integration --suite conformance

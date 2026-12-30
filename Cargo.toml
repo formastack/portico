@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.137"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/ming2k/portico"
+rust-version = "1.85"
+
+[workspace.dependencies]
+# The Rust and native dependencies must target the same Optics revision.
+optics-build = { path = "../optics/crates/optics-build", version = "=0.0.137" }
+optics-gfx = { path = "../optics/crates/optics-gfx", version = "=0.0.137" }
+optics-gfx-sys = { path = "../optics/crates/optics-gfx-sys", version = "=0.0.137" }
+
+portico-app-sys = { path = "crates/portico-app-sys", version = "0.0.137" }
+portico-ui = { path = "crates/portico-ui", version = "0.0.137" }
+portico-ui-sys = { path = "crates/portico-ui-sys", version = "0.0.137" }
+portico-window = { path = "crates/portico-window", version = "0.0.137" }
+portico-window-sys = { path = "crates/portico-window-sys", version = "0.0.137" }
