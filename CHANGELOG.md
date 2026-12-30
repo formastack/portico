@@ -18,10 +18,12 @@
 - Build the native SDK in public CI from the Optics commit pinned in the
   graphics workspace. Android example builds respect local Cargo patches
   and select static linkage even with desktop dynamic defaults.
+- Prefer `NDK_HOME` consistently for Android builds. Skip incompatible
+  platform toolchains and build Rust NativeActivity glue with the NDK
+  selected by Meson.
 - Check installed libraries with a downstream Rust client. Reject
   incomplete Wayland timing evidence and surface virtual audio service
   failures even after a successful client run.
-
 - Deliver Android input on the next raw frame, refresh native dimensions
   on resize and end active gestures before pause and close. Cancel held
   controller input when Android stops delivering events.

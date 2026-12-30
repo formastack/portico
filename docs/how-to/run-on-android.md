@@ -35,9 +35,16 @@ adb install -r build-android/ui/portico.apk
 adb shell am start -W -n org.portico.demo/org.portico.window.PorticoActivity
 ```
 
-The NDK must support C23 `#embed`. The cross file generator checks
-`NDK_HOME`, `ANDROID_NDK_HOME` and the SDK's side-by-side r29 installation.
-Use a fresh build root if the toolchain changes. The packager links the
+Both cross file generators try `NDK_HOME`, `ANDROID_NDK_HOME` and the SDK's
+side-by-side r29 installation in order, skipping incompatible toolchains.
+Passing `--ndk` to a generator requires that exact installation. The
+[platform generator](../../tools/android/cross.py) checks C23 `constexpr`
+and the Android 13 native toolchain. Graphics builds also need C23 `#embed`
+and Vulkan. The Rust helpers set both NDK variables from the selected
+Meson compiler. For manual Cargo builds set `NDK_HOME` to that same NDK.
+Use a fresh build root if the toolchain changes.
+
+The packager links the
 libraries into one `libportico_demo.so`, checks the NativeActivity entry
 point, aligns the APK for 16 KiB pages and verifies its debug signature.
 Keep the disposable `build-android/debug.keystore` local. Both variants

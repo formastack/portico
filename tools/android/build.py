@@ -40,8 +40,9 @@ def rust_toolchain(build, optics_build=None, *, optics_source=None):
                 f"expected sibling Optics or the Cargo-selected checkout at {expected}")
         env["OPTICS_BUILD_DIR"] = str(optics_build)
         metadata.append(str(optics_build / "meson-uninstalled"))
+    ndk = str(tools.parents[4])
     return tools, dict(env,
-                       ANDROID_NDK_HOME=str(tools.parents[4]),
+                       NDK_HOME=ndk, ANDROID_NDK_HOME=ndk,
                        CC_aarch64_linux_android=str(clang),
                        AR_aarch64_linux_android=str(tools / "llvm-ar"),
                        CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=str(clang),

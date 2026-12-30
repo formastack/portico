@@ -10,10 +10,12 @@ fn main() {
     }
     println!("cargo::rerun-if-env-changed=ANDROID_NDK_HOME");
     println!("cargo::rerun-if-env-changed=NDK_HOME");
-    let glue = env::var_os("ANDROID_NDK_HOME")
-        .or_else(|| env::var_os("NDK_HOME"))
+    let glue = ["NDK_HOME", "ANDROID_NDK_HOME"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .find(|path| !path.is_empty())
         .map(PathBuf::from)
-        .expect("set ANDROID_NDK_HOME to the NDK used to build Portico")
+        .expect("set NDK_HOME to the NDK used to build Portico")
         .join("sources/android/native_app_glue");
     println!("cargo::rerun-if-changed={}", glue.display());
 
