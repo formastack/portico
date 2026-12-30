@@ -25,10 +25,10 @@ typedef struct wp_transfer {
  * nonblocking pipe prevents a slow consumer from holding up shutdown. */
 static bool transfer(wp_transfer *job) {
     const bool reading = job->kind == WINDOW_FD_PIPE_READ;
+    sigset_t mask;
     if (!reading) {
         /* An external receiver can close its pipe at any time. Keep
          * SIGPIPE local to this worker without changing application policy. */
-        sigset_t mask;
         sigemptyset(&mask);
         sigaddset(&mask, SIGPIPE);
         if (pthread_sigmask(SIG_BLOCK, &mask, nullptr) != 0)
@@ -56,6 +56,15 @@ static bool transfer(wp_transfer *job) {
                             : write(job->fd, job->text + sent, job->len - sent);
         if (n < 0 && (errno == EINTR || errno == EAGAIN))
             continue;
+        if (!reading && n < 0 && errno == EPIPE) {
+            /* A blocked SIGPIPE remains pending. Consume the signal from
+             * this write before runtime thread teardown can unmask it.
+             * SIG_IGN leaves nothing to collect, so never wait here. */
+            const struct timespec now = {};
+            while (sigtimedwait(&mask, nullptr, &now) < 0 && errno == EINTR) {
+            }
+            return false;
+        }
         if (n <= 0)
             return reading && n == 0;
         if (!reading) {

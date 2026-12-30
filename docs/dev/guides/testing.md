@@ -80,12 +80,12 @@ for the command, environment and any skipped tests.
 
 On Linux, the playback and output-removal tests use private D-Bus,
 PipeWire and WirePlumber sessions with a virtual sink. Install WirePlumber
-0.5 or newer, `wpctl`, `dbus-run-session`, `pipewire`, `pw-cli`, `pw-dump`
-and `timeout` before configuring the build. Check for `audio_pipewire` and
+0.5 or newer, `wpctl`, `dbus-run-session`, `pipewire`, `pw-cli` and
+`pw-dump` before configuring the build. Check for `audio_pipewire` and
 `audio_sink_removal` in the integration suite. Meson omits these tests when
 the tools are missing. The Ubuntu 26.04 CI jobs require both tests.
 The fixture waits for the private sink to become the default output and
-checks both service exit codes. On a server disconnect, WirePlumber must
+checks both daemons' exit codes directly. On a server disconnect, WirePlumber must
 observe the disconnect and exit. During sink removal both services must
 stay up. A service crash fails the run even when the client succeeds.
 

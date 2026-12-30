@@ -12,6 +12,7 @@
   Rust receives the full staged text instead of a 1,023-byte prefix.
 - Keep Wayland clipboard and drag transfers within the window lifetime.
   Reject incomplete reads and cancel pending transfers during teardown.
+  Clear pending broken-pipe signals before transfer workers exit.
   Headless paste delivery now occurs between frames.
 - Preserve lifecycle events across callbacks and discard incomplete UTF-8
   sequences at input buffer boundaries. Report recording failures during

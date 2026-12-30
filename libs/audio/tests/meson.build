@@ -24,7 +24,7 @@ if host_machine.system() == 'linux' and not meson.is_cross_build()
   private_dbus = find_program('dbus-run-session', required : false)
   wireplumber = find_program('wireplumber', required : false)
   have_daemons = private_dbus.found() and wireplumber.found()
-  foreach tool : ['wpctl', 'pipewire', 'timeout']
+  foreach tool : ['wpctl', 'pipewire']
     have_daemons = have_daemons and find_program(tool, required : false).found()
   endforeach
   if have_daemons

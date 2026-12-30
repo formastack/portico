@@ -3,11 +3,16 @@
 #include "optics_test.h"
 #include "wayland/internal.h"
 #include <fcntl.h>
+#include <signal.h>
 
 static unsigned pastes, drops;
 static char payload[256 * 1024];
 
 void wp_wakeup_kick(void *user) {
+    /* Thread teardown may restore the original mask. No transfer may
+     * leave SIGPIPE pending when it reports completion. */
+    sigset_t pending;
+    OT_REQUIRE(sigpending(&pending) == 0 && !sigismember(&pending, SIGPIPE));
     wp_platform *pl = user;
     const uint64_t one = 1;
     OT_REQUIRE(write(pl->wakeup_fd, &one, sizeof one) == sizeof one);
@@ -101,11 +106,23 @@ int main(void) {
     drain(&pl);
     OT_EXPECT(pastes == 1 && drops == 1);
 
-    /* A vanished receiver must never signal SIGPIPE to the application. */
-    OT_REQUIRE(pipe(fds) == 0);
-    close(fds[0]);
-    start_write(&pl, fds[1]);
-    drain(&pl);
+    /* A vanished receiver must neither signal the application nor leave
+     * the worker waiting for a signal that was ignored. */
+    struct sigaction original;
+    OT_REQUIRE(sigaction(SIGPIPE, nullptr, &original) == 0);
+    for (int ignored = 0; ignored < 2; ++ignored) {
+        struct sigaction policy = {.sa_handler = ignored ? SIG_IGN : SIG_DFL};
+        sigemptyset(&policy.sa_mask);
+        OT_REQUIRE(sigaction(SIGPIPE, &policy, nullptr) == 0);
+        OT_REQUIRE(pipe(fds) == 0);
+        close(fds[0]);
+        start_write(&pl, fds[1]);
+        drain(&pl);
+        struct sigaction after;
+        OT_REQUIRE(sigaction(SIGPIPE, nullptr, &after) == 0);
+        OT_EXPECT(after.sa_handler == policy.sa_handler);
+    }
+    OT_REQUIRE(sigaction(SIGPIPE, &original, nullptr) == 0);
 
     /* Stop while a partial read is pending and a second pipe has no reader
      * draining it. Both worker descriptors must close before stop returns. */

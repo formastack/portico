@@ -2,13 +2,45 @@
 
 import signal
 import subprocess
+import sys
 import unittest
+from functools import partial
 from unittest.mock import Mock, patch
 
 from pipewire import require_running, service
 
 
 class ServiceTests(unittest.TestCase):
+    def test_service_reports_the_daemon_exit_status(self):
+        # A cooperative service receives our explicit shutdown request.
+        # Its exit code must survive, including the value 124.
+        for status in (0, 124):
+            code = f"""
+import signal, sys
+signal.signal(signal.SIGTERM, lambda *_: sys.exit({status}))
+print("ready", flush=True)
+signal.pause()
+"""
+            capture = partial(subprocess.Popen, stdout=subprocess.PIPE)
+            with self.subTest(status=status), patch("pipewire.subprocess.Popen", capture):
+                try:
+                    with service(sys.executable, "-c", code) as child:
+                        self.assertEqual(child.stdout.readline(), b"ready\n")
+                except subprocess.CalledProcessError as error:
+                    self.assertNotEqual(status, 0)
+                    self.assertEqual(error.returncode, status)
+                else:
+                    self.assertEqual(status, 0)
+
+    @patch("pipewire.subprocess.Popen")
+    def test_unresponsive_service_is_killed_and_fails(self, popen):
+        manager = popen.return_value.__enter__.return_value
+        manager.wait.side_effect = subprocess.TimeoutExpired("wireplumber", 2)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            with service("wireplumber"):
+                pass
+        manager.kill.assert_called_once_with()
+
     @patch("pipewire.subprocess.Popen")
     def test_abort_during_shutdown_fails_successful_client(self, popen):
         manager = popen.return_value.__enter__.return_value

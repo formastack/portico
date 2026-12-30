@@ -9,6 +9,7 @@ when it loses its connection to the server.
 import json
 import os
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -53,15 +54,26 @@ wireplumber.profiles = {
 """
 
 
+def arm_deadline():
+    # This Linux fixture is single-threaded. The alarm survives exec and
+    # bounds the daemon's lifetime even if the harness itself disappears.
+    signal.alarm(18)
+
+
 @contextmanager
 def service(*args):
-    # A hard timeout also covers a harness killed by its parent.
-    with subprocess.Popen(["timeout", "-k", "2", "18", *args]) as process:
+    # Signal and reap the actual daemon. A timeout wrapper can translate
+    # an intentional SIGTERM into status 124 and hide the child's result.
+    with subprocess.Popen(args, preexec_fn=arm_deadline) as process:
         try:
             yield process
         finally:
             process.terminate()
-            status = process.wait()
+            try:
+                status = process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
             if status:
                 raise subprocess.CalledProcessError(status, args)
 
