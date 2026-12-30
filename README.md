@@ -79,11 +79,13 @@ build in `../optics/build`.
 ```sh
 git worktree add -b local ../portico-local main
 cd ../portico-local
-cp .cargo/local.toml .cargo/config.toml
-cargo metadata --manifest-path crates/Cargo.toml --format-version 1 > /dev/null
+cd crates
+mkdir -p .cargo
+cp ../.cargo/graphics-local.toml .cargo/config.toml
+cargo metadata --format-version 1 > /dev/null
 ```
 
-Run Cargo from that worktree. Keep the generated `crates/Cargo.lock`
+Run graphics Cargo commands from `portico-local/crates/`. Keep the generated `crates/Cargo.lock`
 changes local. Commit dependency updates from the primary checkout.
 The root platform workspace remains independent of Optics.
 

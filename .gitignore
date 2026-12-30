@@ -39,4 +39,4 @@ subprojects/*
 !subprojects/packagefiles/
 
 # Linked worktree overrides
-/.cargo/config.toml
+/crates/.cargo/config.toml
