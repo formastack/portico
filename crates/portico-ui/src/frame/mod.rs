@@ -489,19 +489,13 @@ impl<'frame> Frame<'frame> {
     pub fn dnd_source(&mut self, id: &str, text: &str, actions: u32) -> bool {
         let c_id = cstr(id);
         let raw_id = unsafe { sys::portico_ui_current_id(self.ui, c_id.as_ptr()) };
-        let c_text = cstr(text);
         let desc = sys::portico_ui_dnd_source_desc {
             id: raw_id,
-            text: c_text.as_ptr(),
+            text: text.as_ptr().cast(),
             text_len: text.len(),
             actions,
-            preview_rect: sys::optics_gfx_rect {
-                x: 0.0,
-                y: 0.0,
-                w: 0.0,
-                h: 0.0,
-            },
         };
+        // SAFETY: the host only borrows text during this call.
         unsafe { sys::portico_ui_dnd_source(self.ui, &desc) }
     }
 
@@ -512,7 +506,7 @@ impl<'frame> Frame<'frame> {
             is_hovered: false,
             is_dropped: false,
             drop_pos: sys::optics_gfx_point { x: 0.0, y: 0.0 },
-            action: 0,
+            action: sys::portico_ui_dnd_action::PORTICO_UI_DND_ACTION_NONE,
         };
         let dnd_opts = sys::portico_ui_dnd_drop_target_opts {
             id: raw_id,
@@ -522,24 +516,29 @@ impl<'frame> Frame<'frame> {
         let hit = unsafe { sys::portico_ui_dnd_drop_target(self.ui, &dnd_opts) };
         if hit || info.is_hovered || info.is_dropped {
             let payload = if info.is_dropped {
-                let mut buf = [0u8; 1024];
-                let take_opts = sys::portico_ui_take_drop_opts {
-                    dst: buf.as_mut_ptr() as *mut std::os::raw::c_char,
-                    cap: buf.len() as u32,
+                let mut opts = sys::portico_ui_take_drop_opts {
+                    dst: ptr::null_mut(),
+                    cap: 0,
                 };
-                let len = unsafe { sys::portico_ui_take_drop(self.ui, &take_opts) };
-                if len > 0 {
-                    Some(String::from_utf8_lossy(&buf[..len as usize]).into_owned())
-                } else {
-                    None
-                }
+                // SAFETY: a null/zero query leaves the bounded payload pending.
+                let size = unsafe { sys::portico_ui_take_drop(self.ui, &opts) };
+                let mut buf = vec![0u8; size as usize + 1];
+                opts.dst = buf.as_mut_ptr().cast();
+                opts.cap = size + 1;
+                // SAFETY: buf has space for every payload byte and the trailing NUL.
+                let len = unsafe { sys::portico_ui_take_drop(self.ui, &opts) };
+                buf.truncate(len as usize);
+                Some(
+                    String::from_utf8(buf)
+                        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+                )
             } else {
                 None
             };
             Some(DndDropInfo {
                 is_hovered: info.is_hovered,
                 is_dropped: info.is_dropped,
-                action: info.action,
+                action: info.action as u32,
                 payload,
             })
         } else {

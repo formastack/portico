@@ -6,6 +6,7 @@ window_test_deps = [window_dep, m_dep, optics_test_dep]
 foreach name : [
   'test_version',
   'test_app_api',
+  'test_drag_actions',
   'test_uri',
   'test_clock',
   'test_a11y_prefs',

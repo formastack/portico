@@ -7,10 +7,8 @@
 #include "wayland/internal.h"
 #include <fcntl.h>
 
-/* Drag-and-drop position. The dropped payload itself is delivered through
- * the async paste path (portico_ui_deliver_drop), not folded into portico_window_input;
- * this event carries the cursor position and DnD activity so the host can
- * observe/intercept it like any other pointer motion. */
+/* Position and activity use ordinary pointer dispatch. The host receives
+ * the payload separately through its drop callback after the read. */
 static bool wp_emit_dnd(wp_platform *pl, double x, double y, bool active) {
     portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_DND,
                                .dnd = {.x = (float)x, .y = (float)y, .active = active}};
@@ -58,9 +56,9 @@ static void doffer_source_actions(void *d, struct wl_data_offer *o, uint32_t a) 
     (void)a;
 }
 static void doffer_action(void *d, struct wl_data_offer *o, uint32_t a) {
-    (void)d;
-    (void)o;
-    (void)a;
+    struct wp_offer_mimes *slot = offer_mime_slot(d, o);
+    if (slot)
+        slot->action = a;
 }
 static const struct wl_data_offer_listener data_offer_listener = {
     .offer = doffer_offer,
@@ -76,11 +74,7 @@ static void ddev_data_offer(void *data, struct wl_data_device *dev, struct wl_da
      * enter referenced it) is ours to destroy, or it leaks. */
     if (pl->pending_offer_mimes.offer && pl->pending_offer_mimes.offer != offer)
         wl_data_offer_destroy(pl->pending_offer_mimes.offer);
-    pl->pending_offer_mimes = (struct wp_offer_mimes){.offer = offer,
-                                                      .uri_list = false,
-                                                      .text_utf8 = false,
-                                                      .text_plain = false,
-                                                      .gnome_copied_files = false};
+    pl->pending_offer_mimes = (struct wp_offer_mimes){.offer = offer};
     wl_data_offer_add_listener(offer, &data_offer_listener, pl);
 }
 static void ddev_selection(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
@@ -134,7 +128,7 @@ static void ddev_enter(void *d, struct wl_data_device *dev, uint32_t s, struct w
          * type we can read; otherwise leave the offer un-accepted and the
          * compositor shows the not-allowed cursor. */
         const char *mime = offer_pick_mime(&pl->dnd_offer_mimes);
-        if (mime) {
+        if (mime && pl->ui && pl->ui->drop && !pl->dnd_job_offer) {
             wl_data_offer_accept(o, s, mime);
             if (wl_data_offer_get_version(o) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION)
                 wl_data_offer_set_actions(o, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
@@ -168,7 +162,10 @@ static void ddev_drop(void *d, struct wl_data_device *dev) {
         /* Keep the offer alive until the window thread receives the drop. */
         const char *mime = offer_pick_mime(&pl->dnd_offer_mimes);
         bool started = false;
-        if (mime && pl->ui && !pl->dnd_job_offer) {
+        const bool copy =
+            wl_data_offer_get_version(pl->dnd_offer) < WL_DATA_OFFER_ACTION_SINCE_VERSION ||
+            pl->dnd_offer_mimes.action == WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+        if (copy && mime && pl->ui && pl->ui->drop && !pl->dnd_job_offer) {
             int fds[2];
             if (pipe2(fds, O_CLOEXEC) == 0) {
                 portico_window_fd_open_record(fds[1], WINDOW_FD_PIPE_WRITE);
@@ -262,21 +259,28 @@ static const struct wl_data_source_listener data_source_listener = {
 };
 
 /* Outgoing Drag-and-Drop source (ADR-0086) */
+static const portico_window_drag_actions drag_actions = {
+    .copy = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
+    .move = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE,
+    .ask = WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK,
+};
+
 static void drag_source_cleanup(wp_platform *pl) {
     if (pl->drag_source) {
         wl_data_source_destroy(pl->drag_source);
         pl->drag_source = nullptr;
     }
-    if (pl->drag_text_buf) {
-        free(pl->drag_text_buf);
-        pl->drag_text_buf = nullptr;
-        pl->drag_text_len = 0;
-    }
-    pl->drag_active = false;
-    pl->dnd_inside = false;
-    pl->acc.down[0] = false;
-    pl->acc.released[0] = true;
-    memset(&pl->drag_info, 0, sizeof(pl->drag_info));
+    free(pl->drag_text_buf);
+    pl->drag_text_buf = nullptr;
+    pl->drag_text_len = 0;
+    pl->drag_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+    pl->drag_info = (portico_window_drag){};
+}
+
+static void drag_source_end(wp_platform *pl, uint32_t action) {
+    const portico_window_drag drag = pl->drag_info;
+    drag_source_cleanup(pl);
+    portico_window_drag_complete(drag_actions, drag, action);
 }
 
 static void drag_source_send(void *data, struct wl_data_source *src, const char *mime, int32_t fd) {
@@ -307,10 +311,7 @@ static void drag_source_send(void *data, struct wl_data_source *src, const char 
 static void drag_source_cancelled(void *data, struct wl_data_source *src) {
     wp_platform *pl = data;
     (void)src;
-    if (pl->drag_info.callbacks.cancelled) {
-        pl->drag_info.callbacks.cancelled(pl->drag_info.callbacks.user);
-    }
-    drag_source_cleanup(pl);
+    drag_source_end(pl, WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
 }
 
 static void drag_source_target(void *d, struct wl_data_source *s, const char *m) {
@@ -327,17 +328,13 @@ static void drag_source_dnd_drop_performed(void *data, struct wl_data_source *sr
 static void drag_source_dnd_finished(void *data, struct wl_data_source *src) {
     wp_platform *pl = data;
     (void)src;
-    if (pl->drag_info.callbacks.finished) {
-        pl->drag_info.callbacks.finished(PORTICO_WINDOW_DND_ACTION_COPY,
-                                         pl->drag_info.callbacks.user);
-    }
-    drag_source_cleanup(pl);
+    drag_source_end(pl, pl->drag_action);
 }
 
 static void drag_source_action(void *data, struct wl_data_source *src, uint32_t dnd_action) {
-    (void)data;
     (void)src;
-    (void)dnd_action;
+    wp_platform *pl = data;
+    pl->drag_action = dnd_action;
 }
 
 static const struct wl_data_source_listener drag_source_listener = {
@@ -351,13 +348,19 @@ static const struct wl_data_source_listener drag_source_listener = {
 
 PORTICO_WINDOW_API int portico_window_dnd_start(const portico_window_dnd_source *source) {
     wp_platform *pl = g_active_pl;
-    if (!pl || !pl->data_device_mgr || !pl->data_device || !pl->surface || !source)
+    if (!wp_has_grab(pl) || !pl->data_device_mgr || !pl->data_device || !pl->surface || !source ||
+        pl->drag_source ||
+        wl_data_device_manager_get_version(pl->data_device_mgr) <
+            WL_DATA_SOURCE_SET_ACTIONS_SINCE_VERSION)
+        return -1;
+    const uint32_t actions = portico_window_drag_offer(drag_actions, source->actions);
+    if (!actions)
         return -1;
 
-    if (source->static_text_len && (!source->static_text || source->static_text_len == SIZE_MAX))
+    if (!source->callbacks.provide_data && !portico_window_drag_has_text(source))
         return -1;
     char *copy = nullptr;
-    if (source->static_text_len) {
+    if (!source->callbacks.provide_data) {
         copy = malloc(source->static_text_len + 1);
         if (!copy)
             return -1;
@@ -369,13 +372,11 @@ PORTICO_WINDOW_API int portico_window_dnd_start(const portico_window_dnd_source 
         free(copy);
         return -1;
     }
-    if (pl->drag_active)
-        drag_source_cleanup(pl);
     pl->drag_source = drag;
-    pl->drag_info = *source;
-    pl->drag_active = true;
+    pl->drag_info =
+        (portico_window_drag){.actions = source->actions, .callbacks = source->callbacks};
     pl->drag_text_buf = copy;
-    pl->drag_text_len = source->static_text_len;
+    pl->drag_text_len = copy ? source->static_text_len : 0;
 
     wl_data_source_add_listener(pl->drag_source, &drag_source_listener, pl);
 
@@ -393,26 +394,21 @@ PORTICO_WINDOW_API int portico_window_dnd_start(const portico_window_dnd_source 
         wl_data_source_offer(pl->drag_source, "UTF8_STRING");
     }
 
-    uint32_t actions =
-        WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
-    if (wl_data_source_get_version(pl->drag_source) >= 3) {
-        wl_data_source_set_actions(pl->drag_source, actions);
-    }
-
+    wl_data_source_set_actions(pl->drag_source, actions);
     wl_data_device_start_drag(pl->data_device, pl->drag_source, pl->surface, nullptr,
-                              pl->last_serial);
+                              pl->press_serial);
     return 0;
 }
 
 PORTICO_WINDOW_API bool portico_window_dnd_is_active(void) {
     wp_platform *pl = g_active_pl;
-    return pl && pl->drag_active;
+    return pl && (pl->drag_source || pl->dnd_inside);
 }
 
 PORTICO_WINDOW_API void portico_window_dnd_cancel(void) {
     wp_platform *pl = g_active_pl;
-    if (pl && pl->drag_active) {
-        drag_source_cleanup(pl);
+    if (pl && pl->drag_source) {
+        drag_source_end(pl, WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
     }
 }
 
@@ -659,9 +655,7 @@ void wp_data_cleanup(wp_platform *pl) {
     }
     if (pl->copy_source)
         wl_data_source_destroy(pl->copy_source);
-    if (pl->drag_source)
-        wl_data_source_destroy(pl->drag_source);
-    free(pl->drag_text_buf);
+    drag_source_cleanup(pl);
     if (pl->selection_offer)
         wl_data_offer_destroy(pl->selection_offer);
     if (pl->dnd_offer && pl->dnd_offer != pl->selection_offer)

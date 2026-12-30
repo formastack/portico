@@ -71,6 +71,31 @@ partial payload. Closing the window cancels and joins the workers. A
 custom drag source's `provide_data` callback owns the supplied file
 descriptor and must close it even on failure.
 
+### Drag and drop
+
+Start a drag during a primary pointer or touch grab on Wayland. Supply
+a nonempty `portico_window_dnd_source.actions` mask with at least one
+supported final action. All desktop sources support COPY and MOVE. Win32
+and Cocoa also map LINK. Wayland needs data device manager version 3 and
+can offer ASK alongside a final operation. Static text must be nonempty
+UTF-8 without embedded NULs. Wayland also supports a data provider.
+
+A zero return from `portico_window_dnd_start` means the session started.
+Keep callback state alive until completion or teardown. Win32 can complete
+synchronously. Only a `finished` callback with MOVE authorizes removing
+the original data. A UI source delegates initiation to the host and has
+no completion callback. Use the window API directly for move handling.
+
+Register `portico_window_ui_host.drop` for incoming text and file data.
+Desktop targets request COPY. Only clipboard replies go to `paste`.
+In UI, include `PORTICO_UI_DND_ACTION_COPY` in `accepted_actions`.
+`out_info.action` reports COPY on a delivered drop and NONE otherwise.
+The UI stages one payload of at most 1 MiB. To copy the full text, query
+`portico_ui_take_drop` with an empty options descriptor, allocate the
+returned length plus one byte for the NUL, then call again with that
+buffer. A smaller destination consumes the payload after copying a UTF-8
+prefix.
+
 ### Headless readback
 
 Call `portico_render_headless_read_pixels` after a successful presentation.

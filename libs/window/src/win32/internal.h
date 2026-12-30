@@ -129,8 +129,7 @@ typedef struct w32_platform {
     uint32_t pending_high_surrogate; /* carried UTF-16 lead surrogate, 0 = none */
 
     /* Drag-and-drop state (ADR-0086) */
-    portico_window_dnd_source drag_source;
-    bool drag_active;
+    bool drag_active, drag_cancelled, drag_inside;
 
     /* Decoupled Presentation Engine (ADR-0124) */
     _Atomic(portico_window_result) presenter_result;

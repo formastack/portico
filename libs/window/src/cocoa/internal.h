@@ -11,6 +11,7 @@
 
 #include "frame/output.h"
 #include "input/cursor_internal.h"
+#include "input/drag.h"
 #include "input/platform_input.h"
 #include "input/platform_keymap.h"
 #include "input/platform_text.h"
@@ -22,7 +23,6 @@
 #include <portico/window/a11y.h>
 #include <portico/window/a11y_prefs.h>
 #include <portico/window/cursor.h>
-#include <portico/window/dnd.h>
 #include <portico/window/state.h>
 #include <portico/window/theme.h>
 
@@ -37,6 +37,12 @@
 /* ------------------------------------------------------------------ */
 /*  Platform state                                                       */
 /* ------------------------------------------------------------------ */
+
+static const portico_window_drag_actions cocoa_drag_actions = {
+    .copy = NSDragOperationCopy,
+    .move = NSDragOperationMove,
+    .link = NSDragOperationLink,
+};
 
 @class PorticoWindowView;
 
@@ -76,8 +82,8 @@
     NSString *pending_paste; /* clipboard text awaiting async portico_ui_paste     */
 
     /* Drag-and-drop state (ADR-0086) */
-    portico_window_dnd_source drag_source;
-    bool drag_active;
+    portico_window_drag drag_source;
+    bool drag_active, drag_inside;
 
     /* Decoupled Presentation Engine (ADR-0124) */
     _Atomic(portico_window_result) presenter_result;

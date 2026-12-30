@@ -58,7 +58,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_window_dnd_start` | Start an outgoing drag session on the current active window. |
 | `portico_window_dnd_is_active` | Query whether an outgoing or incoming drag session is currently active. |
-| `portico_window_dnd_cancel` | Cancel the active drag session if one is in flight. |
+| `portico_window_dnd_cancel` | Request cancellation of the active outgoing drag. |
 
 ### `<portico/window/file_dialog.h>`
 
@@ -346,7 +346,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_ui_set_text_context` |  |
 | `portico_ui_dnd_source` | Declare a node as a drag source. |
 | `portico_ui_dnd_drop_target` | Declare a node as a drop target zone. |
-| `portico_ui_deliver_drop` | Platform delivery of drop payload into ui. |
+| `portico_ui_deliver_drop` | Platform delivery of a copied text drop up to 1 MiB. |
 | `portico_ui_take_drop` | Retrieve and consume pending drop payload during drop frame. |
 | `portico_ui_root` |  |
 | `portico_ui_find` |  |

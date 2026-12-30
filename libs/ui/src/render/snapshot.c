@@ -412,18 +412,27 @@ static bool hit_above(const snapshot_node *a, const snapshot_node *b) {
     return portico_ui__hit_above(a->order, b->order, a > b);
 }
 
-bool portico_ui__widget_occluded(const portico_ui *ui, const portico_ui_node *n) {
-    const snapshot_node *entry = presented_node(n);
+static bool occluded(const portico_ui_scene_snapshot *s, const snapshot_node *entry,
+                     optics_gfx_point p) {
     if (!entry || entry->hit_transparent)
         return true;
-    const portico_ui_scene_snapshot *s = ui->presented_snapshot;
     for (size_t i = s->occluder_head; i != SIZE_MAX; i = s->nodes[i].next_occluder) {
         const snapshot_node *above = &s->nodes[i];
-        if (hit_above(above, entry) && portico_ui__point_in(ui->input.cursor, above->bounds) &&
-            portico_ui__point_in(ui->input.cursor, above->clip))
+        if (hit_above(above, entry) && portico_ui__point_in(p, above->bounds) &&
+            portico_ui__point_in(p, above->clip))
             return true;
     }
     return false;
+}
+
+bool portico_ui__widget_occluded(const portico_ui *ui, const portico_ui_node *n) {
+    return occluded(ui->presented_snapshot, presented_node(n), ui->input.cursor);
+}
+
+bool portico_ui__snapshot_hit(const portico_ui_node *n, optics_gfx_point p) {
+    const snapshot_node *entry = presented_node(n);
+    return entry && portico_ui__point_in(p, entry->bounds) &&
+           portico_ui__point_in(p, entry->clip) && !occluded(n->ui->presented_snapshot, entry, p);
 }
 
 void portico_ui_snapshot_accessibility_walk(const portico_ui_scene_snapshot *snapshot,

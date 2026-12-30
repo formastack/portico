@@ -89,7 +89,7 @@ int main(void) {
     pl.dnd_pos = (portico_window_point){80, 90};
     start_write(&pl, fds[1]);
     drain(&pl);
-    OT_EXPECT(pastes == 2 && drops == 1);
+    OT_EXPECT(pastes == 1 && drops == 1);
 
     /* An oversized offer must not deliver a truncated prefix. */
     static char oversized[(1u << 20) + 1];
@@ -99,7 +99,7 @@ int main(void) {
     portico_window_fd_open_record(fds[1], WINDOW_FD_SELECTION_WRITE);
     wp_transfer_write(&pl, fds[1], WINDOW_FD_SELECTION_WRITE, oversized, sizeof oversized);
     drain(&pl);
-    OT_EXPECT(pastes == 2 && drops == 1);
+    OT_EXPECT(pastes == 1 && drops == 1);
 
     /* A vanished receiver must never signal SIGPIPE to the application. */
     OT_REQUIRE(pipe(fds) == 0);
@@ -121,6 +121,6 @@ int main(void) {
     close(fds[1]);
     close(stalled[0]);
     close(pl.wakeup_fd);
-    OT_EXPECT(pastes == 2 && drops == 1);
+    OT_EXPECT(pastes == 1 && drops == 1);
     return OT_REPORT();
 }

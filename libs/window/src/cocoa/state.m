@@ -165,41 +165,42 @@ PORTICO_WINDOW_API bool portico_window_get_geometry(int32_t *out_width, int32_t 
 
 PORTICO_WINDOW_API int portico_window_dnd_start(const portico_window_dnd_source *source) {
     PorticoWindowPlatform *pl = cocoa_active_platform();
-    if (!pl || !pl->view || !source)
+    if (!pl || !pl->view || pl->drag_active || !source || !portico_window_drag_has_text(source) ||
+        !portico_window_drag_offer(cocoa_drag_actions, source->actions))
         return -1;
-
-    pl->drag_source = *source;
-    pl->drag_active = true;
-
+    NSEvent *event = [NSApp currentEvent];
+    if (!event)
+        return -1;
     NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
-    if (source->static_text && source->static_text_len) {
-        NSString *str = [[NSString alloc] initWithBytes:source->static_text
-                                                 length:source->static_text_len
-                                               encoding:NSUTF8StringEncoding];
-        if (str) {
-            [item setString:str forType:NSPasteboardTypeString];
-        }
-    }
+    NSString *str = [[NSString alloc] initWithBytes:source->static_text
+                                             length:source->static_text_len
+                                           encoding:NSUTF8StringEncoding];
+    if (!str || ![item setString:str forType:NSPasteboardTypeString])
+        return -1;
 
     NSDraggingItem *dragItem = [[NSDraggingItem alloc] initWithPasteboardWriter:item];
     NSRect frame = NSMakeRect(0, 0, 32, 32);
     [dragItem setDraggingFrame:frame contents:[[NSImage alloc] initWithSize:NSMakeSize(16, 16)]];
 
-    NSEvent *event = [NSApp currentEvent];
-    if (!event)
+    pl->drag_source =
+        (portico_window_drag){.actions = source->actions, .callbacks = source->callbacks};
+    pl->drag_active = true;
+    if (![pl->view beginDraggingSessionWithItems:@[ dragItem ] event:event source:pl->view]) {
+        pl->drag_active = false;
+        pl->drag_source = (portico_window_drag){};
         return -1;
-
-    [pl->view beginDraggingSessionWithItems:@[ dragItem ] event:event source:pl->view];
+    }
     return 0;
 }
 
 PORTICO_WINDOW_API bool portico_window_dnd_is_active(void) {
     PorticoWindowPlatform *pl = cocoa_active_platform();
-    return pl && pl->drag_active;
+    return pl && (pl->drag_active || pl->drag_inside);
 }
 
 PORTICO_WINDOW_API void portico_window_dnd_cancel(void) {
     PorticoWindowPlatform *pl = cocoa_active_platform();
-    if (pl)
-        pl->drag_active = false;
+    /* AppKit owns the session until endedAtPoint. Withdraw our offer now. */
+    if (pl && pl->drag_active)
+        pl->drag_source.actions = 0;
 }

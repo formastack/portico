@@ -4,6 +4,7 @@
 
 #include "a11y/a11y_internal.h"
 #include "a11y/a11y_prefs_internal.h"
+#include "input/drag.h"
 #include "input/platform_input.h"
 #include "input/platform_keymap.h"
 #include "input/platform_text.h"
@@ -14,7 +15,6 @@
 
 #include <portico/window/a11y.h>
 #include <portico/window/cursor.h>
-#include <portico/window/dnd.h>
 #include <portico/window/state.h>
 #include <portico/window/theme.h>
 
@@ -98,6 +98,7 @@ typedef struct wp_output {
  * ever compared, never dereferenced through this struct. */
 struct wp_offer_mimes {
     struct wl_data_offer *offer;
+    uint32_t action;         /* latest negotiated drop action, if any */
     bool uri_list;           /* text/uri-list                */
     bool text_utf8;          /* text/plain;charset=utf-8     */
     bool text_plain;         /* text/plain                   */
@@ -188,10 +189,10 @@ typedef struct wp_platform {
 
     /* Drag-and-drop source state (ADR-0086) */
     struct wl_data_source *drag_source;
-    portico_window_dnd_source drag_info;
+    portico_window_drag drag_info;
+    uint32_t drag_action;
     char *drag_text_buf;
     size_t drag_text_len;
-    bool drag_active;
 
     /* Primary selection (zwp_primary_selection_unstable_v1): the X11-style
      * middle-click clipboard. clip_set_text mirrors the copy onto it; a
@@ -366,6 +367,13 @@ typedef struct wp_platform {
  * window/cursor.h, window/dnd.h); null outside portico_window_run. Defined in
  * wayland/run.c. */
 extern thread_local wp_platform *g_active_pl;
+
+static inline bool wp_has_grab(const wp_platform *pl) {
+    if (!pl || !pl->seat || !pl->toplevel || portico_window_headless__active())
+        return false;
+    const wp_button_source source = pl->held_by[PORTICO_WINDOW_BUTTON_LEFT];
+    return source == WP_SOURCE_POINTER || source == WP_SOURCE_TOUCH;
+}
 
 /* The event thread must keep dispatching even while a native commit blocks.
  * Register before retrying so an unlock racing the first probe cannot lose

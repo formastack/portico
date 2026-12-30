@@ -9,6 +9,7 @@
 #include "host_binding.h"
 
 #include <portico/ui/devtools.h>
+#include <portico/window/dnd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,6 +24,12 @@ PORTICO_DEFINE_VERSION(portico_app, PORTICO_APP)
  * at compile time, in the one translation unit that sees both. */
 
 #define AP_SAME(a, b) static_assert((int)(a) == (int)(b), #a " must equal " #b)
+
+AP_SAME(PORTICO_WINDOW_DND_ACTION_NONE, PORTICO_UI_DND_ACTION_NONE);
+AP_SAME(PORTICO_WINDOW_DND_ACTION_COPY, PORTICO_UI_DND_ACTION_COPY);
+AP_SAME(PORTICO_WINDOW_DND_ACTION_MOVE, PORTICO_UI_DND_ACTION_MOVE);
+AP_SAME(PORTICO_WINDOW_DND_ACTION_LINK, PORTICO_UI_DND_ACTION_LINK);
+AP_SAME(PORTICO_WINDOW_DND_ACTION_ASK, PORTICO_UI_DND_ACTION_ASK);
 
 AP_SAME(PORTICO_WINDOW_BUTTON_LEFT, PORTICO_UI_MOUSE_LEFT);
 AP_SAME(PORTICO_WINDOW_BUTTON_RIGHT, PORTICO_UI_MOUSE_RIGHT);

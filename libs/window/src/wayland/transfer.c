@@ -169,9 +169,10 @@ static void deliver(wp_platform *pl, wp_transfer *job) {
     }
     if (!job->len)
         return;
-    portico_window__ui_paste(pl->ui, job->text, job->len);
     if (job->drop)
         portico_window__ui_drop(pl->ui, job->text, job->len, job->position);
+    else
+        portico_window__ui_paste(pl->ui, job->text, job->len);
 }
 
 void wp_transfer_drain(wp_platform *pl) {

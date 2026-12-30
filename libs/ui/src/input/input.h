@@ -62,6 +62,8 @@ const char *portico_ui__take_paste(portico_ui *ui, uint32_t *out_len);
  * rows, scrollbars, wheel routing) must check this in addition to
  * portico_ui__interact so placed nodes above them swallow the interaction too. */
 bool portico_ui__widget_occluded(const portico_ui *ui, const portico_ui_node *n);
+/* Test a supplied position against the presented bounds, clip and occluders. */
+bool portico_ui__snapshot_hit(const portico_ui_node *n, optics_gfx_point p);
 bool portico_ui__snapshot_point_clipped(const portico_ui_node *n, optics_gfx_point p);
 /* True when point `p` falls outside the viewport of any scroll ancestor
  * of `n`. Scroll containers clip their children's RENDERING to the

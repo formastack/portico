@@ -44,6 +44,7 @@ both. Mark unavailable devices and skipped checks explicitly.
 | Capability | Exercise on the intended deployment |
 | --- | --- |
 | Window and input | Confirm focus, text composition, resize and close in a visible session. Check that accepted work drains before shutdown. Follow the [Windows checks](testing.md#windows-verification) or the Wayland procedure below. |
+| Drag and drop | Copy text to another window with an editor focused. Check a single positioned drop and no paste. A move-only source must fail against a copy-only destination. Use a separate destination that supports moves and verify one MOVE completion. Repeat on the same window. |
 | PCM playback | Play a known signal at a safe level. Remove the active output, check routing or disconnection, then verify playback after recovery. Close and reopen a stream that reports `DISCONNECTED`. |
 | Controllers | Attach two devices, hold a button, unplug one, then reconnect it. Check that the other controller remains usable and a new connection starts without stale button state. |
 | Application data | Save a marker in the application data directory, clear only the test cache, restart and verify the marker. Keep schema migration tests in the consuming application. |

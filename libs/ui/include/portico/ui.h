@@ -295,6 +295,7 @@ typedef struct portico_ui_clipboard {
 
 /* Host Drag-and-Drop interface (ADR-0086). Supplied in portico_ui_desc; optional. */
 typedef struct portico_ui_dnd_host {
+    /* Borrow text for this call. Return zero after accepting the drag. */
     int (*start_drag)(const char *text, size_t len, uint32_t actions, void *user);
     void *user;
 } portico_ui_dnd_host;
@@ -2020,24 +2021,31 @@ PORTICO_UI_API void portico_ui_set_text_context(portico_ui *ui,
 /*  Drag-and-Drop (DnD, ADR-0086)                                     */
 /* ================================================================== */
 
+typedef enum portico_ui_dnd_action : uint32_t {
+    PORTICO_UI_DND_ACTION_NONE = 0,
+    PORTICO_UI_DND_ACTION_COPY = 1u << 0,
+    PORTICO_UI_DND_ACTION_MOVE = 1u << 1,
+    PORTICO_UI_DND_ACTION_LINK = 1u << 2,
+    PORTICO_UI_DND_ACTION_ASK = 1u << 3,
+} portico_ui_dnd_action;
+
 typedef struct portico_ui_dnd_source_desc {
     portico_ui_id id;
     const char *text; /* Static text payload (e.g. URI or text) */
     size_t text_len;
-    uint32_t actions;             /* Allowed actions bitmask (1=copy, 2=move) */
-    optics_gfx_rect preview_rect; /* UI-space visual bounding box */
+    uint32_t actions; /* Allowed actions bitmask. Zero defaults to COPY. */
 } portico_ui_dnd_source_desc;
 
 typedef struct portico_ui_dnd_drop_info {
-    bool is_hovered;           /* Cursor is over this drop zone */
-    bool is_dropped;           /* Payload dropped on this target this frame */
-    optics_gfx_point drop_pos; /* Drop position relative to target bounding box */
-    uint32_t action;           /* Negotiated action */
+    bool is_hovered;              /* Cursor is over this drop zone */
+    bool is_dropped;              /* Payload dropped on this target this frame */
+    optics_gfx_point drop_pos;    /* Drop position relative to target bounding box */
+    portico_ui_dnd_action action; /* COPY for a delivered text drop, otherwise NONE. */
 } portico_ui_dnd_drop_info;
 
 typedef struct portico_ui_dnd_drop_target_opts {
     portico_ui_id id;
-    uint32_t accepted_actions;
+    uint32_t accepted_actions; /* Text targets must allow COPY. */
     portico_ui_dnd_drop_info *out_info;
 } portico_ui_dnd_drop_target_opts;
 
@@ -2059,11 +2067,13 @@ PORTICO_UI_API bool portico_ui_dnd_source(portico_ui *ui, const portico_ui_dnd_s
 PORTICO_UI_API bool portico_ui_dnd_drop_target(portico_ui *ui,
                                                const portico_ui_dnd_drop_target_opts *opts);
 
-/* Platform delivery of drop payload into ui. */
+/* Platform delivery of a copied text drop up to 1 MiB. */
 PORTICO_UI_API void portico_ui_deliver_drop(portico_ui *ui,
                                             const portico_ui_deliver_drop_opts *opts);
 
-/* Retrieve and consume pending drop payload during drop frame. Returns bytes copied. */
+/* Retrieve and consume pending drop payload during drop frame. A null destination
+ * and zero capacity query its byte length without consuming it. Otherwise copy
+ * a NUL-terminated UTF-8 prefix and return its byte length excluding the NUL. */
 PORTICO_UI_API uint32_t portico_ui_take_drop(portico_ui *ui, const portico_ui_take_drop_opts *opts);
 
 /* ================================================================== */

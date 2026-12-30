@@ -6,6 +6,10 @@
   `*_version_check`. Use `*_version_number` for version ordering.
 - Target the independent Optics 0.1.0 SDK for graphics. Platform-only
   packages still have no Optics dependency.
+- **Breaking drag API.** Remove the unused UI source `preview_rect`.
+  Deliver drops only through the drop handler. Respect allowed source
+  actions and report the negotiated result. Text targets accept copies.
+  Rust receives the full staged text instead of a 1,023-byte prefix.
 - Keep Wayland clipboard and drag transfers within the window lifetime.
   Reject incomplete reads and cancel pending transfers during teardown.
   Headless paste delivery now occurs between frames.

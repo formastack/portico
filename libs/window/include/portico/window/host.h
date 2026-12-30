@@ -140,7 +140,7 @@ struct portico_window_ui_host {
     void (*set_color_scheme)(void *user, portico_window_color_scheme scheme);
     void (*set_a11y_prefs)(void *user, const portico_window_a11y_prefs *prefs);
 
-    /* Asynchronous deliveries. */
+    /* Clipboard replies and positioned copies are separate deliveries. */
     void (*paste)(void *user, const char *utf8, size_t len);
     void (*drop)(void *user, const char *utf8, size_t len, portico_window_point pos);
 

@@ -26,22 +26,15 @@ PORTICO_WINDOW_API bool portico_window_show_window_menu(int32_t x, int32_t y) {
     return true;
 }
 
-static bool has_grab(const wp_platform *pl) {
-    if (!pl || !pl->seat || !pl->toplevel || portico_window_headless__active())
-        return false;
-    const wp_button_source source = pl->held_by[PORTICO_WINDOW_BUTTON_LEFT];
-    return source == WP_SOURCE_POINTER || source == WP_SOURCE_TOUCH;
-}
-
 PORTICO_WINDOW_API void portico_window_start_move(void) {
     wp_platform *pl = g_active_pl;
-    if (has_grab(pl))
+    if (wp_has_grab(pl))
         xdg_toplevel_move(pl->toplevel, pl->seat, pl->press_serial);
 }
 
 PORTICO_WINDOW_API void portico_window_start_resize(portico_window_resize_edge edge) {
     wp_platform *pl = g_active_pl;
-    if (!has_grab(pl) || pl->state.decoration != PORTICO_WINDOW_DECORATION_CLIENT ||
+    if (!wp_has_grab(pl) || pl->state.decoration != PORTICO_WINDOW_DECORATION_CLIENT ||
         pl->state.maximized || pl->state.fullscreen || (pl->hints.constrained & edge))
         return;
     /* An invalid edge is a fatal xdg-shell protocol error. */

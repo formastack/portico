@@ -1,5 +1,13 @@
 /* OLE drag sources, data objects and drop targets (ADR-0086). */
+#include "input/drag.h"
 #include "win32/internal.h"
+#include <limits.h>
+
+static const portico_window_drag_actions drag_actions = {
+    .copy = DROPEFFECT_COPY,
+    .move = DROPEFFECT_MOVE,
+    .link = DROPEFFECT_LINK,
+};
 
 /* --- Drop Target Implementation (Receiving drops) --- */
 
@@ -29,36 +37,58 @@ static ULONG STDMETHODCALLTYPE dt_Release(IDropTarget *This) {
 
 static HRESULT STDMETHODCALLTYPE dt_DragEnter(IDropTarget *This, IDataObject *pDataObj,
                                               DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
-    (void)This;
+    w32_drop_target_impl *impl = (w32_drop_target_impl *)This;
+    impl->pl->drag_inside = true;
     (void)pDataObj;
     (void)grfKeyState;
     (void)pt;
     if (pdwEffect)
-        *pdwEffect &= (DROPEFFECT_COPY | DROPEFFECT_MOVE);
+        *pdwEffect &= (impl->pl->ui && impl->pl->ui->drop) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE dt_DragOver(IDropTarget *This, DWORD grfKeyState, POINTL pt,
                                              DWORD *pdwEffect) {
-    (void)This;
+    w32_drop_target_impl *impl = (w32_drop_target_impl *)This;
     (void)grfKeyState;
     (void)pt;
     if (pdwEffect)
-        *pdwEffect &= (DROPEFFECT_COPY | DROPEFFECT_MOVE);
+        *pdwEffect &= (impl->pl->ui && impl->pl->ui->drop) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE dt_DragLeave(IDropTarget *This) {
-    (void)This;
+    w32_drop_target_impl *impl = (w32_drop_target_impl *)This;
+    impl->pl->drag_inside = false;
     return S_OK;
+}
+
+static bool deliver_text(w32_platform *pl, const wchar_t *text, portico_window_point pos) {
+    int len = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 1)
+        return false;
+    char *utf8 = malloc((size_t)len);
+    if (!utf8)
+        return false;
+    const bool ok = WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8, len, nullptr, nullptr) == len;
+    if (ok) {
+        portico_window__ui_drop(pl->ui, utf8, (size_t)(len - 1), pos);
+    }
+    free(utf8);
+    return ok;
 }
 
 static HRESULT STDMETHODCALLTYPE dt_Drop(IDropTarget *This, IDataObject *pDataObj,
                                          DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
     (void)grfKeyState;
     w32_drop_target_impl *impl = (w32_drop_target_impl *)This;
-    if (!impl || !impl->pl || !impl->pl->ui || !pDataObj)
-        return E_FAIL;
+    impl->pl->drag_inside = false;
+    if (!pdwEffect)
+        return E_POINTER;
+    const bool copy = (*pdwEffect & DROPEFFECT_COPY) != 0;
+    *pdwEffect = DROPEFFECT_NONE;
+    if (!copy || !impl->pl->ui || !impl->pl->ui->drop || !pDataObj)
+        return S_OK;
 
     POINT p = {pt.x, pt.y};
     ScreenToClient(impl->pl->hwnd, &p);
@@ -70,52 +100,26 @@ static HRESULT STDMETHODCALLTYPE dt_Drop(IDropTarget *This, IDataObject *pDataOb
     if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fmt_text, &med))) {
         const wchar_t *wstr = (const wchar_t *)GlobalLock(med.hGlobal);
         if (wstr) {
-            int utf8_len = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
-            if (utf8_len > 1) {
-                char *utf8 = (char *)malloc((size_t)utf8_len);
-                if (utf8) {
-                    WideCharToMultiByte(CP_UTF8, 0, wstr, -1, utf8, utf8_len, nullptr, nullptr);
-                    portico_window__ui_paste(impl->pl->ui, utf8, (size_t)(utf8_len - 1));
-                    portico_window__ui_drop(impl->pl->ui, utf8, (size_t)(utf8_len - 1), drop_pos);
-                    free(utf8);
-                }
-            }
+            if (deliver_text(impl->pl, wstr, drop_pos))
+                *pdwEffect = DROPEFFECT_COPY;
             GlobalUnlock(med.hGlobal);
         }
         ReleaseStgMedium(&med);
     } else {
         FORMATETC fmt_file = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
         if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fmt_file, &med))) {
-            HDROP hdrop = (HDROP)GlobalLock(med.hGlobal);
-            if (hdrop) {
-                UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
-                if (count > 0) {
-                    wchar_t path_w[MAX_PATH];
-                    if (DragQueryFileW(hdrop, 0, path_w, MAX_PATH) > 0) {
-                        int utf8_len = WideCharToMultiByte(CP_UTF8, 0, path_w, -1, nullptr, 0,
-                                                           nullptr, nullptr);
-                        if (utf8_len > 1) {
-                            char *utf8 = (char *)malloc((size_t)utf8_len);
-                            if (utf8) {
-                                WideCharToMultiByte(CP_UTF8, 0, path_w, -1, utf8, utf8_len, nullptr,
-                                                    nullptr);
-                                portico_window__ui_paste(impl->pl->ui, utf8,
-                                                         (size_t)(utf8_len - 1));
-                                portico_window__ui_drop(impl->pl->ui, utf8, (size_t)(utf8_len - 1),
-                                                        drop_pos);
-                                free(utf8);
-                            }
-                        }
-                    }
-                }
-                GlobalUnlock(med.hGlobal);
+            HDROP hdrop = (HDROP)med.hGlobal;
+            const UINT len = DragQueryFileW(hdrop, 0, nullptr, 0);
+            if (len && len < UINT_MAX && (size_t)len < SIZE_MAX / sizeof(wchar_t)) {
+                wchar_t *path = malloc(((size_t)len + 1) * sizeof(*path));
+                if (path && DragQueryFileW(hdrop, 0, path, len + 1) == len &&
+                    deliver_text(impl->pl, path, drop_pos))
+                    *pdwEffect = DROPEFFECT_COPY;
+                free(path);
             }
             ReleaseStgMedium(&med);
         }
     }
-
-    if (pdwEffect)
-        *pdwEffect = DROPEFFECT_COPY;
     return S_OK;
 }
 
@@ -134,6 +138,7 @@ static IDropTargetVtbl g_drop_target_vtbl = {
 typedef struct w32_drop_source_impl {
     IDropSource source;
     LONG ref_count;
+    w32_platform *pl;
 } w32_drop_source_impl;
 
 static HRESULT STDMETHODCALLTYPE ds_QueryInterface(IDropSource *This, REFIID riid,
@@ -162,8 +167,8 @@ static ULONG STDMETHODCALLTYPE ds_Release(IDropSource *This) {
 
 static HRESULT STDMETHODCALLTYPE ds_QueryContinueDrag(IDropSource *This, BOOL fEscapePressed,
                                                       DWORD grfKeyState) {
-    (void)This;
-    if (fEscapePressed)
+    w32_drop_source_impl *impl = (w32_drop_source_impl *)This;
+    if (fEscapePressed || impl->pl->drag_cancelled)
         return DRAGDROP_S_CANCEL;
     if (!(grfKeyState & (MK_LBUTTON | MK_RBUTTON)))
         return DRAGDROP_S_DROP;
@@ -327,25 +332,25 @@ static IDataObjectVtbl g_data_object_vtbl = {
 
 PORTICO_WINDOW_API int portico_window_dnd_start(const portico_window_dnd_source *source) {
     w32_platform *pl = w32_active_platform();
-    if (!pl || !pl->hwnd || !pl->ole_initialized || !source)
+    if (!pl || !pl->hwnd || !pl->ole_initialized || pl->drag_active || !source ||
+        source->static_text_len > INT_MAX || !portico_window_drag_has_text(source))
         return -1;
-
-    pl->drag_source = *source;
-    pl->drag_active = true;
-
-    wchar_t *wstr = nullptr;
-    if (source->static_text && source->static_text_len) {
-        int wlen = MultiByteToWideChar(CP_UTF8, 0, source->static_text,
-                                       (int)source->static_text_len, nullptr, 0);
-        if (wlen > 0) {
-            wstr = (wchar_t *)malloc((size_t)(wlen + 1) * sizeof(wchar_t));
-            if (wstr) {
-                MultiByteToWideChar(CP_UTF8, 0, source->static_text, (int)source->static_text_len,
-                                    wstr, wlen);
-                wstr[wlen] = L'\0';
-            }
-        }
+    const DWORD effects = portico_window_drag_offer(drag_actions, source->actions);
+    if (!effects)
+        return -1;
+    const portico_window_drag drag = {.actions = source->actions, .callbacks = source->callbacks};
+    int len = (int)source->static_text_len;
+    int wlen =
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, source->static_text, len, nullptr, 0);
+    if (wlen <= 0 || (size_t)wlen >= SIZE_MAX / sizeof(wchar_t))
+        return -1;
+    wchar_t *wstr = malloc(((size_t)wlen + 1) * sizeof(*wstr));
+    if (!wstr || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, source->static_text, len, wstr,
+                                     wlen) != wlen) {
+        free(wstr);
+        return -1;
     }
+    wstr[wlen] = L'\0';
 
     w32_data_object_impl data_obj = {
         .data_obj = {.lpVtbl = &g_data_object_vtbl},
@@ -355,36 +360,31 @@ PORTICO_WINDOW_API int portico_window_dnd_start(const portico_window_dnd_source 
     w32_drop_source_impl drop_src = {
         .source = {.lpVtbl = &g_drop_source_vtbl},
         .ref_count = 1,
+        .pl = pl,
     };
 
-    DWORD effect = 0;
-    DWORD ok_effects = DROPEFFECT_COPY | DROPEFFECT_MOVE;
-    HRESULT hr =
-        DoDragDrop((IDataObject *)&data_obj, (IDropSource *)&drop_src, ok_effects, &effect);
-
+    pl->drag_active = true;
+    pl->drag_cancelled = false;
+    DWORD effect = DROPEFFECT_NONE;
+    HRESULT hr = DoDragDrop(&data_obj.data_obj, &drop_src.source, effects, &effect);
     pl->drag_active = false;
     free(wstr);
-
-    if (hr == DRAGDROP_S_DROP) {
-        if (source->callbacks.finished)
-            source->callbacks.finished(PORTICO_WINDOW_DND_ACTION_COPY, source->callbacks.user);
-        return 0;
-    } else {
-        if (source->callbacks.cancelled)
-            source->callbacks.cancelled(source->callbacks.user);
-        return (hr == DRAGDROP_S_CANCEL) ? 0 : -1;
-    }
+    if (hr != DRAGDROP_S_DROP && hr != DRAGDROP_S_CANCEL)
+        return -1;
+    portico_window_drag_complete(drag_actions, drag,
+                                 hr == DRAGDROP_S_DROP ? effect : DROPEFFECT_NONE);
+    return 0;
 }
 
 PORTICO_WINDOW_API bool portico_window_dnd_is_active(void) {
     w32_platform *pl = w32_active_platform();
-    return pl && pl->drag_active;
+    return pl && (pl->drag_active || pl->drag_inside);
 }
 
 PORTICO_WINDOW_API void portico_window_dnd_cancel(void) {
     w32_platform *pl = w32_active_platform();
-    if (pl)
-        pl->drag_active = false;
+    if (pl && pl->drag_active)
+        pl->drag_cancelled = true;
 }
 
 w32_drop_target_impl w32_drop_target(w32_platform *pl) {

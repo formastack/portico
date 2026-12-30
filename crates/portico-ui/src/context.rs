@@ -174,15 +174,15 @@ impl UiContext<'_> {
         Stats::from_raw(raw)
     }
 
-    /// Deliver a drag-and-drop payload into the UI at the given position.
+    /// Deliver a copied text drop of at most 1 MiB at the given position.
     pub fn deliver_drop(&mut self, payload: &str, pos: (f32, f32)) {
-        let c = cstr(payload);
         let pt = sys::optics_gfx_point { x: pos.0, y: pos.1 };
         let opts = sys::portico_ui_deliver_drop_opts {
-            payload: c.as_ptr(),
+            payload: payload.as_ptr().cast(),
             len: payload.len(),
             pos: pt,
         };
+        // SAFETY: the UI copies the borrowed byte range before returning.
         unsafe { sys::portico_ui_deliver_drop(self.raw, &opts) };
     }
 

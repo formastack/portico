@@ -78,7 +78,8 @@ typedef struct portico_window_dnd_source {
     const char *const *mime_types;
     uint32_t mime_count;
 
-    /* If text payload is static, can be provided directly without callbacks. */
+    /* Borrowed nonempty UTF-8 without embedded NULs. The backend copies
+     * static text during start. Wayland also supports provide_data. */
     const char *static_text;
     size_t static_text_len;
 
@@ -91,14 +92,18 @@ typedef struct portico_window_dnd_source {
 /* ================================================================== */
 
 /* Start an outgoing drag session on the current active window.
- * Returns 0 on success, or -1 if unsupported or drag initiation failed. */
+ * Supply at least one supported final action. Wayland needs a primary
+ * grab and data device manager v3. Return 0 on start, -1 on rejection.
+ * Completion can occur within the call. Keep callback state alive until
+ * completion or window teardown. */
 [[nodiscard]] PORTICO_WINDOW_API int
 portico_window_dnd_start(const portico_window_dnd_source *source);
 
 /* Query whether an outgoing or incoming drag session is currently active. */
 PORTICO_WINDOW_API bool portico_window_dnd_is_active(void);
 
-/* Cancel the active drag session if one is in flight. */
+/* Request cancellation of the active outgoing drag. A native event loop
+ * can complete this asynchronously. Keep the callback state alive. */
 PORTICO_WINDOW_API void portico_window_dnd_cancel(void);
 
 #ifdef __cplusplus

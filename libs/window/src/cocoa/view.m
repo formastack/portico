@@ -113,20 +113,28 @@ static int key_id(NSEvent *event) {
 }
 
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
-    (void)sender;
-    return NSDragOperationCopy | NSDragOperationMove;
+    if (_platform)
+        _platform->drag_inside = true;
+    return [self draggingUpdated:sender];
 }
 
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
-    (void)sender;
-    return NSDragOperationCopy | NSDragOperationMove;
+    if (!_platform || !_platform->ui || !_platform->ui->drop)
+        return NSDragOperationNone;
+    return [sender draggingSourceOperationMask] & NSDragOperationCopy;
 }
 
 - (void)draggingExited:(id<NSDraggingInfo>)sender {
     (void)sender;
+    if (_platform)
+        _platform->drag_inside = false;
 }
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    if (_platform)
+        _platform->drag_inside = false;
+    if ([self draggingUpdated:sender] != NSDragOperationCopy)
+        return NO;
     NSPasteboard *pboard = [sender draggingPasteboard];
     NSPoint loc = [self convertPoint:[sender draggingLocation] fromView:nil];
     portico_window_point drop_pos = (portico_window_point){(float)loc.x, (float)loc.y};
@@ -135,8 +143,7 @@ static int key_id(NSEvent *event) {
         NSString *str = [pboard stringForType:NSPasteboardTypeString];
         if (str) {
             const char *utf8 = [str UTF8String];
-            if (utf8 && _platform && _platform->ui) {
-                portico_window__ui_paste(_platform->ui, utf8, strlen(utf8));
+            if (utf8 && *utf8) {
                 portico_window__ui_drop(_platform->ui, utf8, strlen(utf8), drop_pos);
                 return YES;
             }
@@ -149,8 +156,7 @@ static int key_id(NSEvent *event) {
             NSString *path = [fileURL path];
             if (path) {
                 const char *utf8 = [path UTF8String];
-                if (utf8 && _platform && _platform->ui) {
-                    portico_window__ui_paste(_platform->ui, utf8, strlen(utf8));
+                if (utf8 && *utf8) {
                     portico_window__ui_drop(_platform->ui, utf8, strlen(utf8), drop_pos);
                     return YES;
                 }
@@ -164,7 +170,8 @@ static int key_id(NSEvent *event) {
     sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
     (void)session;
     (void)context;
-    return NSDragOperationCopy | NSDragOperationMove;
+    return _platform ? portico_window_drag_offer(cocoa_drag_actions, _platform->drag_source.actions)
+                     : NSDragOperationNone;
 }
 
 - (void)draggingSession:(NSDraggingSession *)session
@@ -172,14 +179,11 @@ static int key_id(NSEvent *event) {
               operation:(NSDragOperation)operation {
     (void)session;
     (void)screenPoint;
-    if (_platform) {
+    if (_platform && _platform->drag_active) {
+        const portico_window_drag drag = _platform->drag_source;
+        _platform->drag_source = (portico_window_drag){};
         _platform->drag_active = false;
-        if (_platform->drag_source.callbacks.finished && operation != NSDragOperationNone) {
-            _platform->drag_source.callbacks.finished(PORTICO_WINDOW_DND_ACTION_COPY,
-                                                      _platform->drag_source.callbacks.user);
-        } else if (_platform->drag_source.callbacks.cancelled && operation == NSDragOperationNone) {
-            _platform->drag_source.callbacks.cancelled(_platform->drag_source.callbacks.user);
-        }
+        portico_window_drag_complete(cocoa_drag_actions, drag, (uint32_t)operation);
     }
 }
 

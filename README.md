@@ -106,13 +106,18 @@ The root platform workspace remains independent of Optics.
 
 ## Migrate an existing client
 
-Portico 0.0.138 changes the window ABI. Rebuild C and Rust dependents.
+Portico 0.0.138 changes the window and UI ABIs. Rebuild C and Rust dependents.
 Use `portico_window_opts` for native attach, frame and detach. Observe
 [pause and resume events](docs/reference/api.md#application-activity) in
 `on_event`. Move Optics start, stop, record and prepare callbacks to
 `portico_render_opts` and call `portico_render_run`. Window points and
 rectangles now belong to Portico. Use `portico_render_headless_*` for pixel
 readback. Existing UI applications can keep `portico_app_run`.
+
+Remove `preview_rect` from `portico_ui_dnd_source_desc` initializers. Supply
+`portico_window_ui_host.drop` to receive copied text at a position. Clipboard
+paste callbacks no longer receive drops. Allow `PORTICO_UI_DND_ACTION_COPY`
+on text targets. See [drag and drop](docs/reference/api.md#drag-and-drop).
 
 Rust startup and recording callbacks expose
 [borrowed handles](docs/explanation/rust-bindings.md#callback-lifetimes).

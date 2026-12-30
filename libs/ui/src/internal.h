@@ -365,14 +365,10 @@ struct portico_ui {
         bool active;
         portico_ui_id source_id;
         optics_gfx_point press_pos;
-        char drag_text[PORTICO_UI_PASTE_MAX];
-        uint32_t drag_text_len;
-        uint32_t drag_actions;
-        optics_gfx_rect preview_rect;
     } dnd_source;
 
     struct {
-        char drop_buf[PORTICO_UI_PASTE_MAX];
+        char drop_buf[PORTICO_UI_PASTE_MAX + 1];
         uint32_t drop_len;
         optics_gfx_point drop_pos;
         uint64_t drop_frame;
