@@ -1,7 +1,7 @@
 render_inc = include_directories('include')
 render_deps = [window_dep, gfx_dep, m_dep]
 if portico_android
-  render_deps += cc.find_library('log')
+  render_deps += log_dep
 endif
 render_lib = library('portico_render',
   'src/version.c', 'src/render.c', 'src/headless.c',

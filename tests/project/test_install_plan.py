@@ -124,6 +124,10 @@ class InstallPlan(unittest.TestCase):
                 expected = package_names(LIBRARY_REQUIREMENTS[module])
                 allowed = package_names(LIBRARY_DEPENDENCIES[module])
             with self.subTest(package=package):
+                if build.system == "android":
+                    for line in flags:
+                        if line.startswith("Libs"):
+                            self.assertNotRegex(line, r"\s(?:-L)?(?:/|[A-Za-z]:[\\/])")
                 # Meson folds private linker inputs into Requires for a static
                 # SDK. Only transitive dependencies may appear as extra edges.
                 self.assertLessEqual(direct | private, allowed)

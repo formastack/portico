@@ -7,7 +7,7 @@ elif host_machine.system() == 'windows'
   gamepad_deps += cc.find_library('xinput1_4')
 elif host_machine.system() == 'android'
   gamepad_backend = 'src/android.c'
-  gamepad_deps += cc.find_library('android')
+  gamepad_deps += android_dep
 else
   error('Unsupported gamepad backend')
 endif

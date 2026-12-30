@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Android SDK linker flags relative to the consumer’s NDK sysroot
+  when Meson prefers static libraries.
 - **Breaking version check.** Pass the exact header version to each
   `*_version_check`. Use `*_version_number` for version ordering.
 - Target the independent Optics 0.1.0 SDK for graphics. Platform-only

@@ -85,6 +85,7 @@ def build_projects(out, sdk, name, *, release, tests=False, platform_only=False,
     ui = "false" if name == "canvas" else "true"
     options = ["--buildtype=release" if release else "--buildtype=debugoptimized",
                "-Db_ndebug=if-release",
+               "-Dprefer_static=" + ("false" if tests else "true"),
                "-Ddefault_library=" + ("shared" if tests else "static"),
                "-Dtests=" + ("true" if tests else "false")]
     if platform_only:
@@ -96,7 +97,6 @@ def build_projects(out, sdk, name, *, release, tests=False, platform_only=False,
                     "-Dpkg_config_path=" + str(optics / "meson-uninstalled")]
     demo = examples and not (tests or platform_only)
     configure(ROOT, build, cross, *options, *graphics, "-Daudio=enabled", "-Dgamepad=enabled",
-              "-Dprefer_static=" + ("false" if tests else "true"),
               "-Dexamples=" + ("true" if demo else "false"), "-Ddevtools=disabled")
     run("meson", "compile", "-C", build, *(["portico_demo"] if demo else []))
     return build

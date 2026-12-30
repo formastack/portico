@@ -9,7 +9,7 @@ elif host_machine.system() == 'windows'
   audio_deps += cc.find_library('ole32')
 elif host_machine.system() == 'android'
   audio_source = 'src/aaudio.c'
-  audio_deps += cc.find_library('aaudio')
+  audio_deps += declare_dependency(link_args : '-laaudio')
 else
   error('Unsupported audio backend')
 endif

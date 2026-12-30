@@ -16,6 +16,12 @@ portico_pkg_version = '=' + meson.project_version()
 threads_dep = dependency('threads')
 fs = import('fs')
 portico_android = host_machine.system() == 'android'
+if portico_android
+  # Keep the NDK location out of installed pkg-config metadata, including
+  # when prefer_static resolves system libraries to absolute .so paths.
+  android_dep = declare_dependency(link_args : '-landroid')
+  log_dep = declare_dependency(link_args : '-llog')
+endif
 gfx_dep = dependency('optics-gfx', version : optics_pkg_version, required : get_option('render'))
 opt_render = gfx_dep.found()
 opt_ui = opt_render and get_option('ui')
@@ -31,7 +37,7 @@ if opt_audio and host_machine.system() == 'linux'
 endif
 gfx_vulkan = opt_render and host_machine.system() in ['linux', 'android']
 if gfx_vulkan and (get_option('examples') or get_option('tests'))
-  vulkan_dep = portico_android ? cc.find_library('vulkan') : dependency('vulkan')
+  vulkan_dep = portico_android ? declare_dependency(link_args : '-lvulkan') : dependency('vulkan')
 endif
 if host_machine.system() == 'linux'
   add_project_arguments('-D_GNU_SOURCE', language : 'c')
