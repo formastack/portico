@@ -11,9 +11,11 @@
 #include <portico/window/loop.h>
 #include <portico/window/state.h>
 
+#include "frame/output.h"
 #include "input/event_internal.h"
 #include "platform_internal.h"
 #include "platform_wakeup.h"
+#include <stdatomic.h>
 
 #if (defined(PORTICO_WINDOW_BACKEND_WAYLAND) + defined(PORTICO_WINDOW_BACKEND_WIN32) +             \
      defined(PORTICO_WINDOW_BACKEND_COCOA) + defined(PORTICO_WINDOW_BACKEND_ANDROID) +             \
@@ -100,20 +102,6 @@ PORTICO_WINDOW_API void portico_window_record_mark_static(void) {
 #endif
 }
 
-optics_gfx_display_list *portico_window_record_host_canvas(const portico_window_opts *cfg,
-                                                           float scale) {
-    if (!cfg || !cfg->record)
-        return nullptr;
-    optics_gfx_encoder *enc = nullptr;
-    if (optics_gfx_encoder_create(&(optics_gfx_encoder_desc){}, &enc) != OPTICS_GFX_OK)
-        return nullptr;
-    cfg->record(enc, scale, cfg->user);
-    optics_gfx_display_list *list = nullptr;
-    (void)optics_gfx_encoder_finish(enc, &list);
-    optics_gfx_encoder_destroy(enc);
-    return list;
-}
-
 PORTICO_WINDOW_API void portico_window_request_frame_skip_render(void) {
     if (portico_window_headless__active()) {
         portico_window_headless__request_frame_skip_render();
@@ -130,32 +118,35 @@ PORTICO_WINDOW_API void portico_window_request_frame_skip_render(void) {
 #endif
 }
 
+/* Keep ownership through teardown. A late post for a closing native loop
+ * must never fall through to an unrelated live headless session. */
+static atomic_bool native_running;
+
 PORTICO_WINDOW_API int portico_window_post_to_main_thread(portico_window_main_thread_fn fn,
                                                           void *user) {
-    if (portico_window_headless__post_to_main_thread(fn, user) == 0)
-        return 0;
-#if defined(PORTICO_WINDOW_BUILD_NO_BACKEND)
-    return -1;
-#else
-    /* The backend wakeup seam (platform_wakeup.h) IS the delivery
-     * mechanism: each backend registers a thread-safe kick that makes its
-     * event-loop wait return, and drains the shared FIFO on the loop
-     * thread. See window/loop.h for the public contract. */
+    if (portico_window_headless__active() || !atomic_load(&native_running))
+        return portico_window_headless__post_to_main_thread(fn, user);
     return portico_window_platform_wakeup_post(fn, user);
-#endif
 }
 
 PORTICO_WINDOW_API int portico_window_run(const portico_window_opts *cfg) {
     /* The host canvas and the UI host are independently optional. */
-    if (!cfg) {
+    const portico_window_presenter *p = cfg ? cfg->presenter : nullptr;
+    if (!cfg || (p && (cfg->attach || cfg->detach || cfg->frame || !p->configure || !p->detach ||
+                       !p->shutdown || !p->publish || !p->claim || !p->draw))) {
         return 1;
     }
+#if defined(PORTICO_WINDOW_BUILD_NO_BACKEND)
+    return 2;
+#else
+    const bool admitted =
+        !portico_window_headless__active() && !atomic_exchange(&native_running, true);
 #if defined(PORTICO_WINDOW_BACKEND_ANDROID)
-    /* The glue looper has to acknowledge lifecycle callbacks even if the
-     * process already has a window. Android owns its seam after admission. */
-    return portico_window_run_android(cfg);
-#elif defined(PORTICO_WINDOW_BACKEND_WAYLAND) || defined(PORTICO_WINDOW_BACKEND_WIN32) ||          \
-    defined(PORTICO_WINDOW_BACKEND_COCOA)
+    /* Even a rejected Activity must acknowledge framework lifecycle callbacks. */
+    int rc = portico_window_run_android(cfg, admitted);
+#else
+    if (!admitted)
+        return 1;
     /* Install the pre-fold event seam (ADR-0107) for the whole run; the
      * active backend routes every reified event through it. */
     portico_window__event_seam_configure(cfg->on_event, cfg->user);
@@ -167,9 +158,10 @@ PORTICO_WINDOW_API int portico_window_run(const portico_window_opts *cfg) {
     int rc = portico_window_run_cocoa(cfg);
 #endif
     portico_window__event_seam_clear();
+#endif
+    if (admitted)
+        atomic_store(&native_running, false);
     return rc;
-#else
-    return 2; /* PORTICO_WINDOW_BUILD_NO_BACKEND */
 #endif
 }
 

@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo::rerun-if-changed=src/host.c");
+    println!("cargo::rerun-if-changed=src/dirs.h");
+    println!("cargo::rerun-if-changed=../../libs/android_jni.h");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
         return;
     }

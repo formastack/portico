@@ -9,6 +9,9 @@
 #include <cstdio>
 
 int main() {
+    if (portico_window_version_number() != PORTICO_WINDOW_VERSION_NUMBER)
+        return 1;
+#ifdef PORTICO_HAVE_RENDER
     const char *ver = optics_gfx_version_string();
     if (!ver || ver[0] == '\0') {
         std::fprintf(stderr, "optics_gfx_version_string returned empty\n");
@@ -56,5 +59,6 @@ int main() {
         return 1;
     }
 
+#endif
     return 0;
 }

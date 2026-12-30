@@ -40,20 +40,36 @@ endif
 input_src = window_src / 'input'
 frame_src = window_src / 'frame'
 
-# Exercise the real JNI callbacks and the glue looper's wake queue without
-# the Android SDK. The framework substitute is private to this executable.
-android_services = executable('test_android_services',
-  'android/test_android_services.c',
+# Android framework substitutes stay private to the host tests.
+android_service_sources = [
+  window_src / 'android/back.c',
   window_src / 'android/accessibility.c', window_src / 'android/clipboard.c',
   window_src / 'android/ime.c', window_src / 'a11y/a11y_util.c',
   window_src / 'platform_wakeup.c', input_src / 'event.c', input_src / 'platform_input.c',
   input_src / 'platform_text.c',
+]
+android_services = executable('test_android_services',
+  'android/test_android_services.c', android_service_sources,
   include_directories : [include_directories('android/fake'), window_test_inc],
   c_args : ['-DPORTICO_WINDOW_BUILDING=1'],
-  dependencies : [gfx_dep.partial_dependency(compile_args : true, includes : true),
-                  m_dep, optics_test_dep, threads_dep],
+  dependencies : [m_dep, optics_test_dep, threads_dep],
 )
 test('test_android_services', android_services, suite : 'unit')
+
+if host_machine.system() == 'linux'
+  # Drive the Android backend with a deterministic looper and display clock.
+  android_loop = executable('test_android_loop',
+    'android/test_android_loop.c',
+    window_src / 'app.c', window_src / 'app_headless.c',
+    window_src / 'android/run.c', window_src / 'android/presenter.c',
+    window_src / 'android/a11y_prefs.c', frame_src / 'display_pacer.c', android_service_sources,
+    include_directories : [include_directories('android/loop', 'android/fake'), window_test_inc],
+    c_args : ['-DPORTICO_WINDOW_BUILDING=1', '-DPORTICO_WINDOW_BACKEND_ANDROID=1'],
+    dependencies : [m_dep, optics_test_dep, threads_dep],
+  )
+  test('test_android_loop', android_loop, suite : 'integration', timeout : 10)
+  lifecycle_tests += android_loop
+endif
 
 foreach source, helpers : {
   'test_a11y_util.c': [window_src / 'a11y/a11y_util.c', input_src / 'platform_text.c'],
@@ -67,27 +83,17 @@ foreach source, helpers : {
   name = fs.stem(source)
   exe = executable(name, source, helpers,
     include_directories : window_test_inc,
-    dependencies : [gfx_dep, m_dep, optics_test_dep],
+    dependencies : [m_dep, optics_test_dep],
   )
   test(name, exe, suite : 'unit')
 endforeach
 
-foreach source, helpers : {
-  'frame/test_frame_mailbox.c': [frame_src / 'frame_mailbox.c'],
-  'test_platform_wakeup.c': [window_src / 'platform_wakeup.c'],
-  'frame/test_frame_pipeline_seam.c': [
-    input_src / 'event.c', frame_src / 'display_pacer.c',
-    frame_src / 'frame_mailbox.c', window_src / 'platform_wakeup.c',
-  ],
-}
-  name = fs.stem(source)
-  exe = executable(name, source, helpers,
-    include_directories : window_test_inc,
-    dependencies : [gfx_dep, m_dep, optics_test_dep, threads_dep],
-  )
-  test(name, exe, suite : 'unit')
-endforeach
 
+exe = executable('test_platform_wakeup', 'test_platform_wakeup.c', window_src / 'platform_wakeup.c',
+  include_directories : window_test_inc,
+  dependencies : [m_dep, optics_test_dep, threads_dep],
+)
+test('test_platform_wakeup', exe, suite : 'unit')
 foreach source, helpers : {
   'input/test_platform_keymap.c': [input_src / 'platform_keymap.c'],
   'frame/test_surface_geometry.c': [],
@@ -103,26 +109,23 @@ endforeach
 cursor_test = executable('test_cursor', 'input/test_cursor.c', input_src / 'cursor.c',
   include_directories : window_test_inc,
   c_args : ['-DPORTICO_WINDOW_BUILDING=1'],
-  dependencies : [gfx_dep, optics_test_dep],
+  dependencies : [optics_test_dep],
 )
 test('test_cursor', cursor_test, suite : 'unit')
 lifecycle_tests += cursor_test
 
-exe = executable('test_window_headless_lifecycle', 'test_window_headless_lifecycle.c',
-  dependencies : [window_dep, optics_test_dep],
-)
-test('window_headless_lifecycle', exe, suite : 'e2e')
 lifecycle_tests += exe
 
 if host_machine.system() == 'linux' and sd_dep.found()
   dbus_session = find_program('dbus-run-session', required : false)
   if dbus_session.found()
     settings_test = executable('test_portal_settings', 'test_portal_settings.c',
-      window_src / 'linux/portal_settings.c', window_src / 'linux/theme_watch_portal.c',
+      window_src / 'linux/portal_settings.c', window_src / 'linux/theme_watch_portal.c', window_src / 'fd_observe.c',
       window_src / 'linux/theme.c', window_src / 'linux/a11y_prefs.c', window_src / 'platform_wakeup.c',
       include_directories : window_test_inc,
       c_args : ['-DPORTICO_WINDOW_HAVE_PORTAL_WATCH=1'],
-      dependencies : [gfx_dep, optics_test_dep, sd_dep, threads_dep],
+      link_args : ['-Wl,--wrap=sd_bus_set_method_call_timeout'],
+      dependencies : [optics_test_dep, sd_dep, threads_dep],
     )
     test('portal_settings', dbus_session,
       args : ['--', settings_test, '--private-bus'],
@@ -142,7 +145,7 @@ if host_machine.system() == 'linux' and sd_dep.found()
       input_src / 'platform_text.c',
       include_directories : window_test_inc,
       c_args : ['-DPORTICO_WINDOW_HAVE_ATSPI=1'],
-      dependencies : [gfx_dep, optics_test_dep, sd_dep, threads_dep],
+      dependencies : [optics_test_dep, sd_dep, threads_dep],
     )
     test('a11y_atspi', dbus_session,
       args : ['--', atspi_test, '--private-bus'],
@@ -152,42 +155,20 @@ if host_machine.system() == 'linux' and sd_dep.found()
   endif
 endif
 
-# Hidden frame helpers are linked into the readback and damage scenarios.
-exe_frame_capture = executable('test_frame_capture',
-  'frame/test_frame_capture.c', frame_src / 'frame_capture.c',
-  include_directories : window_test_inc,
-  dependencies        : [window_dep, gfx_test_dep],
-)
-test('frame_capture', exe_frame_capture, suite : 'integration')
-
-exe_present_damage = executable('test_present_damage',
-  'frame/test_present_damage.c', frame_src / 'frame_mailbox.c',
-  include_directories : window_test_inc,
-  dependencies        : gfx_test_dep,
-)
-test('present_damage', exe_present_damage, suite : 'integration')
-
-# Native window conformance (ADR-0202).
-if window_backend != 'none'
-  conformance_deps = [window_dep, optics_test_dep]
-  if host_machine.system() != 'windows'
-    conformance_deps += threads_dep
-  endif
-  conformance_sources = files('test_window_conformance.c')
-  if window_backend == 'wayland'
-    conformance_deps += wl_client_dep
-    conformance_sources += files('wayland/wayland_test_pointer.c')
-    conformance_sources += wl.scan_xml('wayland/wlr-virtual-pointer-unstable-v1.xml')
-  endif
-  exe_window_conformance = executable('test_window_conformance',
-    conformance_sources,
-    include_directories : [window_inc],
-    dependencies        : conformance_deps,
-  )
-  test('window_conformance', exe_window_conformance,
-    suite   : 'conformance',
-    timeout : 30,
-  )
-endif
-
 subdir('wayland')
+
+native_headless = executable('test_native_headless', 'test_native_headless.c',
+  dependencies : [window_dep, optics_test_dep, threads_dep],
+)
+test('native_headless', native_headless, suite : 'e2e')
+lifecycle_tests += native_headless
+
+if window_backend == 'win32'
+  foreach name : ['native_win32', 'win32_input', 'win32_geometry', 'win32_presenter']
+    exe = executable('test_' + name, 'test_' + name + '.c',
+      include_directories : window_test_inc,
+      dependencies : [window_dep, optics_test_dep, cc.find_library('ole32'), cc.find_library('user32')],
+    )
+    test(name, exe, suite : 'conformance', timeout : 20)
+  endforeach
+endif

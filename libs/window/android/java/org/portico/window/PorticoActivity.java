@@ -10,6 +10,8 @@ import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 /**
  * Framework services for a native Portico window. NativeActivity continues
@@ -20,6 +22,29 @@ public class PorticoActivity extends NativeActivity {
     final PorticoEditor porticoEditor = new PorticoEditor();
     final PorticoAccessibility porticoAccessibility = new PorticoAccessibility();
     private View nativeContent;
+    private OnBackInvokedCallback backCallback;
+    private boolean resumed;
+
+    private static native void nativeBack(long session);
+
+    // Called from the native glue looper. Keep the dispatcher and its
+    // registration on the Activity thread. Each callback owns one cookie.
+    final void updateBack(long session) {
+        runOnUiThread(() -> {
+            clearBack();
+            if (session == 0 || !resumed || isFinishing() || isDestroyed()) return;
+            backCallback = () -> nativeBack(session);
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+        });
+    }
+
+    private void clearBack() {
+        if (backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            backCallback = null;
+        }
+    }
 
     @SuppressWarnings("deprecation")
     @Override protected void onCreate(Bundle saved) {
@@ -35,7 +60,20 @@ public class PorticoActivity extends NativeActivity {
         services.requestApplyInsets();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        clearBack();
+        super.onPause();
+    }
+
     @Override protected void onDestroy() {
+        resumed = false;
+        clearBack();
         porticoEditor.detach();
         porticoAccessibility.detach();
         super.onDestroy();

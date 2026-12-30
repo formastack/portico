@@ -53,5 +53,6 @@ void portico_window_emit_resize(uint32_t w, uint32_t h);
 void portico_window_emit_scale(float scale);
 void portico_window_emit_focus(bool focused);
 void portico_window_emit_close(void);
+void portico_window_emit_lifecycle(portico_window_event_type type);
 
 #endif /* PORTICO_WINDOW_EVENT_INTERNAL_H */

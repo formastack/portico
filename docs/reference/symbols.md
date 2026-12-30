@@ -33,6 +33,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_window_android_bind` | Call from the NDK native_app_glue android_main before portico_window_run or portico_app_run. |
 | `portico_window_android_content_rect` | NativeActivity's visible content rectangle in upright logical pixels. |
+| `portico_window_android_set_back_as_escape` | Route committed system Back gestures through the Escape key event seam. |
 
 ### `<portico/window/capability.h>`
 
@@ -73,12 +74,11 @@ sentence of its header comment. The headers remain the authoritative contract.
 
 | Symbol | Description |
 |--------|-------------|
-| `portico_window_headless_create` | Create and start a headless window session. |
-| `portico_window_headless_destroy` | Stop and destroy a headless window session in strict dependency order (desc->stop -> ui->stop -> GPU idle -> ui->destroy -> gfx teardown). |
+| `portico_window_headless_create` | Calls start synchronously. |
+| `portico_window_headless_destroy` |  |
 | `portico_window_headless_push_event` | Inject one platform-neutral event through the pre-fold event seam (ADR-0107) and fold surviving payloads into the next frame's portico_window_input. |
-| `portico_window_headless_step` | Advance the session by one deterministic frame of `dt_seconds` (<= 0 uses 1/60 s): folds queued input, builds the UI frame, records host content, submits onto the CPU or Vulkan offscreen canvas, and activates the snapshot. |
+| `portico_window_headless_step` | Drain posted work and fold pending input for one frame. |
 | `portico_window_headless_pixel_size` | Query the current physical pixel dimensions of the backing canvas/surface. |
-| `portico_window_headless_read_pixels` | Copy the most recently presented frame as tightly-packed RGBA8 bytes (width * height * 4 bytes) into `out_rgba`. |
 | `portico_window_headless_is_closed` | True once CLOSE was delivered or portico_window_close() / portico_app_quit() was called during a step. |
 | `portico_window_headless_frame_count` | Number of frames stepped so far. |
 | `portico_window_headless_last_presented` | True when the most recent step produced a presented frame (false when skipped via portico_window_record_mark_static or skip_render). |
@@ -100,7 +100,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_window_record_mark_static` | Declare the current frame's recorded host canvas content static. |
 | `portico_window_request_frame_skip_render` | Zero-render skip for hosts with a record callback: after a build in which the host knows the canvas content is unchanged *and* it still wants the active-rate cadence to continue, call this instead of (not in addition to) portico_window_record_mark_static. |
 | `portico_window_post_to_main_thread` | Post fn(user) to the window main thread. |
-| `portico_window_run` | Run the application until the window is closed. |
+| `portico_window_run` | Run one window loop on the calling thread. |
 
 ### `<portico/window/state.h>`
 
@@ -135,6 +135,67 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_window_system_prefers_dark` | Convenience: returns true when the system prefers dark OR no preference. |
 | `portico_window_color_scheme_watch` | Begin watching the system colour scheme. |
 | `portico_window_color_scheme_unwatch` | Stop watching and release platform resources. |
+
+## audio — native PCM playback
+
+### `<portico/audio.h>`
+
+| Symbol | Description |
+|--------|-------------|
+| `portico_audio_version` |  |
+| `portico_audio_version_number` |  |
+| `portico_audio_version_check` |  |
+| `portico_audio_version_string` |  |
+| `portico_audio_output_open` | Open the default output and start consuming PCM. |
+| `portico_audio_output_write` | Copy complete frames into the queue until full or the input is exhausted. |
+| `portico_audio_output_queued` | Return frames still in the application queue. |
+| `portico_audio_output_clear` | Discard queued frames at the next device callback. |
+| `portico_audio_output_close` | Stop and join device callbacks, discard any pending audio, free the stream. |
+
+## gamepad — gamepad discovery and input
+
+### `<portico/gamepad.h>`
+
+| Symbol | Description |
+|--------|-------------|
+| `portico_gamepad_version` |  |
+| `portico_gamepad_version_number` |  |
+| `portico_gamepad_version_check` |  |
+| `portico_gamepad_version_string` |  |
+| `portico_gamepad_open` | Open a manager, or return nullptr on allocation or initialization failure. |
+| `portico_gamepad_poll` | Obtain all current connections, up to PORTICO_GAMEPAD_CAPACITY. |
+| `portico_gamepad_close` | Close all input handles and release the manager. |
+| `portico_gamepad_android_input` | Forward borrowed controller events on the manager thread before dispatching keyboard and touch. |
+| `portico_gamepad_android_cancel` | Cancel input for all controllers on the manager thread. |
+
+## render — Optics presentation and offscreen rendering
+
+### `<portico/render.h>`
+
+| Symbol | Description |
+|--------|-------------|
+| `portico_render_version` |  |
+| `portico_render_version_number` |  |
+| `portico_render_version_check` | Requires the same major and at least the requested (minor, patch). |
+| `portico_render_version_string` |  |
+| `portico_render_run` |  |
+
+### `<portico/render/headless.h>`
+
+| Symbol | Description |
+|--------|-------------|
+| `portico_render_headless_create` | Create and start a headless window session. |
+| `portico_render_headless_destroy` | Stop and destroy a headless window session in strict dependency order (desc->stop -> ui->stop -> GPU idle -> ui->destroy -> gfx teardown). |
+| `portico_render_headless_push_event` | Inject one platform-neutral event through the pre-fold event seam (ADR-0107) and fold surviving payloads into the next frame's portico_window_input. |
+| `portico_render_headless_step` | Advance the session by one deterministic frame of `dt_seconds` (<= 0 uses 1/60 s): folds queued input, builds the UI frame, records host content, submits onto the CPU or Vulkan offscreen canvas, and activates the snapshot. |
+| `portico_render_headless_pixel_size` | Query the current physical pixel dimensions of the backing canvas/surface. |
+| `portico_render_headless_read_pixels` | Copy the most recently presented frame as tightly-packed RGBA8 bytes (width * height * 4 bytes) into `out_rgba`. |
+| `portico_render_headless_is_closed` | True once CLOSE was delivered or portico_window_close() / portico_app_quit() was called during a step. |
+| `portico_render_headless_frame_count` | Number of frames stepped so far. |
+| `portico_render_headless_last_presented` | True when the most recent step produced a presented frame (false when skipped via portico_window_record_mark_static or skip_render). |
+| `portico_render_headless_a11y_walk` | Walk the activated UI snapshot's semantic/accessibility tree. |
+| `portico_render_headless_a11y_activate` | Activate one semantic node (same verb as assistive technology). |
+| `portico_render_headless_a11y_focus` | Move keyboard focus to one semantic node without activating it. |
 
 ## ui — immediate-mode UI engine
 
@@ -197,10 +258,10 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_ui_snapshot_release` |  |
 | `portico_ui_snapshot_generation` |  |
 | `portico_ui_snapshot_submit` |  |
-| `portico_ui_generation` | Generation progression & presentation handshake (ADR-0094). |
-| `portico_ui_snapshot_activate` | Activate exactly the successfully presented snapshot, or explicitly select one in a headless host. |
+| `portico_ui_generation` | Each portico_ui_end publishes a new generation (ADR-0094). |
+| `portico_ui_snapshot_activate` | Select the snapshot for interaction and accessibility. |
 | `portico_ui_snapshot_accessibility_walk` |  |
-| `portico_ui_last_presented_generation` |  |
+| `portico_ui_last_presented_generation` | Generation of the last activated snapshot. |
 | `portico_ui_snapshot_display_list` | Borrowed immutable list, valid while the snapshot is retained. |
 | `portico_ui_anim_pending` | True while motion or a pending hover tooltip needs another UI frame. |
 | `portico_ui_frame_needs_repaint` | True if the frame just built would paint anything different from what is already on screen: base-tree or placed-subtree damage (geometry, draw lists, lifecycle), a transient node or tooltip changing appearance or position, an eased value still in transit, or the caret's blink phase *flipping* against the phase that is actually presented. |

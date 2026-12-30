@@ -1,36 +1,6 @@
-/*
- * window/loop.h — cross-platform application entry point.
- *
- * portico_window_run() opens a window, creates a gfx device, surface and canvas,
- * runs the platform event loop and drives the frame cadence. window depends on
- * gfx only: what is drawn comes from two independent, optional sources.
- *
- *   - Host canvas content: `record(enc, scale)` runs on the UI thread and
- *     records into an immutable display list; `prepare(frame, ...)` runs a
- *     pre-canvas GPU pass. Both are plain gfx.
- *   - A UI layer: `ui` is an `portico_window_ui_host` (window/host.h) that builds a frame
- *     from the folded input and publishes immutable snapshots. Its visuals
- *     composite over the host canvas content. window never includes a UI
- *     header; `app` binds ui to this seam.
- *
- * Lifecycle: start(device) → frames → stop(device), around the UI host's own
- * start/stop/destroy.
- *
- * One platform backend is compiled in per build (ADR-0044): Wayland
- * (src/wayland/run.c), Win32 (src/win32/run.c), Cocoa (src/cocoa/run.m),
- * or Android (src/android/run.c, see <portico/window/android.h>) —
- * dispatched from portico_window_run in src/app.c. Defining PORTICO_WINDOW_BUILD_NO_BACKEND
- * produces a linkable libportico_window whose portico_window_run returns non-zero, for
- * platform-less CI / bindgen builds.
- *
- * Concurrency: portico_window_run blocks the calling thread until the window is
- * closed. All callbacks run on that thread unless window/host.h says otherwise.
- */
 #ifndef PORTICO_WINDOW_LOOP_H
 #define PORTICO_WINDOW_LOOP_H
 
-#include <optics/gfx/canvas.h>
-#include <optics/gfx/core.h>
 #include <portico/window/event.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -57,12 +27,9 @@ extern "C" {
 
 #define PORTICO_WINDOW_VERSION_MAJOR 0
 #define PORTICO_WINDOW_VERSION_MINOR 0
-#define PORTICO_WINDOW_VERSION_PATCH 137
+#define PORTICO_WINDOW_VERSION_PATCH 138
 
-/* Packed integer version, monotonic — identical layout to
- * OPTICS_GFX_VERSION_NUMBER (major in bits 16..23, minor 8..15, patch 0..7).
- * The whole stack shares one versioning scheme so a consumer can check
- * every library it loads the same way. */
+/* Version fields occupy bits 16–23, 8–15 and 0–7. */
 #define PORTICO_WINDOW_VERSION_NUMBER                                                              \
     (((uint32_t)PORTICO_WINDOW_VERSION_MAJOR << 16) |                                              \
      ((uint32_t)PORTICO_WINDOW_VERSION_MINOR << 8) | (uint32_t)PORTICO_WINDOW_VERSION_PATCH)
@@ -81,77 +48,49 @@ PORTICO_WINDOW_API const char *portico_window_version_string(void);
 /* The UI layer plugged into the frame loop; defined in <portico/window/host.h>. */
 typedef struct portico_window_ui_host portico_window_ui_host;
 
-/* Per-frame host canvas recording callback (ADR-0127).
- *
- * Runs on the UI / main thread outside any open Vulkan frame. The host records
- * vector geometry, glyph runs, and brushes into `enc` using the immutable
- * display list recording model (ADR-0088). `scale` is the current device-pixel
- * ratio (Wayland `wl_surface.preferred_buffer_scale`); record in logical
- * coordinates and wrap the drawing in `optics_gfx_encoder_scale(enc, scale, scale)`
- * when the content must be crisp at device resolution. Glyph runs are recorded
- * with `optics_text_record` at the same scale.
- *
- * The recorded commands are compiled into an immutable optics_gfx_display_list and
- * submitted under the UI layer's visuals. This is the only host canvas path:
- * there is no live-canvas callback, so recording never touches a swapchain
- * and every backend uses the same decoupled presentation pipeline
- * (ADR-0124/ADR-0127). */
-typedef void (*portico_window_record_fn)(optics_gfx_encoder *enc, float scale, void *user);
+typedef struct portico_window_input portico_window_input;
+typedef struct portico_window_presenter portico_window_presenter;
+typedef struct portico_window_point {
+    float x, y;
+} portico_window_point;
+typedef struct portico_window_rect {
+    float x, y, w, h;
+} portico_window_rect;
 
-/* Per-frame prepare callback (optional).
- *
- * Runs after window acquires the frame and before window begins the primary
- * canvas pass on the swapchain image. `frame` is live in
- * OPTICS_GFX_FRAME_STATE_RECORDING with no active render pass.
- *
- * This hook enables multi-pass workloads: offscreen render targets,
- * compute dispatch (e.g. blur and shadow filters), or custom passes that
- * produce images consumed downstream by `portico_window_record_fn`. */
-typedef void (*portico_window_prepare_fn)(optics_gfx_frame *frame, optics_gfx_canvas *canvas,
-                                          optics_gfx_device *device, float scale, void *user);
+typedef enum portico_window_surface_kind : uint32_t {
+    PORTICO_WINDOW_SURFACE_WAYLAND,
+    PORTICO_WINDOW_SURFACE_WIN32,
+    PORTICO_WINDOW_SURFACE_ANDROID,
+    PORTICO_WINDOW_SURFACE_COCOA,
+} portico_window_surface_kind;
 
-/* Application-resource lifecycle.
- *
- * `start` runs after window has created its gfx device and canvas and after
- * the UI host started, but before the first frame. Returning false aborts
- * the run. `stop` runs after the frame loop and before window destroys any of
- * those objects, allowing hosts to release device-backed resources in
- * dependency order. `stop` is called only when `start` was absent or
- * returned true. */
-typedef bool (*portico_window_start_fn)(optics_gfx_device *device, void *user);
-typedef void (*portico_window_stop_fn)(optics_gfx_device *device, void *user);
+/* Borrowed until detach. Wayland uses wl_display and wl_surface, Win32
+ * HINSTANCE and HWND, Android ANativeWindow, Cocoa CAMetalLayer. Extents
+ * are in pixels. The native host retains ownership of both handles. */
+typedef struct portico_window_surface {
+    portico_window_surface_kind kind;
+    void *display, *window;
+    uint32_t width, height;
+    float scale;
+} portico_window_surface;
 
-/* Pre-fold event interception (optional, ADR-0107).
- *
- * window reifies each native event into an `portico_window_event` (window/event.h) in
- * arrival order. When `on_event` is set, window invokes it once per event,
- * synchronously on the portico_window_run thread, *before* folding survivors
- * into the frame's portico_window_input. The host may drop an event (return
- * PORTICO_WINDOW_EVENT_DROP) or rewrite its fields and deliver it (mutate `*ev`,
- * return PORTICO_WINDOW_EVENT_PASS). This is the only point at which a host may change
- * what the UI layer sees.
- *
- * `on_event == nullptr` (the default) is behaviourally identical to a
- * build without this seam and incurs no per-event cost. Events flagged
- * PORTICO_WINDOW_EVENT_F_UNDROPPABLE (CLOSE / RESIZE / SCALE / FOCUS) are still
- * delivered to the callback but cannot be dropped. */
 typedef struct portico_window_opts {
-    const char *title;                /* window title (UTF-8, optional)       */
-    const char *app_id;               /* Wayland desktop app ID (optional)    */
-    int32_t width;                    /* initial logical width (0 = default)  */
-    int32_t height;                   /* initial logical height (0 = default) */
-    bool dark;                        /* force dark; false = follow system    */
-    const portico_window_ui_host *ui; /* UI layer (window/host.h); nullptr = canvas only */
-    bool log_raw;                     /* debug raw input events to stderr     */
-    bool no_clear;                    /* skip canvas clear; preserves content rendered in prepare */
-    bool
-        client_side_decorations; /* Wayland host draws its own controls, without negotiating SSD. */
-    portico_window_event_fn on_event;  /* pre-fold event interception (optional, ADR-0107) */
-    portico_window_start_fn start;     /* resource setup before first frame (optional) */
-    portico_window_stop_fn stop;       /* resource teardown before window GPU teardown (optional) */
-    portico_window_record_fn record;   /* host canvas recorder, the only canvas path (optional) */
-    portico_window_prepare_fn prepare; /* pre-canvas frame compute/render pass (optional) */
-    void *user;                        /* opaque pointer passed to callbacks */
+    const char *title, *app_id;
+    int32_t width, height;
+    bool dark, log_raw, client_side_decorations;
+    portico_window_event_fn on_event;
+    void *user;
+    /* On the window thread. A successful attach is paired with detach,
+     * including surface replacement on Android. Return false to report
+     * failure. Call portico_window_close() for an ordinary exit.
+     * Frame owns the native buffer commit and receives the latest size. */
+    bool (*attach)(void *user, const portico_window_surface *surface);
+    void (*detach)(void *user);
+    bool (*frame)(void *user, const portico_window_surface *surface,
+                  const portico_window_input *input);
+    /* Optional engine integration. A presenter replaces attach/detach/frame. */
+    const portico_window_ui_host *ui;
+    const portico_window_presenter *presenter;
 } portico_window_opts;
 
 /* Monotonic time in nanoseconds: the clock every pacing deadline and wake
@@ -234,26 +173,27 @@ typedef void (*portico_window_main_thread_fn)(void *user);
 
 /* Post fn(user) to the window main thread.
  *
- * Thread-safe: callable from ANY thread (worker threads, OS callbacks,
- * watcher pumps). The function runs on the main thread the next time the
- * event loop wakes, outside the UI layer's frame — so posted callbacks may
- * legally call main-thread-affine APIs. Posts made
- * while no portico_window_run loop is active are dropped and portico_window_run's
- * teardown drains or rejects everything still queued, so fn never runs
- * against torn-down host state.
+ * Thread-safe. The loop invokes each accepted callback exactly once on
+ * its own thread, outside the UI frame, in queue order. Posting alone
+ * does not request a paint. Teardown rejects new posts and drains accepted
+ * work before stopping the host, including work queued during startup.
  *
- * Ordering: callbacks posted from a single thread run in FIFO order within
- * the frame that drains them (posts from different threads are serialized
- * by arrival). Delivery is coalesced with the loop's normal wakeups: a post
- * does not by itself schedule a paint, it only runs the callback.
+ * In a headless callback, posts target that session. Otherwise a running
+ * native loop takes precedence. With only headless sessions, a post goes
+ * to the caller's most recent live session or, on an unbound worker, the
+ * sole live session. Keep user data valid until the callback runs.
  *
- * Returns 0 when queued, -1 when no loop is currently registered (fn is
- * never run in that case — the caller retains ownership of user). */
+ * Returns 0 when queued. On -1 (no unambiguous live target, null callback
+ * or allocation failure), the callback never runs and user stays with
+ * the caller. */
 [[nodiscard]] PORTICO_WINDOW_API int
 portico_window_post_to_main_thread(portico_window_main_thread_fn fn, void *user);
 
-/* Run the application until the window is closed. Returns 0 on success,
- * non-zero on platform failure (no display, GPU init failure, etc.). */
+/* Run one window loop on the calling thread. Concurrent and nested runs
+ * fail. The opts, callbacks and user data must stay valid through return.
+ * On Wayland the first buffer commit maps the window.
+ * Returns 0 on success,
+ * non-zero on platform failure (no display, attachment failure, etc.). */
 [[nodiscard]] PORTICO_WINDOW_API int portico_window_run(const portico_window_opts *opts);
 
 #ifdef __cplusplus

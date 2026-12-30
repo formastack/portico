@@ -1,0 +1,14 @@
+[package]
+workspace = "../.."
+name = "portico-build"
+description = "Native SDK discovery and FFI generation for the Portico platform libraries"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bindgen = "0.72"
+pkg-config = "0.3"

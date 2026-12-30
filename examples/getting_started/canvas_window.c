@@ -1,7 +1,8 @@
+#include <portico/render.h>
 /*
  * canvas_window.c — native window drawing 2D vectors without portico_ui (ADR-0171).
  *
- * Links only portico_window and optics_gfx (no UI engine, no text shaping).
+ * portico_render connects the native window loop to an Optics Canvas.
  * Demonstrates recorded display lists, smooth animation pacing, and direct input.
  * Press Esc to close.
  */
@@ -72,7 +73,7 @@ static portico_window_event_disposition on_event(portico_window_event *ev, void 
 
 int main(void) {
     canvas_window_state app = {.pointer_x = 360.0f, .pointer_y = 220.0f};
-    return portico_window_run(&(portico_window_opts){
+    return portico_render_run(&(portico_render_opts){
         .title = "Portico — Canvas Window",
         .app_id = "org.portico.getting-started.canvas-window",
         .width = 720,

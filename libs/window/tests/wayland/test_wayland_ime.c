@@ -140,12 +140,12 @@ int main(void) {
     portico_window__event_seam_clear();
     OT_EXPECT(batches == 3);
     portico_window_input in = {};
-    portico_window_input_drain(&pl.acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&pl.acc, &in, (portico_window_point){}, 0);
     wp_ime_drain(&pl, &in);
     OT_EXPECT(!strcmp(in.text_utf8, "X") && !strcmp(in.preedit_utf8, "ime"));
     OT_EXPECT(in.preedit_cursor == 1 && in.preedit_sel_hi == 3);
     OT_EXPECT(in.ime_delete_before == 2 && in.ime_delete_after == 1);
-    portico_window_input_drain(&pl.acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&pl.acc, &in, (portico_window_point){}, 0);
     wp_ime_drain(&pl, &in);
     OT_EXPECT(in.text_utf8[0] == '\0' && in.ime_delete_before == 0 && in.ime_delete_after == 0);
     OT_EXPECT(!strcmp(in.preedit_utf8, "ime"));

@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Save an Optics Wayland trace while the application is still running."""
+"""Save a Portico Wayland trace while the application is still running."""
 
 import argparse
 import errno
 import math
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
 import sys
 from time import monotonic
 
-_HEADER_PREFIX = b"# portico Wayland pacing "
+from analyze_wayland_pace import HEADER
+
+_HEADER = re.compile(re.escape(HEADER.encode()) + rb"-?\d+\n")
 _SHUTDOWN_GRACE_SECONDS = 3.0
 
 
@@ -27,7 +30,7 @@ def _drain_nonblocking(reader, stream):
                 break
             if not message:
                 break
-            seen_header |= message.startswith(_HEADER_PREFIX)
+            seen_header |= bool(_HEADER.fullmatch(message))
             stream.write(message)
     finally:
         reader.settimeout(0.25)
@@ -113,9 +116,8 @@ def capture(output, command, duration=None, grace=_SHUTDOWN_GRACE_SECONDS):
                         stop_signal is not None
                         or (duration_deadline is not None and now >= duration_deadline)
                     ):
-                        if stop_signal is None:
-                            duration_triggered = True
                         if child.poll() is None:
+                            duration_triggered = stop_signal is None
                             child.terminate()
                         kill_deadline = now + grace
                     elif kill_deadline is not None and now >= kill_deadline:
@@ -147,7 +149,7 @@ def capture(output, command, duration=None, grace=_SHUTDOWN_GRACE_SECONDS):
                         continue
 
                     if message:
-                        seen_header |= message.startswith(_HEADER_PREFIX)
+                        seen_header = seen_header or bool(_HEADER.fullmatch(message))
                         stream.write(message)
     finally:
         signal.signal(signal.SIGINT, prev_int)
@@ -164,7 +166,10 @@ def capture(output, command, duration=None, grace=_SHUTDOWN_GRACE_SECONDS):
         return 1
     status = child.returncode if child.returncode >= 0 else 128 - child.returncode
     if not seen_header:
-        print("The application did not send an Optics pacing header.", file=sys.stderr)
+        print("The application did not send a Portico pacing header.", file=sys.stderr)
+        return status or 1
+    if duration is not None and not duration_triggered and stop_signal is None:
+        print("The application exited before the requested duration.", file=sys.stderr)
         return status or 1
     if (
         duration_triggered

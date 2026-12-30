@@ -32,7 +32,8 @@ def run(executable, *libraries):
         subprocess.run([ADB, "push", test, *libraries, remote + "/"], check=True, timeout=25)
         # Do not forward code 77 (skip) as a green test on a device lane.
         subprocess.run([ADB, "shell", f"cd {remote} && chmod 700 {test.name} && "
-                        f"LD_LIBRARY_PATH=. OPTICS_TEST_REQUIRE_GPU=1 timeout 60 ./{test.name}"],
+                        f"TMPDIR=$PWD RUST_TEST_THREADS=1 LD_LIBRARY_PATH=. "
+                        f"OPTICS_TEST_REQUIRE_GPU=1 timeout 60 ./{test.name}"],
                        check=True, timeout=70)
     finally:
         subprocess.run([ADB, "shell", "rm", "-rf", remote], check=True, timeout=10)

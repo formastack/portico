@@ -20,13 +20,15 @@ def symbols(path: Path) -> set[str]:
 
 def check_pairs(public: set[str], cases: list[set[str]]) -> list[str]:
     """Require both ends in one test. Only the running test can verify the drain."""
-    constructors = sorted(s for s in public if s.startswith("portico_") and s.endswith("_create"))
+    constructors = sorted(s for s in public if s.startswith("portico_") and
+                          (s.endswith("_create") or s in {"portico_audio_output_open", "portico_gamepad_open"}))
     if not constructors:
         return ["no public constructors found"]
     errors = []
     for create in constructors:
-        stem = create.removesuffix("_create")
-        releases = {stem + suffix for suffix in ("_release", "_destroy", "_free")} & public
+        stem, _, action = create.rpartition("_")
+        suffixes = ("_close",) if action == "open" else ("_release", "_destroy", "_free")
+        releases = {stem + suffix for suffix in suffixes} & public
         if not releases:
             errors.append(f"{create}: no public release function")
         elif not any(create in case and case & releases for case in cases):
@@ -147,6 +149,9 @@ class LeakCoverage(unittest.TestCase):
         self.assertTrue(check_pairs(public, [{create, "portico_window_other_release"}]))
         self.assertTrue(check_pairs({create}, [public]))
         self.assertTrue(check_pairs(public | {"portico_window_new_create"}, [public]))
+        stream = {"portico_audio_output_open", "portico_audio_output_close"}
+        self.assertTrue(check_pairs(public | stream, [public]))
+        self.assertEqual(check_pairs(public | stream, [public, stream]), [])
 
     def test_only_launched_executable_counts(self):
         source = ROOT / "libs/ui/tests/test_motion.c"

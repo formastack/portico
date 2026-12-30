@@ -1,5 +1,5 @@
 # NativeActivity loads this entry point from the APK.
-demo_deps = [window_dep, gfx_dep, cc.find_library('android'), cc.find_library('log'), m_dep]
+demo_deps = [render_dep, gfx_dep, cc.find_library('android'), cc.find_library('log'), m_dep]
 demo_args = ['-isystem', android_glue_dir]
 if opt_ui
   demo_deps += [app_dep, ui_dep]

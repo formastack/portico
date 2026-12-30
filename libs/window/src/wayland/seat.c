@@ -100,7 +100,7 @@ static void cancel_buttons(wp_platform *pl, wp_button_source source) {
 static void mouse_position(wp_platform *pl, portico_window_event_type type, wl_fixed_t x,
                            wl_fixed_t y) {
     pl->mouse.position =
-        (optics_gfx_point){(float)wl_fixed_to_double(x), (float)wl_fixed_to_double(y)};
+        (portico_window_point){(float)wl_fixed_to_double(x), (float)wl_fixed_to_double(y)};
     if (can_drive_pointer(pl, WP_SOURCE_POINTER))
         portico_window_emit_pointer(&pl->acc, type, pl->mouse.position.x, pl->mouse.position.y);
 }
@@ -393,20 +393,20 @@ static void kb_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_
     wp_platform *pl = data;
     /* The compositor hands us a keymap fd: adopted here, closed on every
      * path below, counted so a leak of it is attributable. */
-    portico_window_fd_open_record(fd, "fd_keymap");
+    portico_window_fd_open_record(fd, WINDOW_FD_KEYMAP);
     if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
-        portico_window_fd_close_record(fd, "fd_keymap");
+        portico_window_fd_close_record(fd, WINDOW_FD_KEYMAP);
         return;
     }
     char *map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
     if (map == MAP_FAILED) {
-        portico_window_fd_close_record(fd, "fd_keymap");
+        portico_window_fd_close_record(fd, WINDOW_FD_KEYMAP);
         return;
     }
     struct xkb_keymap *km = xkb_keymap_new_from_string(pl->xkb_ctx, map, XKB_KEYMAP_FORMAT_TEXT_V1,
                                                        XKB_KEYMAP_COMPILE_NO_FLAGS);
     munmap(map, size);
-    portico_window_fd_close_record(fd, "fd_keymap");
+    portico_window_fd_close_record(fd, WINDOW_FD_KEYMAP);
     if (!km)
         return;
     struct xkb_state *st = xkb_state_new(km);
@@ -659,7 +659,7 @@ static void wp_data_device_release(struct wl_data_device *d) {
  * RIGHT/MIDDLE — so every existing widget works with a pen unchanged. */
 static void tablet_motion(void *user, double x, double y) {
     wp_platform *pl = user;
-    pl->pen.position = (optics_gfx_point){(float)x, (float)y};
+    pl->pen.position = (portico_window_point){(float)x, (float)y};
     if (can_drive_pointer(pl, WP_SOURCE_TABLET))
         portico_window_emit_pointer(&pl->acc, PORTICO_WINDOW_EVENT_POINTER_MOVE, x, y);
 }
@@ -850,7 +850,7 @@ bool wp_init_keyboard(wp_platform *pl) {
     /* Key-repeat timer: armed per held key from the compositor's
      * repeat_info; wp_pump_events polls it alongside the display fd. */
     pl->repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-    portico_window_fd_open_record(pl->repeat_fd, "fd_repeat");
+    portico_window_fd_open_record(pl->repeat_fd, WINDOW_FD_REPEAT);
 
     return true;
 }

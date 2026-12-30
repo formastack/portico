@@ -7,10 +7,13 @@
 - **macOS CI** stays disabled by default. Obtain explicit permission from the repository owner before restoring, enabling, dispatching or retrying any macOS CI job. A general request to push or run CI does not grant this permission.
 
 ## 2. Core Mental Model & Subsystem Boundaries
-- **Topology**: Portico is a native application framework using public Optics graphics and text APIs (ADR-0001). Window and UI must remain mutually independent. Only app composes them.
-  - `window` (`libportico_window`, → gfx): Native OS windowing, event pump, display pacing (Wayland, Win32, Cocoa, Android), event seam (ADR-0107), dual-thread pipeline (ADR-0124), and the UI-host seam `<portico/window/host.h>`. Must never include a UI header.
+- **Topology**: Portico is a cross-platform framework for native applications. Native services and the root Cargo workspace build independently. Only the optional graphics stack uses Optics (ADR-0001, ADR-0002).
+  - `window`: Native window, events, input, lifecycle, display pacing and presentation coordination. Wayland only on Linux, Win32 on Windows, NativeActivity on Android. Preserve the existing Cocoa host.
+  - `audio` and `gamepad`: Independent native services. Neither requires a window, a UI or a renderer.
+  - `portico-platform` and `portico-android`: Rust application directories and Android startup. Applications own data formats, migrations and lifecycle policy.
+  - `render` (→ window, gfx): Optics adapter, immutable packets, canvas replay, surface management and readback.
   - `ui` (`libportico_ui`, → gfx, text): Immediate-mode UI engine, layout (Grid/Flex/Flow), retained store, per-context format-agnostic vector icon registry, header-only closed-form motion vocabulary (`<portico/ui/motion.h>`), accessibility tree. Headless: must never include a windowing header.
-  - `app` (`libportico_app`, → window, ui): Application shell. The only library that links both `window` and `ui`; implements `portico_window_ui_host` over a `portico_ui` context.
+  - `app` (`libportico_app`, → render, ui): Application shell. Connects `ui` to the window loop through `render` and implements `portico_render_host` over a `portico_ui` context.
 - **Pure C23 Baseline**: Idiomatic modern C (`-std=c23`) across all modules:
   - Pointers: Always use `nullptr` (never `NULL` or `0`).
   - Zero-initialization: Always use `{}` (never `{0}`).

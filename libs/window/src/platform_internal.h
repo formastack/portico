@@ -1,26 +1,9 @@
 /* platform_internal.h — portable platform interface for window.
  *
- * Defines the contract between the public API and the platform backend
- * that owns the window, GPU device, and event loop (ADR-0044: exactly one
- * backend is compiled in, selected at meson configure time; the public
- * headers never change per platform).
- *
- * ============================================================================
- *  Backend contract — what wayland/run.c / win32/run.c / cocoa/run.m must
- *  each implement
- * ============================================================================
- *
- * Entry points dispatched from app.c (one per backend; only the compiled
- * backend's symbol is referenced):
- *
- *   int portico_window_app_run_<backend>(const portico_window_opts *cfg);
- *     Owns the whole app lifecycle: create the native window + gfx device
- *     + surface + canvas + ui context, honour cfg->{title,app_id,width,
- *     height,dark}, invoke cfg->start/build/paint/stop at the documented
- *     points (see window/app.h), run the event loop until the window closes,
- *     tear down in dependency order. Returns 0 on success, non-zero on
- *     failure. Blocks the calling thread; all host callbacks run on that
- *     thread.
+ * One backend is selected at configure time. The event thread owns the
+ * native window and callbacks. A presentation worker may consume tickets.
+ * Join the worker before detaching a borrowed surface. Keep the active
+ * window published until shutdown callbacks complete.
  *
  *   void portico_window_request_animation_frame_<backend>(void);
  *     Implements the public portico_window_request_animation_frame(): set a flag so
@@ -131,11 +114,6 @@
 
 #include "input/event_internal.h"
 
-/* Record the host canvas callback into an immutable display list.
- * Implemented once in app.c so every backend uses the same recording path. */
-optics_gfx_display_list *portico_window_record_host_canvas(const portico_window_opts *cfg,
-                                                           float scale);
-
 /* Headless — portable, always compiled in (app_headless.c). */
 bool portico_window_headless__active(void);
 void portico_window_headless__close(void);
@@ -154,7 +132,7 @@ void portico_window_record_mark_static_wayland(void);
 void portico_window_request_frame_skip_render_wayland(void);
 
 /* Android NativeActivity — implemented by android/run.c. */
-int portico_window_run_android(const portico_window_opts *cfg);
+int portico_window_run_android(const portico_window_opts *cfg, bool admitted);
 void portico_window_request_animation_frame_android(void);
 void portico_window_schedule_wake_ms_android(uint32_t delay_ms);
 void portico_window_record_mark_static_android(void);

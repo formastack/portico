@@ -16,7 +16,6 @@
 #ifndef PORTICO_WINDOW_A11Y_UTIL_H
 #define PORTICO_WINDOW_A11Y_UTIL_H
 
-#include <optics/gfx/math.h>
 #include <portico/window/host.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -167,9 +166,9 @@ typedef struct portico_window_a11y__node {
     char name[PORTICO_WINDOW_A11Y__NODE_NAME_MAX];
     char value[PORTICO_WINDOW_A11Y__NODE_VALUE_MAX];
     char description[PORTICO_WINDOW_A11Y__NODE_DESC_MAX];
-    uint32_t flags;         /* PORTICO_WINDOW_A11Y_*                        */
-    int32_t index;          /* index among same-parent siblings    */
-    optics_gfx_rect bounds; /* solved bounds this frame (Component / BoundsChanged) */
+    uint32_t flags;             /* PORTICO_WINDOW_A11Y_*                        */
+    int32_t index;              /* index among same-parent siblings    */
+    portico_window_rect bounds; /* solved bounds this frame (Component / BoundsChanged) */
 } portico_window_a11y__node;
 
 /* Copy one walked ui node into snapshot storage (deep string copies,

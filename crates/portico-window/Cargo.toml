@@ -1,7 +1,7 @@
 [package]
 workspace = "../.."
 name = "portico-window"
-description = "Safe Rust bindings to window: the platform shell (window, events, frame cadence) over gfx"
+description = "Native windows, input events, lifecycle and frame pacing independent of the renderer"
 publish = false
 links = "portico_window_rs"
 version.workspace = true
@@ -14,10 +14,7 @@ rust-version.workspace = true
 portico-window-sys = { workspace = true }
 
 [build-dependencies]
-optics-build = { workspace = true }
+portico-build = { workspace = true }
 
 [features]
-# Force a static link of the Portico and Optics archives; the default links the shared
-# objects. OPTICS_STATIC /
-# OPTICS_DYNAMIC in the environment override it.
 static = ["portico-window-sys/static"]

@@ -54,7 +54,7 @@ jobs:
         run: |
           meson setup ../optics/build ../optics --buildtype=release
           meson compile -C ../optics/build
-          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Dexamples=true
+          meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Dexamples=true
           meson compile -C build
 
       - name: Run bounded workload with synchronization validation

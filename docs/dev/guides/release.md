@@ -12,6 +12,24 @@ Run the [native examples](../../how-to/run-and-explore-examples.md).
 Check resize, input, focus, appearance changes, text composition and closing.
 Exercise the safe Rust example with dynamic and static linking.
 
+### Native services
+
+Record each target and device combination separately. Use the
+[platform table](../cross-platform.md) to identify the expected backends.
+Run the standalone platform build and the paired application when shipping
+both. Mark unavailable devices and skipped checks explicitly.
+
+| Capability | Exercise on the intended deployment |
+| --- | --- |
+| Window and input | Confirm focus, text composition, resize and close in a visible session. Check that accepted work drains before shutdown. Follow the [Windows checks](testing.md#windows-verification) or the Wayland procedure below. |
+| PCM playback | Play a known signal at a safe level. Remove the active output, check routing or disconnection, then verify playback after recovery. Close and reopen a stream that reports `DISCONNECTED`. |
+| Controllers | Attach two devices, hold a button, unplug one, then reconnect it. Check that the other controller remains usable and a new connection starts without stale button state. |
+| Application data | Save a marker in the application data directory, clear only the test cache, restart and verify the marker. Keep schema migration tests in the consuming application. |
+
+Cross-compilation, a virtual audio sink and simulated controller reports
+cover the build and protocol contracts. Record physical output, device
+hotplug and real display timing separately.
+
 ### Android device qualification
 
 Follow the [device procedure](android-qualification.md). Record the Portico
@@ -39,7 +57,41 @@ The workflow runs independently of push and pull request checks. Keep the
 run URL and downloaded reports with the release evidence. Each artifact
 includes the workload, revision, client logs and pacing data. A failed
 build may produce only a summary. Headless timings describe software
-rendering. They cannot qualify a physical display.
+rendering in the default job. They cannot qualify a physical display.
+
+For local comparisons, run the same workload on a private headless output.
+The default selects Lavapipe and Pixman regardless of inherited driver or
+display settings. To use a local Vulkan driver and a GLES2 compositor,
+pass the path to one ICD manifest before the output directory.
+
+```sh
+out=$(mktemp -d)
+python3 -B tools/ci/wayland.py soak "$out/software" 60 interaction -- \
+  ./build/examples/showcase/default_theme --pace-label
+python3 -B tools/ci/wayland.py soak --vulkan-icd "$icd" "$out/gpu" 60 interaction -- \
+  ./build/examples/showcase/default_theme --pace-label
+```
+
+Set `icd` to the manifest for the GPU under test. Check `vulkan_device`
+in `soak.json` against the client log. Both commands use a virtual output.
+Changing the driver also changes the compositor renderer, so the comparison
+alone cannot isolate a driver fault. Review submission stalls, callback
+timeouts and the [timing breakdown](local-dev.md#capturing-frames).
+For resize comparisons keep the ICD, compositor, workload and validation
+settings fixed within each pair. Check `resize_latency.matched` against
+`verified_resizes`, then compare `configure_to_present_ms` with the
+displayed intervals under `intervals_by_size.resized`. Keep unmatched
+events and unchanged-size intervals in the evidence.
+
+To test sustained changes on the same isolated display, replace
+`interaction` with `drag` in either command. The harness sweeps from
+640×400 to 1072×688 and back in steps of 6×4 logical pixels. It spaces
+requests at least 44 ms apart and checks each size through Sway IPC.
+This exercises size changes without synthesizing button presses. IPC
+can report pending geometry. Check both `resize_latency.matched` for
+submitted generations and `resize_pacing.matched` for pairs with
+presentation feedback. The compositor may coalesce intermediate sizes.
+The drag workload is diagnostic and does not qualify a release.
 
 ## Wayland Hardware Qualification
 

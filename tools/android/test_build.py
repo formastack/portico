@@ -1,6 +1,7 @@
 """Negative packaging tests. Also runnable on a host without an Android SDK."""
 
 from io import BytesIO
+import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
@@ -14,10 +15,138 @@ import zipfile
 
 from aar import HOST, build_aar
 from build import ANDROID, write_manifest
-from check_sdk import check_flags, check_framework
+import check_rust
+import check_sdk
+from check_sdk import PLATFORM, check_flags, check_framework
 from verify import (ACTIVITY, CHECKS, DEMO, LAYER, NATIVE_ACTIVITY, PACKAGE, api33_libdir, output,
                     verify_apk, verify_dex, verify_elf, verify_entries, verify_exports, verify_imports,
                     verify_layer, verify_manifest)
+
+
+class NativeSdk(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+        self.report = self.out / "native.json"
+        self.target = {"model": "phone", "sdk": 36, "page_size": 4096}
+        self.args = ["check_sdk.py", tmp.name, "--platform-only"]
+
+    @patch("check_sdk.subprocess.run")
+    def test_rust_device_tests_require_a_nonempty_successful_run(self, run):
+        binary = self.out / "probe"
+        binary.write_bytes(b"test")
+        for count in (0, 1):
+            line = f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=line)
+            if not count:
+                with self.assertRaisesRegex(SystemExit, "no successful Rust tests"):
+                    check_sdk.rust_suite({"probe": binary}, self.out)
+            else:
+                self.assertEqual(check_sdk.rust_suite({"probe": binary}, self.out),
+                                 {"probe": {"passed": 1, "ignored": 0}})
+        run.return_value = subprocess.CompletedProcess([], 1, stdout=line)
+        with patch("sys.stderr"), self.assertRaises(subprocess.CalledProcessError):
+            check_sdk.rust_suite({"probe": binary}, self.out)
+
+    def test_rust_results_reject_skips_filters_and_duplicate_summaries(self):
+        summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        self.assertEqual(check_sdk.rust_result("probe", summary), {"passed": 1, "ignored": 0})
+        for output in (summary.replace("0 ignored", "1 ignored"), summary.replace("0 filtered", "1 filtered"),
+                       summary + "\n" + summary):
+            with self.subTest(output=output), self.assertRaises(SystemExit):
+                check_sdk.rust_result("probe", output)
+
+    def test_rust_sdk_selection_ignores_package_overrides(self):
+        info = self.out / "meson-info/intro-compilers.json"
+        info.parent.mkdir()
+        compiler = "/ndk/toolchains/llvm/prebuilt/linux/bin/clang"
+        info.write_text(json.dumps({"host": {"c": {"exelist": [compiler]}}}))
+        overrides = dict.fromkeys(("OPTICS_GFX_USE_INSTALLED", "OPTICS_PREBUILT_DIR",
+                                   "PORTICO_WINDOW_BUILD_DIR", "PORTICO_PREBUILT_DIR", "PORTICO_USE_INSTALLED",
+                                   "PKG_CONFIG_ALL_STATIC", "PKG_CONFIG_PATH_aarch64_linux_android",
+                                   "TARGET_PKG_CONFIG_PATH", "LIBRARY_PATH"), "unrelated")
+        with patch.dict(os.environ, overrides):
+            _, env = check_rust.rust_toolchain(self.out)
+        self.assertFalse(overrides.keys() & env.keys())
+        self.assertEqual(env["PORTICO_BUILD_DIR"], str(self.out))
+        self.assertEqual(env["PKG_CONFIG_LIBDIR"], str(self.out / "meson-uninstalled"))
+        with patch("build.OPTICS", self.out), self.assertRaisesRegex(SystemExit, "sibling Optics"):
+            check_rust.rust_toolchain(self.out, self.out / "optics-check-sdk")
+
+    @patch("check_rust.rust_toolchain", return_value=(Path("/tools"), {}))
+    @patch("check_rust.output", return_value="")
+    @patch("check_rust.subprocess.check_output")
+    def test_rust_test_collection_checks_each_target(self, cargo, readelf, toolchain):
+        packages, artifacts = [], []
+        for crate in ("portico-platform", "portico-window", "portico-audio", "portico-gamepad", "portico-android"):
+            targets = [{"kind": ["lib"], "test": True, "name": crate.replace("-", "_")}]
+            if crate == "portico-window":
+                targets.append({"kind": ["test"], "test": True, "name": "smoke"})
+            packages.append({"name": crate, "id": crate, "targets": targets})
+            artifacts.extend(json.dumps({"profile": {"test": True}, "executable": target["name"],
+                                         "package_id": crate, "target": target}) for target in targets)
+        metadata = json.dumps({"packages": packages})
+        libraries = {"libportico_audio.so", "libportico_window.so", "libportico_gamepad.so"}
+        readelf.return_value = "\n".join(f"(NEEDED) Shared library: [{name}]" for name in libraries)
+        cargo.side_effect = [metadata, "\n".join(artifacts)]
+        binaries = check_rust.test_binaries(self.out, True, libraries)
+        self.assertIn("portico-window/smoke", binaries)
+        self.assertIn("portico-android/portico_android", binaries)
+        for invalid in ([a for a in artifacts if "smoke" not in a],
+                        [a for a in artifacts if "portico-android" not in a], artifacts + artifacts[:1]):
+            cargo.side_effect = [metadata, "\n".join(invalid)]
+            with self.assertRaises(SystemExit):
+                check_rust.test_binaries(self.out, True, libraries)
+        for invalid in ("", readelf.return_value + "\n(NEEDED) Shared library: [liboptics_gfx.so]"):
+            readelf.return_value = invalid
+            cargo.side_effect = [metadata, "\n".join(artifacts)]
+            with self.assertRaisesRegex(SystemExit, "dependency mismatch"):
+                check_rust.test_binaries(self.out, True, libraries)
+
+    @patch("check_sdk.staged_sdk")
+    @patch("check_sdk.pin_device")
+    @patch("check_sdk.native_suite")
+    def test_no_device_access_without_explicit_report(self, native, pin, stage):
+        with patch("sys.argv", self.args):
+            check_sdk.main()
+        stage.assert_called_once_with(self.out / "check-platform", True)
+        pin.assert_not_called()
+        native.assert_not_called()
+
+    @patch("check_sdk.pin_device")
+    @patch("check_sdk.device_info")
+    @patch("check_sdk.build_sdk")
+    @patch("check_sdk.staged_sdk")
+    @patch("check_sdk.native_suite")
+    def test_native_report_requires_success_on_one_target(self, native, stage, build, device, pin):
+        device.return_value = self.target
+        build.return_value = self.out / "check-platform"
+        stage.return_value.__enter__.return_value = self.out / "staged"
+        native.return_value = {"passed": ["sdk_versions"], "libraries": {}}
+        with patch("sys.argv", self.args + ["--device-report", str(self.report)]):
+            native.side_effect = SystemExit("missing test")
+            with self.assertRaisesRegex(SystemExit, "missing test"):
+                check_sdk.main()
+            self.assertFalse(self.report.exists())
+            native.side_effect = None
+            device.side_effect = [self.target, dict(self.target, sdk=35)]
+            with self.assertRaisesRegex(SystemExit, "device changed"):
+                check_sdk.main()
+            self.assertFalse(self.report.exists())
+            device.side_effect = None
+            check_sdk.main()
+            native.assert_called_with(build.return_value, self.out / "staged", True)
+            saved = json.loads(self.report.read_text())
+            self.assertEqual(saved["profile"], "platform")
+            self.assertEqual(saved["native"], native.return_value)
+            self.assertEqual(saved["device"], self.target)
+            self.assertNotIn("runs", saved)
+            pin.reset_mock()
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                check_sdk.main()
+            pin.assert_not_called()
+            self.assertEqual(json.loads(self.report.read_text()), saved)
 
 
 class AndroidPackaging(unittest.TestCase):
@@ -71,6 +200,18 @@ class AndroidPackaging(unittest.TestCase):
                                  [{ANDROID + "name": CHECKS, ANDROID + "targetPackage": PACKAGE}]
                                  if checks else [])
 
+    def test_rust_apps_select_their_own_library_and_only_mobile_needs_vulkan(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "AndroidManifest.xml"
+            for example in (check_rust.PLATFORM, check_rust.MOBILE):
+                write_manifest(path, False, False, example)
+                doc = ET.parse(path)
+                self.assertEqual(doc.getroot().get("package"), example.package)
+                self.assertEqual(doc.find("application/activity/meta-data").get(ANDROID + "value"), example.module)
+                self.assertEqual(doc.find("uses-feature") is not None, example.vulkan)
+                self.assertIsNone(doc.find("instrumentation"))
+        self.assertNotEqual(check_rust.PLATFORM.package, check_rust.MOBILE.package)
+
     def test_manifest_requires_launcher_lifecycle_and_its_own_metadata(self):
         badging = f"""package: name='{PACKAGE}' compileSdkVersion='36'
 minSdkVersion:'33'
@@ -94,6 +235,14 @@ launchable-activity: name='{ACTIVITY}'
                 A: {namespace}:value(0x01010024)="portico_demo"
 """
         verify_manifest(badging, tree, canvas=False, release=True, checks=False)
+        platform = check_rust.PLATFORM
+        badging_platform = badging.replace(PACKAGE, platform.package).split("uses-feature:")[0]
+        tree_platform = tree.replace("portico_demo", platform.module)
+        verify_manifest(badging_platform, tree_platform, False, True, False, platform)
+        for bad, wrong in ((badging, tree_platform), (badging_platform, tree),
+                           (badging.replace(PACKAGE, platform.package), tree_platform)):
+            with self.assertRaises(SystemExit):
+                verify_manifest(bad, wrong, False, True, False, platform)
         for old, new in (("0x00001fb0", "0x00001f30"), ("0x01010010)=true", "0x01010010)=false"),
                          ("0x01010280)=false", "0x01010280)=true"),
                          ("              E: meta-data", "          E: meta-data"),
@@ -125,7 +274,7 @@ launchable-activity: name='{ACTIVITY}'
         canvas = ["AndroidManifest.xml", "resources.arsc", library]
         ui = [*canvas, "classes.dex"]
 
-        def check(files, *, compressed=None, native_only=False, layer=False, misaligned=None):
+        def check(files, *, compressed=None, native_only=False, layer=False, misaligned=None, payload=()):
             data = BytesIO()
             with zipfile.ZipFile(data, "w") as package:
                 for name in files:
@@ -137,10 +286,17 @@ launchable-activity: name='{ACTIVITY}'
                     package.writestr(info, b"payload", compress_type=method)
                     info.extra = b""  # zipalign padding occurs only in the local header.
             with zipfile.ZipFile(data) as package:
-                verify_entries(package, [DEMO, LAYER] if layer else [DEMO], native_only)
+                verify_entries(package, [DEMO, LAYER] if layer else [DEMO], native_only, payload)
 
         check(canvas, native_only=True)
         check(ui)
+        resources = ["assets/LICENSE", "res/drawable/icon.png"]
+        check([*ui, *resources], payload=resources)
+        for names in (["classes2.dex"], ["assets/../lib.so"], ["res//icon"], resources * 2):
+            with self.subTest(names=names), self.assertRaisesRegex(SystemExit, "invalid app payload"):
+                check(ui, payload=names)
+        with self.assertRaisesRegex(SystemExit, "entries"):
+            check(ui, payload=resources)
         validation = "lib/arm64-v8a/" + LAYER
         check([*ui, validation], layer=True)
         for native in (library, validation):
@@ -171,6 +327,7 @@ launchable-activity: name='{ACTIVITY}'
 """ for field, signature, flags in members)
 
         ui = (dex_class("PorticoActivity", "android/app/NativeActivity",
+                        ("nativeBack", "(J)V", "0x010a"), ("updateBack", "(J)V", "0x0010"),
                         ("porticoEditor", "Lorg/portico/window/PorticoEditor;", "0x0010"),
                         ("porticoAccessibility", "Lorg/portico/window/PorticoAccessibility;", "0x0010")) +
               dex_class("PorticoEditor", "java/lang/Object",
@@ -186,7 +343,8 @@ launchable-activity: name='{ACTIVITY}'
         for name in ("PorticoEditor", "PorticoAccessibility"):
             with self.subTest(name=name), self.assertRaisesRegex(SystemExit, name):
                 verify_dex(ui.replace(name, name + "$Nested"), checks=False)
-        for old, new in (("porticoEditor", "removed"), ("(JIII[B[BIIII)Z", "(JII[B[BIIII)Z"),
+        for old, new in (("nativeBack", "removed"), ("updateBack", "removed"),
+                         ("porticoEditor", "removed"), ("(JIII[B[BIIII)Z", "(JII[B[BIIII)Z"),
                          ("0x010a", "0x0102"), ("(J[B)V", "(J)V"), ("(JJI)Z", "(JJI)V"),
                          ("(II)Z", "(II)V"), ("(Z)V", "(I)V")):
             with self.subTest(old=old), self.assertRaisesRegex(SystemExit, "incorrect"):
@@ -211,7 +369,13 @@ launchable-activity: name='{ACTIVITY}'
     def test_sdk_consumer_cannot_fall_back_to_build_tree(self):
         for lib in (PurePosixPath("/sdk/lib"), PureWindowsPath("C:/sdk/lib")):
             flags = [f"-I{lib.parent / 'include'}", f"-L{lib}", "-loptics_gfx", "-loptics_text",
-                     "-lportico_window", "-lportico_app", "-lportico_ui"]
+                     "-lportico_window", "-lportico_audio", "-lportico_gamepad",
+                     "-lportico_render", "-lportico_app", "-lportico_ui"]
+            platform = flags[:2] + flags[4:7]
+            check_flags(platform, lib, PLATFORM)
+            for extra in ("-loptics_gfx", "-lportico_render", "-lvulkan"):
+                with self.subTest(lib=lib, extra=extra), self.assertRaises(SystemExit):
+                    check_flags([extra, *platform], lib, PLATFORM)
             check_flags(flags, lib)
             for extra in ("-I/build", "-L/build", "-lfreetype", "/tmp/liboptics.so"):
                 with self.subTest(lib=lib, extra=extra), self.assertRaises(SystemExit):
@@ -261,6 +425,10 @@ launchable-activity: name='{ACTIVITY}'
             platform = Path(temp)
             (platform / "libvulkan.so").touch()
             verify_elf(report, DEMO, platform)
+            for module in PLATFORM:
+                name = f"libportico_{module}.so"
+                with self.subTest(module=module), self.assertRaisesRegex(SystemExit, "Vulkan"):
+                    verify_elf(report.replace(DEMO, name), name, platform)
             # The final read-only page must not contain subsequent writable
             # data. A shorter LOAD with no data after RELRO is still safe.
             relro = "  GNU_RELRO 0x010000 0x014000 0x014000 0x01000 0x04000 R 0x1\n"

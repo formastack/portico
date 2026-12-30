@@ -1,11 +1,4 @@
-//! Raw FFI bindings to `libportico_window`.
-//!
-//! Generated at build time by bindgen from `<portico/window.h>`. Set
-//! `PORTICO_WINDOW_SOURCE_DIR` to pin a specific source checkout. The gfx types
-//! window's API speaks (`optics_gfx_canvas`, `optics_gfx_device`, `optics_gfx_encoder`, ...) are
-//! NOT duplicated here: they are re-exported from `optics_gfx_sys`, so there is
-//! one definition of each across the stack. This crate is `unsafe` by nature; prefer the safe `portico-window`
-//! wrapper crate for application code.
+//! Raw C bindings to the standalone native window library.
 #![allow(non_upper_case_globals)]
 #![allow(non_camel_case_types)]
 #![allow(non_snake_case)]

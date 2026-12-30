@@ -118,6 +118,10 @@ typedef enum portico_window_event_type : uint32_t {
     PORTICO_WINDOW_EVENT_FOCUS,  /* payload: focus                         */
     PORTICO_WINDOW_EVENT_CLOSE,  /* payload: none                          */
     PORTICO_WINDOW_EVENT_TOUCH,  /* payload: touch                         */
+    /* No payload. Desktop loops resume once and pause on shutdown. Android
+     * can resume or pause repeatedly, independently of surface lifetime. */
+    PORTICO_WINDOW_EVENT_RESUMED,
+    PORTICO_WINDOW_EVENT_PAUSED,
 } portico_window_event_type;
 
 /* Event flags, OR'd into portico_window_event.flags. */

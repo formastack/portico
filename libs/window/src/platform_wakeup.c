@@ -2,10 +2,7 @@
  *
  * See platform_wakeup.h for the contract. This file is deliberately
  * tiny: a lock-protected FIFO of (fn, user) pairs plus the registered
- * kick. The lock is a portable shim in the optics_gfx_platform_mutex style
- * (libs/gfx/src/core/platform.h): SRWLOCK on Windows, pthread_mutex
- * elsewhere — only the three-function contract in the header matters
- * to the rest of window.
+ * kick. Use SRWLOCK on Windows and pthread_mutex elsewhere.
  */
 
 #include "platform_wakeup.h"
@@ -14,7 +11,7 @@
 #include <stdlib.h>
 
 #if defined(_WIN32)
-/* Keep the windows.h surface minimal, mirroring gfx's platform.h. */
+/* Keep the windows.h surface minimal. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -74,8 +71,6 @@ int portico_window_platform_wakeup_post(portico_window_wakeup_fn fn, void *user)
     job->user = user;
     job->next = nullptr;
 
-    portico_window_wakeup_kick_fn kick;
-    void *kick_user;
     portico_window_wakeup_lock(&g_lock);
     if (!g_kick) {
         /* No loop registered: drop the callback (documented semantics). */
@@ -88,14 +83,17 @@ int portico_window_platform_wakeup_post(portico_window_wakeup_fn fn, void *user)
     else
         g_head = job;
     g_tail = job;
-    kick = g_kick;
-    kick_user = g_kick_user;
+    /* Registration borrows loop-owned state. Finish the nonblocking kick
+     * before unregister can return and invalidate that state. User callbacks
+     * still run outside the lock in drain(). */
+    g_kick(g_kick_user);
     portico_window_wakeup_unlock(&g_lock);
-
-    /* Kick outside the lock: the kick must not block, and this ordering
-     * guarantees the job is visible to any drain that the kick provokes. */
-    kick(kick_user);
     return 0;
+}
+
+void portico_window_platform_wakeup_close(void) {
+    portico_window_platform_wakeup_set_kick(nullptr, nullptr);
+    portico_window_platform_wakeup_drain();
 }
 
 void portico_window_platform_wakeup_drain(void) {

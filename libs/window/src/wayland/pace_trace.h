@@ -16,6 +16,8 @@ typedef enum wp_pace_trace_event : uint32_t {
     WP_PACE_TRACE_DISCARDED,
     WP_PACE_TRACE_DECISION,
     WP_PACE_TRACE_ACQUIRE,
+    WP_PACE_TRACE_SUBMISSION_STALL,
+    WP_PACE_TRACE_RESIZE,
 } wp_pace_trace_event;
 
 typedef struct wp_present_times {
@@ -34,6 +36,10 @@ typedef struct wp_pace_trace_sample {
         uint32_t callback_ms;
         int timeout_ms;
         struct {
+            uint64_t generation;
+            uint32_t width, height;
+        } resize;
+        struct {
             portico_window_pace_action action;
             bool request, pending, fired, damaged, forced, host_animation, ui_animation;
             bool host_skip, host_static, has_content, input, caret, pulse_without_buffer;
@@ -46,12 +52,15 @@ typedef struct wp_pace_trace_sample {
             bool callback;
         } paint;
         struct {
-            int64_t acquire_ns;
+            int64_t acquire_ns, resize_ns;
             int64_t record_ns;
             int64_t submit_ns;
             int64_t present_ns;
             wp_present_times times;
             int64_t host_record_ns;
+            uint64_t generation;
+            uint32_t width, height;
+            uint32_t backing_width, backing_height;
             uint32_t result;
         } present;
         struct {
@@ -72,6 +81,7 @@ enum : uint32_t { WP_PACE_TRACE_CAPACITY = 16384 };
 typedef struct wp_pace_trace {
     uint64_t count;
     uint64_t callback_timeouts;
+    uint64_t submission_stalls;
     int stream_fd_plus_one;
     const char *stream_name;
     uint64_t stream_dropped;
@@ -85,6 +95,8 @@ void wp_pace_trace_send(wp_pace_trace *trace, const wp_pace_trace_sample *sample
 static inline void wp_pace_trace_add(wp_pace_trace *trace, wp_pace_trace_sample sample) {
     if (sample.event == WP_PACE_TRACE_TIMEOUT)
         trace->callback_timeouts++;
+    if (sample.event == WP_PACE_TRACE_SUBMISSION_STALL)
+        trace->submission_stalls++;
     trace->samples[trace->count % WP_PACE_TRACE_CAPACITY] = sample;
     trace->count++;
     if (trace->stream_fd_plus_one)

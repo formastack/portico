@@ -642,7 +642,7 @@ static const sd_bus_vtable g_application_vtable[] = {
 /* ------------------------------------------------------------------ */
 
 static bool g_a11y_active = false;
-static void visit_fn(const portico_window_semantics *s, optics_gfx_rect bounds,
+static void visit_fn(const portico_window_semantics *s, portico_window_rect bounds,
                      portico_window_node_id id, portico_window_node_id parent, void *user);
 
 PORTICO_WINDOW_API bool portico_window_a11y_is_active(void) {
@@ -832,7 +832,7 @@ PORTICO_WINDOW_API void portico_window_a11y_shutdown(void) {
 /* ------------------------------------------------------------------ */
 /*  Per-frame walk + diff                                              */
 /* ------------------------------------------------------------------ */
-static void visit_fn(const portico_window_semantics *s, optics_gfx_rect bounds,
+static void visit_fn(const portico_window_semantics *s, portico_window_rect bounds,
                      portico_window_node_id id, portico_window_node_id parent, void *user) {
     (void)user;
     if (g_state.n >= PORTICO_WINDOW_A11Y_MAX_NODES) {

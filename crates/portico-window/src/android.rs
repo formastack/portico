@@ -1,4 +1,4 @@
-//! Android NativeActivity binding and visible content-rect queries.
+//! Android NativeActivity binding, visible content rectangle and Back navigation.
 
 use std::ffi::c_void;
 
@@ -10,16 +10,25 @@ pub use crate::sys::android_app;
 /// Optional callback invoked on the `native_app_glue` looper during
 /// `APP_CMD_SAVE_STATE`, mirroring `portico_window_android_opts::save_state`.
 ///
-/// The returned pointer must remain valid until the next callback invocation.
+/// The returned pointer must remain valid for an immediate copy after return,
+/// before the next application callback. Empty or oversized snapshots are
+/// omitted. See [`MAX_STATE_SIZE`].
 pub type SaveStateCallback =
     unsafe extern "C" fn(size: *mut usize, user: *mut c_void) -> *const c_void;
+
+/// Portico's byte limit for transient per-Activity snapshots.
+pub const MAX_STATE_SIZE: usize = sys::PORTICO_WINDOW_ANDROID_MAX_STATE_SIZE as usize;
 
 /// Options passed to [`bind`], mirroring `portico_window_android_opts`.
 #[derive(Debug, Clone, Copy)]
 pub struct BindOpts {
     /// Optional `APP_CMD_SAVE_STATE` serializer callback.
     pub save_state: Option<SaveStateCallback>,
-    /// Opaque user pointer forwarded to [`Self::save_state`].
+    /// Input callback before Android keyboard/touch translation. Return true to consume.
+    pub on_input: Option<unsafe extern "C" fn(*mut c_void, *const sys::AInputEvent) -> bool>,
+    /// Cancel held input when the looper stops receiving events. May repeat.
+    pub on_input_cancel: Option<unsafe extern "C" fn(*mut c_void)>,
+    /// Opaque pointer forwarded to all callbacks.
     pub user: *mut c_void,
     /// Opt in only if all host resources can be recreated by a fresh `start`
     /// callback after `stop`. At most one device restart is permitted per run.
@@ -30,6 +39,8 @@ impl Default for BindOpts {
     fn default() -> Self {
         Self {
             save_state: None,
+            on_input: None,
+            on_input_cancel: None,
             user: std::ptr::null_mut(),
             recover_device: false,
         }
@@ -46,18 +57,20 @@ pub struct ContentRect {
     pub h: f32,
 }
 
-/// Bind the NDK `native_app_glue` handle before calling `portico_app::Application::run`.
+/// Bind the NDK `native_app_glue` handle before entering the window loop.
 ///
 /// # Safety
 /// - Must be called on the `android_main` thread (thread-local binding).
 /// - `app` must point to the live `struct android_app` passed to `android_main`,
 ///   and must remain valid until the Portico window loop returns.
-/// - If `opts.save_state` is `Some`, `opts.user` must remain valid for any
+/// - If any callback is set, `opts.user` must remain valid for any
 ///   invocation during the run, and the callback must not unwind across C FFI.
 pub unsafe fn bind(app: *mut android_app, opts: BindOpts) {
     let raw = sys::portico_window_android_opts {
         app,
         save_state: opts.save_state,
+        on_input: opts.on_input,
+        on_input_cancel: opts.on_input_cancel,
         user: opts.user,
         recover_device: opts.recover_device,
     };
@@ -69,12 +82,23 @@ pub fn unbind() {
     unsafe { sys::portico_window_android_bind(std::ptr::null()) };
 }
 
+/// Route committed system Back gestures to Escape press and release events.
+///
+/// Call from the window thread with `PorticoActivity`. Enable while the app
+/// can navigate back and disable at its root to restore system navigation.
+/// The soft keyboard keeps priority. Repeating the same value is inexpensive.
+/// Returns `false` outside the loop, without the bridge or on a posting error.
+#[must_use]
+pub fn set_back_as_escape(enabled: bool) -> bool {
+    unsafe { sys::portico_window_android_set_back_as_escape(enabled) }
+}
+
 /// Query NativeActivity's visible content rectangle in upright logical pixels.
 ///
 /// Returns `None` until the OS reports a non-empty rectangle, or outside a live window.
 #[must_use]
 pub fn content_rect() -> Option<ContentRect> {
-    let mut rect = sys::optics_gfx_rect {
+    let mut rect = sys::portico_window_rect {
         x: 0.0,
         y: 0.0,
         w: 0.0,

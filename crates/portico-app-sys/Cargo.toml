@@ -1,5 +1,5 @@
 [package]
-workspace = "../.."
+workspace = ".."
 name = "portico-app-sys"
 description = "Raw FFI bindings to app (libportico_app), generated from <portico/app.h>"
 publish = false
@@ -11,6 +11,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+portico-render-sys.workspace = true
 # The types app's API speaks are owned by these crates and re-exported,
 # so each has ONE Rust definition across the stack.
 optics-gfx-sys = { workspace = true }
@@ -24,4 +25,4 @@ optics-build = { workspace = true }
 # Force a static link of the Portico and Optics archives; the default links the shared
 # objects. OPTICS_STATIC /
 # OPTICS_DYNAMIC in the environment override it.
-static = ["optics-gfx-sys/static", "portico-window-sys/static", "portico-ui-sys/static"]
+static = ["portico-render-sys/static", "optics-gfx-sys/static", "portico-window-sys/static", "portico-ui-sys/static"]

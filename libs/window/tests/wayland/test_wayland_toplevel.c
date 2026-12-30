@@ -443,6 +443,9 @@ static void exercise(bool manager, bool client_side_decorations) {
     OT_EXPECT(edge == XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT);
 
     resizes = 0;
+    static wp_pace_trace trace;
+    trace.count = 0;
+    pl.pace_trace = &trace;
     uint32_t values[] = {XDG_TOPLEVEL_STATE_MAXIMIZED, XDG_TOPLEVEL_STATE_ACTIVATED};
     struct wl_array states = {.size = sizeof values, .data = values};
     wl_resource_post_event(top, 0, 1600, 960, &states);
@@ -464,6 +467,10 @@ static void exercise(bool manager, bool client_side_decorations) {
     wl_resource_post_event(top, 0, 0, 0, &empty);
     configure(14);
     OT_EXPECT(pl.width == 640 && pl.height == 480 && resizes == 3);
+    OT_EXPECT(trace.count == 3 && trace.samples[2].event == WP_PACE_TRACE_RESIZE);
+    OT_EXPECT(trace.samples[2].resize.generation == pl.configure.generation);
+    OT_EXPECT(trace.samples[2].resize.width == 640 && trace.samples[2].resize.height == 480);
+    OT_EXPECT(trace.samples[2].now_ns >= trace.samples[0].now_ns && trace.samples[0].now_ns > 0);
     OT_EXPECT(!pl.state.fullscreen && !pl.state.activated);
     if (negotiate) {
         pl.animation_frame_requested = false;

@@ -9,7 +9,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum : uint32_t { WP_PACE_LINE_SIZE = 512 };
+enum : uint32_t { WP_PACE_LINE_SIZE = 768 };
 
 static int format_event(char *line, size_t capacity, const wp_pace_trace_sample *s) {
     switch (s->event) {
@@ -19,6 +19,12 @@ static int format_event(char *line, size_t capacity, const wp_pace_trace_sample 
         return snprintf(line, capacity, "callback compositor_ms=%" PRIu32, s->callback_ms);
     case WP_PACE_TRACE_TIMEOUT:
         return snprintf(line, capacity, "timeout poll_ms=%d", s->timeout_ms);
+    case WP_PACE_TRACE_SUBMISSION_STALL:
+        return snprintf(line, capacity, "submission_stall limit_ms=%d", s->timeout_ms);
+    case WP_PACE_TRACE_RESIZE:
+        return snprintf(line, capacity,
+                        "resize generation=%" PRIu64 " width=%" PRIu32 " height=%" PRIu32,
+                        s->resize.generation, s->resize.width, s->resize.height);
     case WP_PACE_TRACE_PAINT:
         return snprintf(
             line, capacity,
@@ -27,16 +33,18 @@ static int format_event(char *line, size_t capacity, const wp_pace_trace_sample 
     case WP_PACE_TRACE_ACQUIRE:
         return snprintf(line, capacity, "acquire begin=1");
     case WP_PACE_TRACE_PRESENT:
-        return snprintf(line, capacity,
-                        "present acquire_ns=%" PRId64 " record_ns=%" PRId64 " submit_ns=%" PRId64
-                        " present_ns=%" PRId64 " surface_lock_ns=%" PRId64 " queue_lock_ns=%" PRId64
-                        " wsi_ns=%" PRId64 " thread_cpu_ns=%" PRId64 " host_record_ns=%" PRId64
-                        " result=%" PRIu32,
-                        s->present.acquire_ns, s->present.record_ns, s->present.submit_ns,
-                        s->present.present_ns, s->present.times.surface_lock_ns,
-                        s->present.times.queue_lock_ns, s->present.times.wsi_ns,
-                        s->present.times.thread_cpu_ns, s->present.host_record_ns,
-                        s->present.result);
+        return snprintf(
+            line, capacity,
+            "present acquire_ns=%" PRId64 " record_ns=%" PRId64 " submit_ns=%" PRId64
+            " present_ns=%" PRId64 " surface_lock_ns=%" PRId64 " queue_lock_ns=%" PRId64
+            " wsi_ns=%" PRId64 " thread_cpu_ns=%" PRId64 " resize_ns=%" PRId64
+            " backing_width=%" PRIu32 " backing_height=%" PRIu32 " generation=%" PRIu64
+            " width=%" PRIu32 " height=%" PRIu32 " host_record_ns=%" PRId64 " result=%" PRIu32,
+            s->present.acquire_ns, s->present.record_ns, s->present.submit_ns,
+            s->present.present_ns, s->present.times.surface_lock_ns, s->present.times.queue_lock_ns,
+            s->present.times.wsi_ns, s->present.times.thread_cpu_ns, s->present.resize_ns,
+            s->present.backing_width, s->present.backing_height, s->present.generation,
+            s->present.width, s->present.height, s->present.host_record_ns, s->present.result);
     case WP_PACE_TRACE_PRESENTED:
         return snprintf(line, capacity,
                         "presented feedback=%" PRIu32 " seconds=%" PRIu64 " nanoseconds=%" PRIu32
@@ -119,8 +127,10 @@ static void dump_stream(FILE *file, const char *name, const wp_pace_trace *trace
         return;
     const uint64_t first =
         trace->count > WP_PACE_TRACE_CAPACITY ? trace->count - WP_PACE_TRACE_CAPACITY : 0;
-    fprintf(file, "# %s overwritten=%" PRIu64 " callback_timeouts=%" PRIu64 "\n", name, first,
-            trace->callback_timeouts);
+    fprintf(file,
+            "# %s overwritten=%" PRIu64 " callback_timeouts=%" PRIu64 " submission_stalls=%" PRIu64
+            "\n",
+            name, first, trace->callback_timeouts, trace->submission_stalls);
     if (trace->stream_fd_plus_one)
         fprintf(file, "# %s live_samples=%" PRIu64 " live_dropped=%" PRIu64 "\n", name,
                 trace->count, trace->stream_dropped);

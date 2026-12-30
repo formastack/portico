@@ -1,8 +1,8 @@
-//! Safe Rust bindings to **app** — the application shell that runs a
-//! UI in a native window.
+//! Run Portico UI in a native window or a headless session using Optics.
 //!
-//! window owns the window, GPU device and event loop; ui is the UI engine;
-//! app binds the two. Each frame it runs two host callbacks:
+//! The shell connects the window loop, Optics render adapter and UI toolkit.
+//! Your application owns navigation and durable state. Two callbacks
+//! describe the interface and its optional canvas content.
 //!
 //! 1. **build** ([`Frame`] + [`Input`]) — inside an open `portico_ui_begin/end`
 //!    pair. The host builds its chrome (immediate-mode ui widgets) and
@@ -35,7 +35,7 @@ use std::ffi::CString;
 /// deliberately as the one documented unsafe escape hatch.
 pub use portico_app_sys as sys;
 
-/// The 2D vector canvas and Vulkan rendering foundation (`RecordHost::encoder`).
+/// Optics graphics infrastructure for interactive software (`RecordHost::encoder`).
 pub use optics_gfx as gfx;
 
 /// The immediate-mode UI toolkit driven inside each frame.
@@ -74,6 +74,7 @@ pub fn version_check(major: u32, minor: u32, patch: u32) -> bool {
     unsafe { sys::portico_app_version_check(major as i32, minor as i32, patch as i32) }
 }
 
+mod callbacks;
 pub mod headless;
 pub use headless::{HeadlessApp, HeadlessAppBuilder, HeadlessConfig, HeadlessError};
 
@@ -89,7 +90,7 @@ pub struct RecordHost<'a> {
 
 impl RecordHost<'_> {
     pub(crate) unsafe fn from_raw(encoder: *mut sys::optics_gfx_encoder, scale: f32) -> Self {
-        // SAFETY: window handed us a live `optics_gfx_encoder*` for the duration of the record callback.
+        // SAFETY: the render adapter lends a live encoder for this callback.
         Self {
             encoder: unsafe { optics_gfx::Encoder::borrow_raw(encoder) },
             scale,
@@ -116,14 +117,11 @@ impl RecordHost<'_> {
     }
 }
 
-/// A scoped view over the raw pointers window hands to the optional start
-/// callback: the ui context and the gfx device window owns for this app.
-/// The callback runs once — after window has created its device, canvas and
-/// ui context, before the first frame — which makes it the right place to
-/// set up device-dependent resources (text shapers, image uploads) without
-/// installing a per-frame record callback: a start hook costs nothing per
-/// frame and does not defeat the backend's idle frame-skip. The lifetime `'a`
-/// prevents borrowed handles from escaping the callback.
+/// Scoped UI context and optional graphics device for application startup.
+/// Create device-dependent resources such as text shapers and image uploads
+/// before the first frame. Android device recovery can repeat this callback
+/// after the previous device's stop hook. The lifetime `'a` keeps borrowed
+/// handles within the callback.
 pub struct StartHost<'a> {
     ui: Ui,
     device: Option<optics_gfx::Device>,
@@ -135,7 +133,7 @@ impl StartHost<'_> {
         ui: *mut sys::portico_ui,
         device: *mut sys::optics_gfx_device,
     ) -> Self {
-        // SAFETY: window handed us live typed pointers for the callback's duration.
+        // SAFETY: the application shell supplies live handles for this callback.
         Self {
             ui: unsafe { Ui::borrow_raw(ui) },
             device: if device.is_null() {
@@ -153,14 +151,16 @@ impl StartHost<'_> {
         &mut self.ui
     }
 
-    /// Borrow the `optics_gfx::Device` window owns, or `None` when running in
-    /// CPU-only headless mode (`HeadlessConfig::cpu()`).
+    /// Borrow the renderer’s `optics_gfx::Device`, or `None` when running in
+    /// CPU-only headless mode (`HeadlessConfig::cpu()`). Use
+    /// [`gfx::Device::retain`] for a separately owned reference and release
+    /// it along with its resources in the stop callback.
     #[must_use]
     pub fn try_optics_gfx_device(&self) -> Option<&optics_gfx::Device> {
         self.device.as_ref()
     }
 
-    /// Borrow the `optics_gfx::Device` window owns — never open a second
+    /// Borrow the renderer’s `optics_gfx::Device`. Avoid opening a second
     /// device in the same process.
     ///
     /// # Panics
@@ -175,11 +175,9 @@ impl StartHost<'_> {
     }
 }
 
-/// The handle window hands to the optional `stop` callback: the same borrows
-/// as [`StartHost`], live one last time after the frame loop and before
-/// window tears down ui, gfx, and the device (ADR-0045). This is where
-/// hosts release every device-backed resource created from
-/// [`StartHost::optics_gfx_device`].
+/// The stop callback borrows the same handles as [`StartHost`] after the
+/// frame loop. Release resources created from [`StartHost::optics_gfx_device`]
+/// before the renderer tears down UI and GPU resources.
 pub type StopHost<'a> = StartHost<'a>;
 
 /// Errors returned by [`Application::run`].
@@ -329,10 +327,10 @@ pub struct Application;
 /// Fluent lifecycle builder for [`Application`], avoiding combinatorial
 /// `run_with_*` methods and `None::<fn(RecordHost)>` turbofish noise.
 ///
-/// The four optional closures mirror the C `portico_app_opts` hooks in the
+/// The optional closures mirror the C `portico_app_opts` hooks in the
 /// same order as the pre-fold event seam (`on_event`), resource setup
 /// (`on_start`), per-frame build, host canvas recording (`on_record`), and
-/// teardown (`on_stop`). A closure returning `false` from `on_event` drops
+/// teardown (`on_stop`). Returning `false` from `on_event` drops
 /// the event before ui folds it into the frame input (ADR-0107); this is the
 /// only place a host can claim a global shortcut before a focused text field
 /// sees it.
@@ -340,7 +338,7 @@ pub struct AppBuilder<
     S = fn(StartHost<'_>) -> bool,
     T = fn(StopHost<'_>),
     R = fn(RecordHost<'_>),
-    E = fn(&mut window::sys::portico_window_event) -> bool,
+    E = fn(&window::Event) -> bool,
     F = fn(FeedbackEvent),
     A = fn(&str, AnnouncementPriority),
 > {
@@ -413,14 +411,16 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
         }
     }
 
-    /// Install a pre-fold event interception hook (ADR-0107), symmetric with
+    /// Inspect a borrowed [`window::Event`] before input folding. A nested
+    /// event from a synchronous window operation passes through without
+    /// reentering the running callback. This hook is symmetric with
     /// [`crate::HeadlessAppBuilder::on_event`]. Return `true` to pass the
     /// event to the UI fold, or `false` to drop it. Undroppable events
     /// (`PORTICO_WINDOW_EVENT_F_UNDROPPABLE`) are still observed by the
     /// callback but window ignores a drop for them.
     pub fn on_event<E2>(self, event: E2) -> AppBuilder<S, T, R, E2, F, A>
     where
-        E2: FnMut(&mut window::sys::portico_window_event) -> bool,
+        E2: FnMut(&window::Event) -> bool,
     {
         AppBuilder {
             config: self.config,
@@ -474,7 +474,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
         S: FnMut(StartHost<'_>) -> bool,
         T: FnMut(StopHost<'_>),
         R: FnMut(RecordHost<'_>),
-        E: FnMut(&mut window::sys::portico_window_event) -> bool,
+        E: FnMut(&window::Event) -> bool,
         F: FnMut(FeedbackEvent),
         A: FnMut(&str, AnnouncementPriority),
     {
@@ -510,15 +510,15 @@ impl Application {
             None::<fn(StopHost<'_>)>,
             build,
             None::<fn(RecordHost<'_>)>,
-            None::<fn(&mut window::sys::portico_window_event) -> bool>,
+            None::<fn(&window::Event) -> bool>,
             None::<fn(FeedbackEvent)>,
             None::<fn(&str, AnnouncementPriority)>,
         )
     }
 
-    /// Like [`Application::run`], plus a one-shot `start` callback that window
-    /// invokes after its device/canvas/ui setup and before the first frame
-    /// (see [`StartHost`]). The callback returning `false` aborts the run.
+    /// Like [`Application::run`] with a startup callback invoked after
+    /// renderer and UI setup, before the first frame (see [`StartHost`]).
+    /// Returning `false` aborts the run.
     pub fn run_with_start<B, S>(config: Config, start: S, build: B) -> Result<(), RunError>
     where
         B: FnMut(&mut Frame<'_>, &Input),
@@ -530,18 +530,16 @@ impl Application {
             None::<fn(StopHost<'_>)>,
             build,
             None::<fn(RecordHost<'_>)>,
-            None::<fn(&mut window::sys::portico_window_event) -> bool>,
+            None::<fn(&window::Event) -> bool>,
             None::<fn(FeedbackEvent)>,
             None::<fn(&str, AnnouncementPriority)>,
         )
     }
 
-    /// The full lifecycle form (ADR-0045): `start` runs after window's
-    /// device/canvas/ui setup and before the first frame (returning
-    /// `false` aborts the run); `stop` runs after the frame loop and before
-    /// window destroys the device, giving hosts a deterministic point to
-    /// release device-backed resources. `record` is the optional host canvas
-    /// recorder. Either may be `None`.
+    /// `start` runs after renderer and UI setup and before the first frame.
+    /// Returning `false` aborts the run. Release device-backed resources in
+    /// `stop` after the frame loop and before renderer teardown. The optional
+    /// `record` callback records host canvas commands.
     pub fn run_with_lifecycle<B, S, T, R>(
         config: Config,
         start: Option<S>,
@@ -561,7 +559,7 @@ impl Application {
             stop,
             build,
             record,
-            None::<fn(&mut window::sys::portico_window_event) -> bool>,
+            None::<fn(&window::Event) -> bool>,
             None::<fn(FeedbackEvent)>,
             None::<fn(&str, AnnouncementPriority)>,
         )
@@ -587,7 +585,7 @@ impl Application {
             None::<fn(StopHost<'_>)>,
             build,
             record,
-            None::<fn(&mut window::sys::portico_window_event) -> bool>,
+            None::<fn(&window::Event) -> bool>,
             None::<fn(FeedbackEvent)>,
             None::<fn(&str, AnnouncementPriority)>,
         )
@@ -609,307 +607,27 @@ impl Application {
         S: FnMut(StartHost<'_>) -> bool,
         T: FnMut(StopHost<'_>),
         R: FnMut(RecordHost<'_>),
-        E: FnMut(&mut window::sys::portico_window_event) -> bool,
+        E: FnMut(&window::Event) -> bool,
         F: FnMut(FeedbackEvent),
         A: FnMut(&str, AnnouncementPriority),
     {
-        let build_box: Box<B> = Box::new(build);
-        let start_box: Option<Box<S>> = start.map(Box::new);
-        let stop_box: Option<Box<T>> = stop.map(Box::new);
-        let record_box: Option<Box<R>> = record.map(Box::new);
-        let event_box: Option<Box<E>> = event.map(Box::new);
-        let feedback_box: Option<Box<F>> = feedback.map(Box::new);
-        let announce_box: Option<Box<A>> = announce.map(Box::new);
-
-        let mut run_state = RunState {
-            build: build_box,
-            start: start_box,
-            stop: stop_box,
-            record: record_box,
-            event: event_box,
-            feedback: feedback_box,
-            announce: announce_box,
-            panic: None,
-        };
-
-        extern "C" fn event_trampoline<B, S, T, R, E, F, A>(
-            ev: *mut window::sys::portico_window_event,
-            user: *mut std::os::raw::c_void,
-        ) -> window::sys::portico_window_event_disposition
-        where
-            B: FnMut(&mut Frame<'_>, &Input),
-            S: FnMut(StartHost<'_>) -> bool,
-            T: FnMut(StopHost<'_>),
-            R: FnMut(RecordHost<'_>),
-            E: FnMut(&mut window::sys::portico_window_event) -> bool,
-            F: FnMut(FeedbackEvent),
-            A: FnMut(&str, AnnouncementPriority),
-        {
-            use window::sys::portico_window_event_disposition::{
-                PORTICO_WINDOW_EVENT_DROP, PORTICO_WINDOW_EVENT_PASS,
-            };
-            if ev.is_null() || user.is_null() {
-                return PORTICO_WINDOW_EVENT_PASS;
-            }
-            let run = unsafe { &mut *(user as *mut RunState<B, S, T, R, E, F, A>) };
-            if run.panic.is_some() {
-                return PORTICO_WINDOW_EVENT_DROP;
-            }
-            let pass = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                match run.event.as_mut() {
-                    // SAFETY: window hands us a live event for the duration of the callback.
-                    Some(filter) => filter(unsafe { &mut *ev }),
-                    None => true,
-                }
-            })) {
-                Ok(pass) => pass,
-                Err(payload) => {
-                    run.panic = Some(payload);
-                    unsafe { sys::portico_app_quit() };
-                    false
-                }
-            };
-            if pass {
-                PORTICO_WINDOW_EVENT_PASS
-            } else {
-                PORTICO_WINDOW_EVENT_DROP
-            }
-        }
-
-        extern "C" fn build_trampoline<B, S, T, R, E, F, A>(
-            ui: *mut sys::portico_ui,
-            in_: *const sys::portico_ui_input,
-            user: *mut std::os::raw::c_void,
-        ) where
-            B: FnMut(&mut Frame<'_>, &Input),
-            S: FnMut(StartHost<'_>) -> bool,
-            T: FnMut(StopHost<'_>),
-            R: FnMut(RecordHost<'_>),
-            E: FnMut(&mut window::sys::portico_window_event) -> bool,
-            F: FnMut(FeedbackEvent),
-            A: FnMut(&str, AnnouncementPriority),
-        {
-            let run = unsafe { &mut *(user as *mut RunState<B, S, T, R, E, F, A>) };
-            if run.panic.is_some() {
-                return;
-            }
-            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut frame = unsafe { Frame::from_raw(ui) };
-                let input = unsafe { Input::from_raw_ref(in_) };
-                (run.build)(&mut frame, input);
-            })) {
-                run.panic = Some(payload);
-                unsafe { sys::portico_app_quit() };
-            }
-        }
-
-        extern "C" fn record_trampoline<B, S, T, R, E, F, A>(
-            enc: *mut sys::optics_gfx_encoder,
-            scale: f32,
-            user: *mut std::os::raw::c_void,
-        ) where
-            B: FnMut(&mut Frame<'_>, &Input),
-            S: FnMut(StartHost<'_>) -> bool,
-            T: FnMut(StopHost<'_>),
-            R: FnMut(RecordHost<'_>),
-            E: FnMut(&mut window::sys::portico_window_event) -> bool,
-            F: FnMut(FeedbackEvent),
-            A: FnMut(&str, AnnouncementPriority),
-        {
-            let run = unsafe { &mut *(user as *mut RunState<B, S, T, R, E, F, A>) };
-            if run.panic.is_some() {
-                return;
-            }
-            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Some(r) = run.record.as_mut() {
-                    r(unsafe { RecordHost::from_raw(enc, scale) });
-                }
-            })) {
-                run.panic = Some(payload);
-                unsafe { sys::portico_app_quit() };
-            }
-        }
-
-        extern "C" fn start_trampoline<B, S, T, R, E, F, A>(
-            ui: *mut sys::portico_ui,
-            device: *mut sys::optics_gfx_device,
-            user: *mut std::os::raw::c_void,
-        ) -> bool
-        where
-            B: FnMut(&mut Frame<'_>, &Input),
-            S: FnMut(StartHost<'_>) -> bool,
-            T: FnMut(StopHost<'_>),
-            R: FnMut(RecordHost<'_>),
-            E: FnMut(&mut window::sys::portico_window_event) -> bool,
-            F: FnMut(FeedbackEvent),
-            A: FnMut(&str, AnnouncementPriority),
-        {
-            let run = unsafe { &mut *(user as *mut RunState<B, S, T, R, E, F, A>) };
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                match run.start.as_mut() {
-                    Some(s) => s(unsafe { StartHost::from_raw(ui, device) }),
-                    None => true,
-                }
-            })) {
-                Ok(ok) => ok,
-                Err(payload) => {
-                    run.panic = Some(payload);
-                    false
-                }
-            }
-        }
-
-        extern "C" fn stop_trampoline<B, S, T, R, E, F, A>(
-            ui: *mut sys::portico_ui,
-            device: *mut sys::optics_gfx_device,
-            user: *mut std::os::raw::c_void,
-        ) where
-            B: FnMut(&mut Frame<'_>, &Input),
-            S: FnMut(StartHost<'_>) -> bool,
-            T: FnMut(StopHost<'_>),
-            R: FnMut(RecordHost<'_>),
-            E: FnMut(&mut window::sys::portico_window_event) -> bool,
-            F: FnMut(FeedbackEvent),
-            A: FnMut(&str, AnnouncementPriority),
-        {
-            let run = unsafe { &mut *(user as *mut RunState<B, S, T, R, E, F, A>) };
-            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Some(t) = run.stop.as_mut() {
-                    t(unsafe { StartHost::from_raw(ui, device) });
-                }
-            })) {
-                if run.panic.is_none() {
-                    run.panic = Some(payload);
-                }
-            }
-        }
-
-        extern "C" fn feedback_trampoline<B, S, T, R, E, F, A>(
-            ev: *const sys::portico_ui_feedback_event,
-            user: *mut std::os::raw::c_void,
-        ) where
-            B: FnMut(&mut Frame<'_>, &Input),
-            S: FnMut(StartHost<'_>) -> bool,
-            T: FnMut(StopHost<'_>),
-            R: FnMut(RecordHost<'_>),
-            E: FnMut(&mut window::sys::portico_window_event) -> bool,
-            F: FnMut(FeedbackEvent),
-            A: FnMut(&str, AnnouncementPriority),
-        {
-            if ev.is_null() || user.is_null() {
-                return;
-            }
-            let run = unsafe { &mut *(user as *mut RunState<B, S, T, R, E, F, A>) };
-            if run.panic.is_some() {
-                return;
-            }
-            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Some(f) = run.feedback.as_mut() {
-                    f(FeedbackEvent::from_raw(unsafe { *ev }));
-                }
-            })) {
-                if run.panic.is_none() {
-                    run.panic = Some(payload);
-                }
-                unsafe { sys::portico_app_quit() };
-            }
-        }
-
-        extern "C" fn announce_trampoline<B, S, T, R, E, F, A>(
-            text: *const std::os::raw::c_char,
-            priority: sys::portico_ui_announcement_priority,
-            user: *mut std::os::raw::c_void,
-        ) where
-            B: FnMut(&mut Frame<'_>, &Input),
-            S: FnMut(StartHost<'_>) -> bool,
-            T: FnMut(StopHost<'_>),
-            R: FnMut(RecordHost<'_>),
-            E: FnMut(&mut window::sys::portico_window_event) -> bool,
-            F: FnMut(FeedbackEvent),
-            A: FnMut(&str, AnnouncementPriority),
-        {
-            if text.is_null() || user.is_null() {
-                return;
-            }
-            let run = unsafe { &mut *(user as *mut RunState<B, S, T, R, E, F, A>) };
-            if run.panic.is_some() {
-                return;
-            }
-            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Some(a) = run.announce.as_mut() {
-                    let s = unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy();
-                    a(&s, AnnouncementPriority::from_raw(priority));
-                }
-            })) {
-                if run.panic.is_none() {
-                    run.panic = Some(payload);
-                }
-                unsafe { sys::portico_app_quit() };
-            }
-        }
-
-        let user_ptr = &mut run_state as *mut _ as *mut std::os::raw::c_void;
-        let record_fn: sys::portico_window_record_fn = if run_state.record.is_some() {
-            Some(record_trampoline::<B, S, T, R, E, F, A>)
-        } else {
-            None
-        };
-        let start_fn: sys::portico_app_start_fn = if run_state.start.is_some() {
-            Some(start_trampoline::<B, S, T, R, E, F, A>)
-        } else {
-            None
-        };
-        let stop_fn: sys::portico_app_stop_fn = if run_state.stop.is_some() {
-            Some(stop_trampoline::<B, S, T, R, E, F, A>)
-        } else {
-            None
-        };
-        let event_fn: window::sys::portico_window_event_fn = if run_state.event.is_some() {
-            Some(event_trampoline::<B, S, T, R, E, F, A>)
-        } else {
-            None
-        };
-        let feedback_fn: sys::portico_app_feedback_fn = if run_state.feedback.is_some() {
-            Some(feedback_trampoline::<B, S, T, R, E, F, A>)
-        } else {
-            None
-        };
-        let announce_fn: sys::portico_app_announce_fn = if run_state.announce.is_some() {
-            Some(announce_trampoline::<B, S, T, R, E, F, A>)
-        } else {
-            None
-        };
-
-        let cfg = sys::portico_app_opts {
-            title: config.title.as_ptr(),
-            app_id: config.app_id.as_ptr(),
-            width: config.width,
-            height: config.height,
-            dark: config.dark,
-            log_raw: config.log_raw,
-            no_clear: config.no_clear,
-            client_side_decorations: config.client_side_decorations,
-            on_event: event_fn,
-            start: start_fn,
-            stop: stop_fn,
-            build: Some(build_trampoline::<B, S, T, R, E, F, A>),
-            record: record_fn,
-            prepare: None,
-            user: user_ptr,
-            devtools: match config.devtools {
-                DevtoolsMode::Off => sys::portico_app_devtools_mode::PORTICO_APP_DEVTOOLS_OFF,
-                DevtoolsMode::Env => sys::portico_app_devtools_mode::PORTICO_APP_DEVTOOLS_ENV,
-                DevtoolsMode::On => sys::portico_app_devtools_mode::PORTICO_APP_DEVTOOLS_ON,
+        let state = callbacks::State::new(
+            config,
+            callbacks::Callbacks {
+                build: Box::new(build),
+                start: start.map(|f| Box::new(f) as callbacks::StartFn<'_>),
+                stop: stop.map(|f| Box::new(f) as callbacks::StopFn<'_>),
+                record: record.map(|f| Box::new(f) as callbacks::RecordFn<'_>),
+                on_event: event.map(|f| Box::new(f) as callbacks::EventFn<'_>),
+                on_feedback: feedback.map(|f| Box::new(f) as callbacks::FeedbackFn<'_>),
+                on_announce: announce.map(|f| Box::new(f) as callbacks::AnnounceFn<'_>),
             },
-            announce: announce_fn,
-            key_convention: key_convention_raw(config.key_convention),
-            feedback: feedback_fn,
-        };
-
-        let rc = unsafe { sys::portico_app_run(&cfg) };
-        if let Some(payload) = run_state.panic.take() {
-            std::panic::resume_unwind(payload);
-        }
+            Some(Self::quit),
+        );
+        // SAFETY: this synchronous call keeps state and its configuration
+        // alive until all callbacks, including teardown, have returned.
+        let rc = unsafe { sys::portico_app_run(&state.opts()) };
+        state.rethrow();
         if rc != 0 {
             return Err(RunError::Platform(rc));
         }
@@ -930,26 +648,10 @@ impl Application {
         unsafe { sys::portico_app_request_frame() };
     }
 
-    /// Thread-safe: post a closure to run on the application main thread.
-    /// Returns `true` if queued, `false` if no application loop is active.
+    /// Post a closure to the main thread. Accepted work runs exactly once,
+    /// including during shutdown. See [`window::post_to_main_thread`].
     pub fn post<F: FnOnce() + Send + 'static>(f: F) -> bool {
-        extern "C" fn trampoline<F: FnOnce() + Send + 'static>(user: *mut std::os::raw::c_void) {
-            if user.is_null() {
-                return;
-            }
-            // SAFETY: pointer was created by `Box::into_raw` below and is delivered once.
-            let closure = unsafe { Box::from_raw(user as *mut F) };
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(closure));
-        }
-        let raw = Box::into_raw(Box::new(f)) as *mut std::os::raw::c_void;
-        let rc = unsafe { sys::portico_app_post(Some(trampoline::<F>), raw) };
-        if rc == 0 {
-            true
-        } else {
-            // SAFETY: C did not accept ownership; reclaim the boxed closure.
-            unsafe { drop(Box::from_raw(raw as *mut F)) };
-            false
-        }
+        window::post_to_main_thread(f)
     }
 
     /// Query the active application window's logical size (`(width, height)`).
@@ -978,30 +680,6 @@ impl Application {
     pub fn prefers_dark() -> bool {
         unsafe { sys::portico_app_prefers_dark() }
     }
-}
-
-/// Holds the closures through the C trampolines. Generic over `B`, `S`, `T`,
-/// `R` and `E` so each trampoline can cast the opaque `user` pointer back to
-/// a type that knows the concrete closure shapes. When a slot is `None` the
-/// matching trampoline is never installed.
-struct RunState<B, S, T, R, E, F, A>
-where
-    B: FnMut(&mut Frame<'_>, &Input),
-    S: FnMut(StartHost<'_>) -> bool,
-    T: FnMut(StopHost<'_>),
-    R: FnMut(RecordHost<'_>),
-    E: FnMut(&mut window::sys::portico_window_event) -> bool,
-    F: FnMut(FeedbackEvent),
-    A: FnMut(&str, AnnouncementPriority),
-{
-    build: Box<B>,
-    start: Option<Box<S>>,
-    stop: Option<Box<T>>,
-    record: Option<Box<R>>,
-    event: Option<Box<E>>,
-    feedback: Option<Box<F>>,
-    announce: Option<Box<A>>,
-    panic: Option<Box<dyn std::any::Any + Send>>,
 }
 
 /// The semantic cursor ui reports for the hovered widget, as the platform
@@ -1145,13 +823,6 @@ mod tests {
             true,
         );
         assert_eq!(v, 1.0);
-    }
-
-    #[test]
-    fn runtime_controls_outside_active_loop_are_safe() {
-        assert_eq!(Application::geometry(), None);
-        assert!(!Application::post(|| {}));
-        Application::request_frame();
     }
 
     /// Compile-only check that the full-lifecycle entry point keeps its

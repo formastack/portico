@@ -1,29 +1,37 @@
 project('portico', 'c',
-  version : '0.0.137',
+  version : '0.0.138',
   license : 'MIT',
   meson_version : '>=1.8.0',
   default_options : ['c_std=c23', 'warning_level=3', 'default_library=both', 'b_ndebug=if-release'],
 )
 
-# The SDK build consumes only installed (or Meson uninstalled) Optics packages.
+# Only the optional graphics stack consumes Optics SDK packages.
 cc = meson.get_compiler('c')
 pkg = import('pkgconfig')
 m_dep = cc.find_library('m', required : false)
 portico_version_parts = meson.project_version().split('.')
-# Pre-1.0 headers require the matching Optics ABI even as Portico evolves.
+# Graphics packages pin the Optics ABI independently of the Portico version.
 optics_pkg_version = '=0.0.137'
 portico_pkg_version = '=' + meson.project_version()
 threads_dep = dependency('threads')
 fs = import('fs')
 portico_android = host_machine.system() == 'android'
-gfx_vulkan = host_machine.system() in ['linux', 'android']
+gfx_dep = dependency('optics-gfx', version : optics_pkg_version, required : get_option('render'))
+opt_render = gfx_dep.found()
+opt_ui = opt_render and get_option('ui')
+if opt_ui
+  text_dep = dependency('optics-text', version : optics_pkg_version, required : get_option('render'))
+  opt_ui = text_dep.found()
+endif
+native_services = host_machine.system() in ['linux', 'windows', 'android']
+opt_gamepad = get_option('gamepad').require(native_services).allowed()
+opt_audio = get_option('audio').require(native_services).allowed()
+if opt_audio and host_machine.system() == 'linux'
+  opt_audio = dependency('libpipewire-0.3', version : '>=0.3.50', required : get_option('audio')).found()
+endif
+gfx_vulkan = opt_render and host_machine.system() in ['linux', 'android']
 if gfx_vulkan and (get_option('examples') or get_option('tests'))
   vulkan_dep = portico_android ? cc.find_library('vulkan') : dependency('vulkan')
-endif
-opt_ui = get_option('ui')
-gfx_dep = dependency('optics-gfx', version : optics_pkg_version)
-if opt_ui
-  text_dep = dependency('optics-text', version : optics_pkg_version)
 endif
 if host_machine.system() == 'linux'
   add_project_arguments('-D_GNU_SOURCE', language : 'c')
@@ -44,7 +52,7 @@ subdir('libs')
 if gfx_vulkan and not portico_android and (get_option('examples') or get_option('tests'))
   subdir('examples/getting_started/shaders')
 endif
-if get_option('examples')
+if get_option('examples') and opt_render
   if portico_android
     subdir('examples/android')
   else
@@ -110,6 +118,11 @@ if get_option('tests')
   lifecycle_tests = []
   lifecycle_unbuilt = []
   fuzz_corpora = {}
+  version_args = [
+    '-DPORTICO_PROJECT_VERSION_MAJOR=' + portico_version_parts[0],
+    '-DPORTICO_PROJECT_VERSION_MINOR=' + portico_version_parts[1],
+    '-DPORTICO_PROJECT_VERSION_PATCH=' + portico_version_parts[2],
+  ]
   subdir('tests/support')
   if portico_android
     subdir('tests/android')

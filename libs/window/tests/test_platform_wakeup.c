@@ -11,9 +11,11 @@
 #include "optics_test.h"
 #include "platform_wakeup.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <time.h>
 
 static atomic_int g_kicks = 0;
 
@@ -161,7 +163,66 @@ static void test_multithreaded_stress(void) {
     portico_window_platform_wakeup_set_kick(nullptr, nullptr);
 }
 
+/* Simulate preemption in the middle of a backend kick. Unregistration
+ * must wait for this last use of the backend's stack-allocated context. */
+typedef struct kick_race {
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    bool started, returned, unregistered;
+    int ran;
+} kick_race;
+
+static void delayed_kick(void *user) {
+    kick_race *race = user;
+    pthread_mutex_lock(&race->lock);
+    race->started = true;
+    pthread_cond_signal(&race->changed);
+    struct timespec deadline;
+    OT_REQUIRE(timespec_get(&deadline, TIME_UTC) == TIME_UTC);
+    deadline.tv_nsec += 50000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        ++deadline.tv_sec;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    while (!race->unregistered) {
+        int result = pthread_cond_timedwait(&race->changed, &race->lock, &deadline);
+        if (result == ETIMEDOUT)
+            break;
+        OT_REQUIRE(result == 0);
+    }
+    race->returned = true;
+    pthread_mutex_unlock(&race->lock);
+}
+static void *post_during_shutdown(void *user) {
+    kick_race *race = user;
+    OT_EXPECT(portico_window_platform_wakeup_post(noop_job, &race->ran) == 0);
+    return nullptr;
+}
+static void test_unregister_waits_for_kick(void) {
+    kick_race race = {.lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER};
+    portico_window_platform_wakeup_set_kick(delayed_kick, &race);
+    pthread_t thread;
+    OT_REQUIRE(pthread_create(&thread, nullptr, post_during_shutdown, &race) == 0);
+    pthread_mutex_lock(&race.lock);
+    while (!race.started)
+        pthread_cond_wait(&race.changed, &race.lock);
+    pthread_mutex_unlock(&race.lock);
+
+    portico_window_platform_wakeup_set_kick(nullptr, nullptr);
+    pthread_mutex_lock(&race.lock);
+    OT_EXPECT(race.returned);
+    race.unregistered = true;
+    pthread_cond_signal(&race.changed);
+    pthread_mutex_unlock(&race.lock);
+    OT_REQUIRE(pthread_join(thread, nullptr) == 0);
+    portico_window_platform_wakeup_drain();
+    OT_EXPECT(race.ran == 1);
+    pthread_cond_destroy(&race.changed);
+    pthread_mutex_destroy(&race.lock);
+}
+
 int main(void) {
+    test_unregister_waits_for_kick();
     test_unregistered_and_null();
     test_fifo_and_reentrant();
     test_multithreaded_stress();

@@ -1,90 +1,77 @@
-# Portico UI Design Philosophy
+# How Portico UI works
 
-This document articulates the foundational architectural principles and design philosophy of the Portico framework and its Optics dependencies (`app` ➔ `{window, ui ➔ text}` ➔ `gfx`, where `ui` and `window` remain strictly isolated).
+`portico-ui` is a widget toolkit that can run inside an existing host.
+It accepts input as data, lays out widgets, tracks interaction and produces a
+[scene snapshot](scene-snapshots.md). It uses Optics for text shaping,
+measurement and drawing. A host can supply input directly or let
+[`portico-app`](application-architecture.md#from-an-os-event-to-a-widget)
+connect it to a native window.
 
----
+## What a widget owns
 
-## 1. Core Principles
+In the [hello application](../../examples/getting_started/hello_app.c),
+a button reports a click and the application increments its counter.
+A similar button in a timer might start a session.
 
-### I. Minimal Orthogonality
-Every system layer and primitive must solve **one independent physical problem**.
-- Primitives must never overlap in responsibility.
-- Primitives must never combine multiple orthogonal concepts into a compound helper at the core engine level.
-- Higher-level interaction patterns (`<portico/ui/patterns.h>`: tabs, combobox, modal, tree view, popup menu, datagrid, command palette — ADR-0188, ADR-0192) compose cleanly on top of the core primitives without leaking pattern-specific state into the layout or render kernel.
-
-### II. Single Opts Descriptor Paradigm
-Every widget exports **exactly one** canonical C entry point that accepts a single typed options struct pointer (`const portico_ui_<widget>_opts *opts`) and returns a uniform `portico_ui_response`:
 ```c
-portico_ui_response portico_ui_<widget>(portico_ui *ui, const portico_ui_<widget>_opts *opts);
-```
-- **Zero Dual-API Tiers**: Eliminate the duality of terse vs extended (`_ex`) APIs.
-- **Zero Parameter-Derived Suffixes**: Eliminate functions derived purely from argument variations (e.g. `_wrapped`, `_primary`, `_subtle`, `_vertical`, `_active`, `_tinted`).
-- **Modern C23 Baseline**: Full standard C23 adoption (`-std=c23`). Native `nullptr`, `{}` zero-initialization, fixed underlying enums (`enum name : uint32_t`), `[[nodiscard]]`, and compound literals (`&(portico_ui_<widget>_opts){...}`). No legacy pre-C23 shims.
-
-### III. Composition Over Specialization
-- Variants in visual hierarchy (e.g. primary vs subtle vs link) or presentation mode (e.g. checkbox box vs switch vs radio) are expressed as plain data enums inside the option struct, not as separate functions or widget kinds.
-- Higher-level widgets are composed by nesting primitives (e.g., Table = `Scroll` + `Row` loop + `Selectable`/`Button`/`Label`).
-
-### IV. Strict Four-Layer Separation
-The GUI stack is separated into four strictly isolated layers:
-
-```text
-┌─────────────────────────────────────────────────────────────┐
-│ Layer 1: Overlay System (Place & Z-Bands)                   │
-│   Escapes normal layout flow and parent clipping.           │
-├─────────────────────────────────────────────────────────────┤
-│ Layer 2: Viewport & Camera System (Scroll)                  │
-│   GPU scissor clipping, translation matrix, wheel routing.  │
-├─────────────────────────────────────────────────────────────┤
-│ Layer 3: Layout Flow System (Row / Column / Grid)           │
-│   2D geometric constraint solvers (Flexbox & Grid).         │
-├─────────────────────────────────────────────────────────────┤
-│ Layer 4: Data Atoms (Label, Icon, Image, Button, etc.)      │
-│   Irreducible data-bound state machines and pixels.         │
-└─────────────────────────────────────────────────────────────┘
+portico_ui_response start = portico_ui_button(ui, &(portico_ui_button_opts){
+    .label = "Start",
+    .variant = PORTICO_UI_BUTTON_PRIMARY,
+});
+if (start.clicked)
+    timer_start(timer);
 ```
 
----
+The application declares the button each frame. UI uses a stable 64-bit
+ID to associate it with retained state such as hover, focus and press
+tracking. Changing the button variant changes its appearance while
+preserving the interaction model. The timer owns its deadline, playback
+policy and durable history. A timer can outlive the screen that started
+it. See [ownership of view state](application-architecture.md#ownership-of-view-state).
 
-## 2. The Layered System Model
+The same split applies to accessibility. UI captures semantic roles,
+names, state and bounds. Window handles communication with assistive
+technology. App connects requests from that bridge to UI, so activating
+a button through an assistive client can produce the same `clicked`
+response as pointer input.
 
-### Layer 1: Overlay System (`portico_ui_place_begin` / `portico_ui_place_end`)
-- **Single Responsibility**: Manage elements that escape normal layout flow and parent scissor clipping.
-- **Physics**: Maintains Z-band ordering (`BACKDROP`, `CHROME`, `POPUP`, `MODAL`, `TOOLTIP`, `NOTIFY`), automatic collision detection with display boundaries (auto-flip on edge collision), and transient lifecycle (Esc and click-outside dismissal).
-- **Invariance**: `place` does not dictate how children are laid out or scrolled; it only manages spatial coordinates and overlay occlusion.
+## How controls compose
 
-### Layer 2: Viewport & Camera (`portico_ui_scroll_begin`)
-- **Single Responsibility**: Transform and clip rendered output when content extent exceeds available bounds.
-- **Physics**: Applies GPU scissor clipping and `(-scroll_x, -scroll_y)` world matrix translation. Intercepts mouse wheel/touch drag and manages scrollbar thumb interaction.
-- **Invariance**: `scroll` is not a layout system. It does not arrange children; it only provides a moving viewing window over a layout container.
+Container and widget calls in [`<portico/ui.h>`](../../libs/ui/include/portico/ui.h)
+answer different questions about a view. A scrollable list with a popup
+menu uses all four operations below.
 
-### Layer 3: Layout Flow (`portico_ui_row_begin`, `portico_ui_column_begin`, `portico_ui_grid_begin`)
-- **Single Responsibility**: Solve 2D box positioning $(x, y, w, h)$ for child nodes.
-- **Physics**:
-  - **1D Flexbox Flow (`portico_ui_row_begin`, `portico_ui_column_begin`)**: Main-axis slack distribution (`flex`), cross-axis alignment (`cross`), inter-child spacing (`gap`, `pad`), panel styling (`bg`, `border`, `radius`).
-  - **2D Planar Grid (`portico_ui_grid_begin`)**: Column and row track partitioning (`columns`, `row_height`), multi-cell spans (`col_span`, `row_span`), explicit planar positioning (`grid_col`, `grid_row`), and dense Bento auto-packing (ADR-0104).
-- **Invariance**: Layout containers do not perform GPU viewport clipping and do not escape parent coordinates. 1D Flex and 2D Grid are completely orthogonal and freely nestable to arbitrary depths.
+| Question | UI operation | Example |
+| --- | --- | --- |
+| What can the user see or change? | Widgets | A label describes an item, a checkbox edits a boolean and a button triggers an action. |
+| Where does each item go? | Rows, columns and grids | A row aligns a label with its checkbox. A grid uses tracks and spans to position cards. |
+| Which portion is visible? | `portico_ui_scroll_begin` | Scroll input changes the offset within a clipped viewport. An end anchor can keep a growing log at its last line. |
+| What appears above the content? | `portico_ui_place_begin` | An anchored popup can extend beyond its parent. A tooltip can flip above its anchor near the display edge. |
 
-### Layer 4: Data & Interaction Atoms
-Canonical orthogonal widget primitives:
-1. **`portico_ui_label`**: Typography atom (headings, body, wrapped and rich styled text with optional interactive link spans).
-2. **`portico_ui_icon`**: Format-agnostic vector symbol rendering (`portico_ui_icon_desc`, ADR-0174).
-3. **`portico_ui_image`**: Raster texture rendering with intrinsic/aspect-ratio sizing and `FILL`/`CONTAIN`/`COVER` fitting.
-4. **`portico_ui_viewport`**: Retained GPU/display-list viewport surface (ADR-0181).
-5. **`portico_ui_separator`**: 1D geometric dividing lines.
-6. **`portico_ui_button`**: 0D transient pulse/action trigger (Default, Primary, Subtle, Link, Icon/Image content).
-7. **`portico_ui_pressable_begin` and `portico_ui_pressable_end`** enclose the children of a custom interactive region.
-8. **`portico_ui_checkbox`**: 0D discrete boolean toggle (Box, Switch, Radio appearance).
-9. **`portico_ui_selectable`**: Row selection and highlight atom (for menus, lists, tabs, trees).
-10. **`portico_ui_slider`**: 1D scalar value dragging along an axis.
-11. **`portico_ui_split_handle`**: Interactive resize divider for split panes.
-12. **`portico_ui_textedit`**: 1D/2D string buffer editing (single-line inputs and multi-line editors).
+Overlay bands order backdrops, chrome, popups, modals, tooltips and
+notifications. Placement controls how the overlay fits the available
+area. The same row, column and grid calls lay out its contents.
 
-Higher-level interaction patterns (modals, comboboxes, tab strips, popup menus, tree views, datagrids, toast stacks, command palettes) are layered above these atoms in `<portico/ui/patterns.h>` (ADR-0188, ADR-0192).
+A custom control can wrap labels, icons and images in a
+`portico_ui_pressable_begin` / `portico_ui_pressable_end` scope.
+[`<portico/ui/patterns.h>`](../../libs/ui/include/portico/ui/patterns.h)
+combines these primitives into tab strips, split panes, menus, trees and
+other reusable interactions.
 
----
+## Where layout ends and rendering begins
 
-## 3. The Uncompromising Quality Invariant
+UI works in logical pixels. The host supplies the display scale, which
+the snapshot captures for drawing. A separate accessibility text scale
+changes font metrics and the resulting layout. On a high-density screen,
+increasing display scale alone should leave the logical layout unchanged.
 
-- **No Backward Compatibility Burden**: When an API or component is superseded by an orthogonal design, the old form is completely excised. No shims, deprecated aliases, or compatibility redirects are retained in the core library.
-- **ABI & Performance Predictability**: Every widget state machine is retained and reconciled via stable 64-bit ID hashing; every frame produces deterministic draw command streams.
+A label uses `optics-text` to shape and measure its contents. UI chooses
+the label's placement, overflow policy and interaction bounds. Images
+and viewports can incorporate an Optics image or display list created by
+the application. The snapshot records the resulting visuals for a matching
+Optics Canvas. The host controls when those visuals are presented.
+
+The [motion helpers](../../libs/ui/include/portico/ui/motion.h) advance
+caller-owned values by an explicit time step. The window loop supplies
+timing and schedules frames. A headless host can advance the same
+interaction with a deterministic sequence of inputs and time steps.

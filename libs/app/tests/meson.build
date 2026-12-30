@@ -2,7 +2,7 @@
 exe = executable('test_host_binding', 'test_host_binding.c', '../src/app.c',
   include_directories : [app_inc, include_directories('../src')],
   c_args : ['-DPORTICO_APP_STATIC=1'],
-  dependencies : [window_dep, ui_dep, m_dep, optics_test_dep],
+  dependencies : [render_dep, ui_dep, m_dep, optics_test_dep],
 )
 test('test_host_binding', exe, suite : 'unit')
 

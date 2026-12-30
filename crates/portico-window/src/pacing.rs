@@ -82,39 +82,31 @@ pub fn request_frame_skip_render() {
 //  Cross-thread wakeup (window/loop.h — the ONLY thread-safe window entry point)
 // =====================================================================
 
-/// Schedule `f` to run on the window main thread, outside any
-/// `portico_ui_begin/end` pair.
+/// Post a closure from any thread to a native loop or headless session.
 ///
-/// This is the one window API that is safe to call from ANY thread; it is
-/// how a worker thread wakes the loop (the loop may be idle at ~4 Hz —
-/// post to get a frame promptly). FIFO per posting thread. Returns
-/// `false` when no run loop is active (the closure is dropped immediately
-/// without running).
-///
-/// The closure runs on the main thread on a best-effort basis; panics
-/// inside `f` are caught at the FFI boundary so they cannot unwind across C.
+/// An accepted closure runs exactly once on the target thread, including
+/// during shutdown. A rejected closure is dropped here. The call can fail
+/// when there is no unambiguous live target or allocation fails. Panics in
+/// posted work are isolated from the native loop.
 pub fn post_to_main_thread<F: FnOnce() + Send + 'static>(f: F) -> bool {
-    // Box<dyn FnOnce + Send> is callable through a stable vtable-less
-    // trampoline: we leak the box into a raw pointer and reclaim it in
-    // the extern callback (the standard pattern for C callbacks with a
-    // void* userdata).
-    extern "C" fn trampoline(user: *mut std::ffi::c_void) {
-        if user.is_null() {
-            return;
+    extern "C" fn trampoline<F: FnOnce() + Send + 'static>(user: *mut std::ffi::c_void) {
+        // SAFETY: C invokes an accepted callback exactly once on its owner.
+        let job = unsafe { Box::from_raw(user.cast::<F>()) };
+        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)) {
+            // A user-defined panic payload can itself panic when dropped.
+            if let Err(nested) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)))
+            {
+                std::mem::forget(nested);
+            }
         }
-        let boxed = unsafe { Box::from_raw(user as *mut Box<dyn FnOnce() + Send>) };
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            boxed();
-        }));
     }
-    let boxed: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(f));
-    let raw = Box::into_raw(boxed) as *mut std::ffi::c_void;
-    let rc = unsafe { sys::portico_window_post_to_main_thread(Some(trampoline), raw) };
-    if rc != 0 {
-        // SAFETY: `portico_window_post_to_main_thread` rejected the job, so
-        // `trampoline` will never run; reclaim the box to avoid leaking it.
-        drop(unsafe { Box::from_raw(raw as *mut Box<dyn FnOnce() + Send>) });
-        return false;
+    let raw = Box::into_raw(Box::new(f));
+    let accepted =
+        unsafe { sys::portico_window_post_to_main_thread(Some(trampoline::<F>), raw.cast()) } == 0;
+    if !accepted {
+        // SAFETY: rejection leaves ownership with the caller.
+        drop(unsafe { Box::from_raw(raw) });
     }
-    true
+    accepted
 }

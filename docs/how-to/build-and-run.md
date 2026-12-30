@@ -1,23 +1,37 @@
 # Build and Run from Source
 
-This guide takes a source checkout to a running program: configure a build tree,
-run the windowed examples, read the startup handshake, and tell a
-healthy launch from a broken one. It covers the programs this repository ships,
-not application code of your own.
-
-Complete [Getting Started](../tutorials/01-getting-started.md) first if the
-toolchain is not installed. For what each example teaches, see
-[Run and Explore the Examples](run-and-explore-examples.md).
-
----
+Choose a build for [your host](../explanation/application-architecture.md).
+Run these commands from the Portico root.
 
 ## 1. Configure and Build
 
-From the repository root, one build tree covers every C library plus the
-examples and tests:
+### Native services
+
+For your own renderer, or for a program that uses only platform services,
+install Meson 1.8+, Ninja, pkg-config, Python 3.11+ and a C23 compiler.
+On Linux install the Wayland client, cursor, scanner, protocols and
+xkbcommon development packages for live windows. Audio uses PipeWire
+0.3.50 or newer. The native profile needs no Optics checkout.
+
+```sh
+meson setup build-native -Drender=disabled -Dtests=true
+meson compile -C build-native
+meson test -C build-native
+```
+
+Use `-Daudio=enabled` or `-Dgamepad=enabled` to require that service
+during configuration. The [Wayland test](../../libs/window/tests/wayland/test_native_window.c)
+shows how to attach a native surface and commit a buffer with your own
+renderer. For Android, follow the [platform SDK instructions](run-on-android.md#start-a-rust-application).
+
+### Examples with Optics
+
+The remaining sections cover the windowed graphics examples. Build
+[Optics and its prerequisites](../tutorials/01-getting-started.md) first.
+Use a separate build tree for the graphics profile.
 
 ```bash
-meson setup build -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)" -Dexamples=true -Dtests=true
+meson setup build -Drender=enabled -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)" -Dexamples=true -Dtests=true
 meson compile -C build
 ```
 
@@ -38,11 +52,11 @@ Run the commands below from the repository root with the build tree in `build/`.
 
 | Binary | Links | Display required |
 | :--- | :--- | :--- |
-| `build/examples/getting_started/hello_app` | `app`, `ui`, `window` | yes |
-| `build/examples/getting_started/canvas_window` | `window`, `gfx` | yes |
-| `build/examples/getting_started/shader_window` | `window`, `gfx` | yes |
-| `build/examples/showcase/widget_gallery` | `app`, `ui`, `window` (`text` comes through `ui`) | yes |
-| `build/examples/showcase/default_theme` | `app`, `ui`, `window` (`text` comes through `ui`) | yes |
+| `build/examples/getting_started/hello_app` | `app`, `ui`, `render`, `window`, `gfx`, `text` | yes |
+| `build/examples/getting_started/canvas_window` | `render`, `window`, `gfx` | yes |
+| `build/examples/getting_started/shader_window` | `render`, `window`, `gfx` | yes |
+| `build/examples/showcase/widget_gallery` | `app`, `ui`, `render`, `window`, `gfx`, `text` | yes |
+| `build/examples/showcase/default_theme` | `app`, `ui`, `render`, `window`, `gfx`, `text` | yes |
 
 The Vulkan starter `shader_window` builds on Linux only.
 With `-Dui=false`, Meson omits `hello_app` and both showcases.
@@ -63,11 +77,10 @@ first frame presented: 1120x760 logical, 2240x1520 device (scale=2.00)
 ```
 
 The `text:` line appears only for a program that shapes text, so `canvas_window`
-(linking `window` + `gfx` only) skips it. The `first frame presented` line proves
-presentation reached the compositor: it reports the logical size, the device
-extent, and the scale the backend resolved (`2.00` above is a HiDPI monitor). A
-run that stalls after `device created` with no `first frame presented` line
-failed in surface creation or the first frame, not in the widget code.
+(linking `render`, `window` and `gfx`) skips it. The `first frame presented` line reports the logical size, device extent
+and scale after the first successful presentation call. The compositor
+reports actual display timing separately. If startup stalls after
+`device created`, check surface creation and the first frame callbacks.
 
 `xkbcommon: ERROR: ... No Compose file for locale ...` is environment noise from
 a missing locale compose table, not a program failure: dead keys fall through as
@@ -185,11 +198,11 @@ input latency and compositor synchronization are meaningless on a rasterizer.
   `optics_gfx_device_desc.log` to get `[optics_gfx LEVEL] module: ...` lines, and
   call `optics_gfx_get_last_error` after a failure for the message attached to
   the failing call.
-- A windowed run that fails early prints the platform failure to `stderr`
-  (`optics_gfx_device_create failed`, `compositor missing wl_compositor /
-  xdg_wm_base`, …). If `device created` and `first frame presented` both appear
-  and the window is still blank, the compositor and GPU path are fine: the
-  `record` / `build` callback drew nothing, or drew outside the damage set.
+- The render adapter reports the failing operation and graphics result on
+  `stderr` or Android logcat. For example, `optics_gfx_surface_create failed
+  (OPTICS_GFX_ERROR_NATIVE_SURFACE_LOST)` after `device created` points to
+  presentation setup. Check the native window lifetime and whether the
+  driver can present to the selected compositor.
 
 ---
 
@@ -214,9 +227,9 @@ Expected: <correct presentation>
 stderr: <log lines, including the device-created line>
 ```
 
-Report the first failing layer rather than the symptom: a blank window after a
-successful `device created` line is a record/build-callback problem, while a
-failure before that line is a loader, driver, or compositor problem.
+Report the first failed operation. If the window is blank after the first
+successful presentation call, compare captured pixels with the visible result
+and check the record and build callbacks, damage region and display timing.
 
 ---
 

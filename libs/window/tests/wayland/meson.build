@@ -15,6 +15,12 @@ if wl_data != ''
   )
 endif
 
+exe = executable('test_wayland_pulse', 'test_wayland_pulse.c',
+  include_directories : src_inc,
+  dependencies : [optics_test_dep, threads_dep],
+)
+test('wayland_pulse', exe, suite : 'unit')
+
 wl_src = '../../src/wayland'
 exe = executable('test_wayland_pace_trace',
   'test_wayland_pace_trace.c', wl_src / 'pace_trace.c',
@@ -32,51 +38,16 @@ test('wayland_pace_analyzer', py,
   suite : 'tooling',
 )
 
-test('wayland_client_frame', exe_window_conformance,
-  args        : ['--client-frame'],
-  suite       : 'conformance',
-  timeout     : 30,
-  is_parallel : false,
-)
-exe_wayland_configure_order = executable('test_wayland_configure_order',
-  'test_wayland_configure_order.c',
-  dependencies : [window_dep, optics_test_dep, threads_dep],
-)
-test('wayland_configure_order', py,
-  args        : ['-B', files('check_wayland_configure_order.py'), exe_wayland_configure_order],
-  suite       : 'conformance',
-  timeout     : 25,
-  is_parallel : false,
-)
-# A static link also pulls in the real frame object. Redirect the window
-# library's calls at link time so the fault injector has its own symbol.
-static_link = get_option('default_library') == 'static'
-begin_frame = 'optics_gfx_surface_begin_frame'
-exe_wayland_frame_failure = executable('test_wayland_frame_failure',
-  'test_wayland_frame_failure.c',
-  dependencies   : [window_dep, optics_test_dep],
-  c_args         : static_link ? ['-D' + begin_frame + '=__wrap_' + begin_frame] : [],
-  link_args      : static_link ? ['-Wl,--wrap=' + begin_frame] : [],
-  export_dynamic : not static_link,
-)
-foreach mode : ['inline', 'presenter']
-  test('wayland_frame_failure_' + mode, exe_wayland_frame_failure,
-    args        : [mode],
-    suite       : 'conformance',
-    timeout     : 15,
-    is_parallel : false,
-  )
-endforeach
-
 wl_server = dependency('wayland-server', required : false)
 if wl_server.found()
   # Exercise each protocol over a private Wayland server.
   wayland_inc = window_test_inc + [include_directories('../..')]
   wayland_args = ['-DPORTICO_WINDOW_BACKEND_WAYLAND=1']
-  wayland_deps = [gfx_dep, optics_test_dep, wl_server, wl_client_dep]
+  wayland_deps = [optics_test_dep, wl_server, wl_client_dep]
   input_src = '../../src/input'
   foreach name, sources : {
     'wayland_toplevel': [
+      wl_src / 'pace_trace.c', '../../src/time.c',
       wl_src / 'toplevel.c', wl_src / 'seat.c', wl_src / 'tablet.c', wl_src / 'ime.c',
       input_src / 'event.c', input_src / 'platform_input.c', input_src / 'platform_keymap.c',
       input_src / 'platform_text.c',
@@ -86,7 +57,7 @@ if wl_server.found()
       input_src / 'event.c',
     ],
   }
-    exe = executable('test_' + name, 'test_' + name + '.c', sources, portico_window_proto_src,
+    exe = executable('test_' + name, 'test_' + name + '.c', sources, '../../src/fd_observe.c', portico_window_proto_src,
       include_directories : wayland_inc,
       c_args : wayland_args,
       dependencies : wayland_deps + [xkb_dep],
@@ -96,7 +67,7 @@ if wl_server.found()
 
   exe = executable('test_wayland_cursor', 'test_wayland_cursor.c',
     input_src / 'cursor.c', wl_src / 'cursor.c', wl_src / 'tablet.c',
-    input_src / 'event.c', portico_window_proto_src,
+    input_src / 'event.c', '../../src/fd_observe.c', portico_window_proto_src,
     include_directories : wayland_inc,
     c_args : wayland_args,
     dependencies : wayland_deps + [wl_cursor_dep, xkb_dep],
@@ -105,3 +76,21 @@ if wl_server.found()
     env : ['XCURSOR_THEME=default', 'XCURSOR_SIZE=24'],
   )
 endif
+
+native_wayland = executable('test_native_window', 'test_native_window.c',
+  dependencies : [window_dep, pointer_test_dep, optics_test_dep],
+)
+test('native_wayland', native_wayland, suite : 'conformance', timeout : 15, is_parallel : false)
+
+exe = executable('test_wayland_presenter', 'test_wayland_presenter.c',
+  dependencies : [window_dep, optics_test_dep, threads_dep],
+)
+test('wayland_presenter', exe, suite : 'conformance', timeout : 15, is_parallel : false)
+
+viewport = executable('test_wayland_viewport', 'test_wayland_viewport.c',
+  dependencies : [window_dep, wl_client_dep, optics_test_dep],
+)
+test('wayland_viewport', py,
+  args : ['-B', files('check_wayland_viewport.py'), viewport],
+  suite : 'conformance', timeout : 15, is_parallel : false,
+)

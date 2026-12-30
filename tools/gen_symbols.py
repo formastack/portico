@@ -25,6 +25,9 @@ OUT = ROOT / "docs" / "reference" / "symbols.md"
 
 LIBRARIES = [
     ("window", "native window, event pump and platform services"),
+    ("audio", "native PCM playback"),
+    ("gamepad", "gamepad discovery and input"),
+    ("render", "Optics presentation and offscreen rendering"),
     ("ui", "immediate-mode UI engine"),
     ("app", "application shell"),
 ]

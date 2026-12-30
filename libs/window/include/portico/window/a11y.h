@@ -20,7 +20,6 @@
 #ifndef PORTICO_WINDOW_A11Y_H
 #define PORTICO_WINDOW_A11Y_H
 
-#include <optics/gfx/math.h>
 #include <portico/window/loop.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -83,7 +82,7 @@ typedef struct portico_window_semantics {
 /* Visitor for one semantic node, in pre-order, with its solved bounds
  * (logical px) and its nearest semantic ancestor. */
 typedef void (*portico_window_a11y_visit_fn)(const portico_window_semantics *s,
-                                             optics_gfx_rect bounds, portico_window_node_id id,
+                                             portico_window_rect bounds, portico_window_node_id id,
                                              portico_window_node_id parent, void *user);
 
 /* ================================================================== */

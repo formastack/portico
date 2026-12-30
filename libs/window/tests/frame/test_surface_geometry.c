@@ -6,6 +6,7 @@
  *   - integer scaling: the buffer is exactly logical * scale, so it is always a
  *     multiple of the buffer scale (wl_surface v6 `invalid_size` otherwise);
  *   - fractional scaling: round(logical * scale) mapped through a viewport;
+ *   - a larger allocation can expose just the pixels rendered at its origin;
  *   - a swapchain at an unexpected extent is reconciled to legal geometry
  *     rather than committed under state it contradicts.
  */
@@ -100,6 +101,84 @@ static void test_reconcile_against_actual_extent(void) {
     OT_EXPECT(portico_window_surface_geometry_equal(&g, &want));
 }
 
+static void test_crop_retains_requested_pixels(void) {
+    const portico_window_surface_geometry want =
+        portico_window_surface_geometry_for(1001, 701, 2.0f, false);
+    /* Exact allocation keeps integer scaling. Either axis may have padding,
+     * including an odd number of pixels at an even scale. */
+    portico_window_surface_geometry g = portico_window_surface_geometry_crop(want, 2002, 1402);
+    OT_EXPECT(portico_window_surface_geometry_equal(&g, &want));
+    g = portico_window_surface_geometry_crop(want, 2003, 1402);
+    OT_EXPECT(g.buffer_scale == 1 && g.viewport);
+    OT_EXPECT(g.logical_w == 1001 && g.logical_h == 701);
+    OT_EXPECT(g.content_w == 2002 && g.content_h == 1402);
+    OT_EXPECT(portico_window_surface_geometry_describes(&g, 2003, 1402));
+    OT_EXPECT(!portico_window_surface_geometry_describes(&g, 2002, 1402));
+    g = portico_window_surface_geometry_crop(want, 2002, 1403);
+    OT_EXPECT(g.content_w == 2002 && g.content_h == 1402);
+    OT_EXPECT(portico_window_surface_geometry_describes(&g, 2002, 1403));
+
+    /* A clamp in just one axis cannot be repaired with a source crop. */
+    g = portico_window_surface_geometry_crop(want, 2010, 1400);
+    OT_EXPECT(!g.viewport && g.buffer_scale == 2 && g.logical_w == 1005 && g.logical_h == 700);
+    OT_EXPECT(g.content_w == 2010 && g.content_h == 1400);
+}
+
+static void test_crop_changes_without_changing_buffer_or_destination(void) {
+    const portico_window_surface_geometry want =
+        portico_window_surface_geometry_for(1001, 701, 1.25f, true);
+    const portico_window_surface_geometry cropped =
+        portico_window_surface_geometry_crop(want, 1400, 1000);
+    OT_EXPECT(cropped.content_w == 1251 && cropped.content_h == 876);
+    OT_EXPECT(cropped.logical_w == 1001 && cropped.logical_h == 701);
+    OT_EXPECT(portico_window_surface_geometry_describes(&cropped, 1400, 1000));
+
+    /* A bufferless commit after a failed present must restore the previous
+     * source even if both old and new states use the same destination. */
+    const portico_window_surface_geometry full =
+        portico_window_surface_geometry_reconcile(want, 1400, 1000);
+    OT_EXPECT(!portico_window_surface_geometry_cropped(&full));
+    OT_EXPECT(!portico_window_surface_geometry_equal(&full, &cropped));
+    portico_window_surface_geometry changed = cropped;
+    ++changed.content_w;
+    OT_EXPECT(!portico_window_surface_geometry_equal(&changed, &cropped));
+    changed = cropped;
+    ++changed.content_h;
+    OT_EXPECT(!portico_window_surface_geometry_equal(&changed, &cropped));
+    changed.content_h = 1001;
+    OT_EXPECT(!portico_window_surface_geometry_describes(&changed, 1400, 1000));
+    changed = cropped;
+    changed.viewport = false;
+    OT_EXPECT(!portico_window_surface_geometry_describes(&changed, 1400, 1000));
+}
+
+static void test_crop_source_range(void) {
+    constexpr int32_t limit = INT32_MAX / 256;
+    portico_window_surface_geometry want =
+        portico_window_surface_geometry_for(limit, limit, 1.0f, false);
+    OT_EXPECT(portico_window_surface_geometry_can_crop(&want));
+    portico_window_surface_geometry g =
+        portico_window_surface_geometry_crop(want, limit + 1, limit);
+    OT_EXPECT(portico_window_surface_geometry_cropped(&g));
+    OT_EXPECT(portico_window_surface_geometry_describes(&g, limit + 1, limit));
+    want = portico_window_surface_geometry_for(limit + 1, 1, 1.0f, false);
+    OT_EXPECT(!portico_window_surface_geometry_can_crop(&want));
+    g = portico_window_surface_geometry_crop(want, limit + 2, 1);
+    OT_EXPECT(!portico_window_surface_geometry_cropped(&g));
+    OT_EXPECT(g.content_w == limit + 2);
+    want = portico_window_surface_geometry_for(1, limit + 1, 1.0f, true);
+    OT_EXPECT(!portico_window_surface_geometry_can_crop(&want));
+    /* A 32-bit multiplication would wrap the first dimension to 896. */
+    want = portico_window_surface_geometry_for(1431656064, 1, 3.0f, false);
+    OT_EXPECT(want.buffer_w == 1431656064 && want.buffer_scale == 1);
+    OT_EXPECT(!portico_window_surface_geometry_can_crop(&want));
+    want = portico_window_surface_geometry_for(1431656064, 1, 3.0f, true);
+    OT_EXPECT(want.buffer_w == INT32_MAX && want.buffer_h == 3);
+    OT_EXPECT(!portico_window_surface_geometry_can_crop(&want));
+    want = (portico_window_surface_geometry){};
+    OT_EXPECT(!portico_window_surface_geometry_can_crop(&want));
+}
+
 /* Exhaustive sweep: whatever the wanted size/scale and the extent actually
  * acquired, the reconciled geometry legally describes that extent. */
 static void test_reconcile_is_always_legal(void) {
@@ -114,9 +193,18 @@ static void test_reconcile_is_always_legal(void) {
                             portico_window_surface_geometry_for(w, w + 1, scales[si], fractional);
                         const portico_window_surface_geometry g =
                             portico_window_surface_geometry_reconcile(want, ew, eh);
+                        const portico_window_surface_geometry crop =
+                            portico_window_surface_geometry_crop(want, ew, eh);
+                        const bool fits = ew >= want.buffer_w && eh >= want.buffer_h;
                         checked++;
                         if (!portico_window_surface_geometry_describes(&g, ew, eh) ||
-                            g.logical_w < 1 || g.logical_h < 1)
+                            portico_window_surface_geometry_cropped(&g) ||
+                            !portico_window_surface_geometry_describes(&crop, ew, eh) ||
+                            (fits &&
+                             (crop.content_w != want.buffer_w || crop.content_h != want.buffer_h ||
+                              crop.logical_w != want.logical_w ||
+                              crop.logical_h != want.logical_h)) ||
+                            (!fits && !portico_window_surface_geometry_equal(&crop, &g)))
                             illegal++;
                     }
     OT_EXPECT(checked > 10000u);
@@ -129,6 +217,9 @@ int main(void) {
     test_degenerate_inputs_clamp();
     test_old_buffer_is_not_described_by_new_scale();
     test_reconcile_against_actual_extent();
+    test_crop_retains_requested_pixels();
+    test_crop_changes_without_changing_buffer_or_destination();
+    test_crop_source_range();
     test_reconcile_is_always_legal();
     return OT_REPORT();
 }

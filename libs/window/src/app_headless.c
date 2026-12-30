@@ -1,18 +1,6 @@
-/* app_headless.c — portable, deterministic headless window session.
- *
- * Implements <portico/window/headless.h> without any OS windowing header or
- * display server dependency. Routes every injected event through the shared
- * pre-fold seam (ADR-0107), drives portico_window_ui_host identically to a
- * native backend, records GPU damage through portico_window_frame_begin
- * (ADR-0205), and exposes direct RGBA8 pixel readback and a11y inspection.
- */
-
-#include <optics/gfx/canvas.h>
-#include <optics/gfx/canvas_cpu.h>
-#include <optics/gfx/core.h>
+/* Headless platform state, event folding and main-thread wakeups. */
 #include <portico/window/headless.h>
 
-#include "frame/frame_mailbox.h"
 #include "input/event_internal.h"
 #include "input/platform_input.h"
 #include "input/platform_text.h"
@@ -39,9 +27,6 @@ struct portico_window_headless {
     float scale;
     uint32_t px_width;
     uint32_t px_height;
-    bool dark;
-    bool gpu;
-    bool no_clear;
     bool closed;
     bool started;
     bool need_full_damage;
@@ -53,17 +38,7 @@ struct portico_window_headless {
     uint64_t frame_count;
     uint64_t event_sequence;
 
-    const portico_window_ui_host *ui;
-    portico_window_event_fn on_event;
-    portico_window_start_fn start_fn;
-    portico_window_stop_fn stop_fn;
-    portico_window_record_fn record_fn;
-    portico_window_prepare_fn prepare_fn;
-    void *user;
-
-    optics_gfx_device *device;
-    optics_gfx_surface *surface;
-    optics_gfx_canvas *canvas;
+    portico_window_headless_desc hooks;
 
     /* Pending input folded from pushed events since the previous step. */
     portico_window_input input;
@@ -130,9 +105,10 @@ static hl_post_job *hl_take_posts(portico_window_headless *s) {
     return jobs;
 }
 
-static void hl_free_posts(hl_post_job *jobs) {
+static void hl_run_posts(hl_post_job *jobs) {
     while (jobs) {
         hl_post_job *next = jobs->next;
+        jobs->fn(jobs->user);
         free(jobs);
         jobs = next;
     }
@@ -217,16 +193,11 @@ int portico_window_headless__post_to_main_thread(portico_window_main_thread_fn f
     job->next = nullptr;
 
     hl_lock();
-    /* Routing priority:
-     *   1. Currently executing headless callback on this thread (`g_active_hl`).
-     *   2. Most recent live headless session created/stepped on this thread
-     *      (`g_thread_last_hl`) — keeps parallel test threads isolated.
-     *   3. Newest live headless session in the process (`g_hl_live_head`) —
-     *      supports true worker threads that own no session themselves. */
-    portico_window_headless *target = hl_find_live_locked(g_active_hl);
-    if (!target)
-        target = hl_find_live_locked(g_thread_last_hl);
-    if (!target)
+    /* Never redirect a callback from a retiring session. A worker without
+     * a thread-local binding may only post to an unambiguous target. */
+    portico_window_headless *target =
+        hl_find_live_locked(g_active_hl ? g_active_hl : g_thread_last_hl);
+    if (!g_active_hl && !target && g_hl_live_head && !g_hl_live_head->live_next)
         target = g_hl_live_head;
     if (!target) {
         hl_unlock();
@@ -266,172 +237,60 @@ static void hl_clip_set_text(const char *utf8, size_t len, void *user) {
 
 static void hl_clip_request_text(void *user) {
     portico_window_headless *s = user;
-    if (!s || !s->ui || !s->ui->paste || !s->clipboard_text)
+    if (!s || !s->hooks.ui || !s->hooks.ui->paste || !s->clipboard_text)
         return;
-    s->ui->paste(s->ui->user, s->clipboard_text, s->clipboard_len);
+    s->hooks.ui->paste(s->hooks.ui->user, s->clipboard_text, s->clipboard_len);
 }
 
-/* ------------------------------------------------------------------ */
-/*  Backing surface / canvas lifecycle                                 */
-/* ------------------------------------------------------------------ */
-
-static optics_gfx_result hl_create_targets(portico_window_headless *s) {
-    s->px_width = hl_scaled_dim(s->width, s->scale);
-    s->px_height = hl_scaled_dim(s->height, s->scale);
-
-    /* Native window backends replay into a pixel-space canvas. Both the
-     * UI snapshot and the host recorder already encode the display scale. */
-    if (s->gpu) {
-        optics_gfx_surface_desc sd = OPTICS_GFX_SURFACE_DESC_INIT;
-        sd.width = s->px_width;
-        sd.height = s->px_height;
-        optics_gfx_result res = optics_gfx_surface_create(s->device, &sd, &s->surface);
-        if (res != OPTICS_GFX_OK)
-            return res;
-
-        optics_gfx_canvas_desc cd = {
-            .type = OPTICS_GFX_TYPE_CANVAS_DESC,
-            .surface = s->surface,
-        };
-        res = optics_gfx_canvas_create(&cd, &s->canvas);
-        if (res != OPTICS_GFX_OK) {
-            optics_gfx_surface_release(s->surface);
-            s->surface = nullptr;
-            return res;
-        }
-    } else {
-        optics_gfx_canvas_desc cd = {
-            .type = OPTICS_GFX_TYPE_CANVAS_DESC,
-            .backend = OPTICS_GFX_CANVAS_BACKEND_CPU,
-            .width = s->px_width,
-            .height = s->px_height,
-        };
-        optics_gfx_result res = optics_gfx_canvas_create(&cd, &s->canvas);
-        if (res != OPTICS_GFX_OK)
-            return res;
-    }
-
-    s->need_full_damage = true;
-    return OPTICS_GFX_OK;
+static portico_window_headless_frame hl_frame(portico_window_headless *s) {
+    return (portico_window_headless_frame){.width = s->px_width,
+                                           .height = s->px_height,
+                                           .scale = s->scale,
+                                           .full_damage = s->need_full_damage,
+                                           .input = &s->input};
 }
-
-static void hl_release_targets(portico_window_headless *s) {
-    if (s->device)
-        (void)optics_gfx_device_wait_idle(s->device);
-    if (s->canvas) {
-        optics_gfx_canvas_release(s->canvas);
-        s->canvas = nullptr;
-    }
-    if (s->surface) {
-        optics_gfx_surface_release(s->surface);
-        s->surface = nullptr;
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/*  Public API                                                         */
-/* ------------------------------------------------------------------ */
-
-PORTICO_WINDOW_API optics_gfx_result portico_window_headless_create(
-    const portico_window_headless_desc *desc, portico_window_headless **out) {
-    if (!desc || !out)
-        return OPTICS_GFX_ERROR_INVALID_ARGUMENT;
+PORTICO_WINDOW_API bool portico_window_headless_create(const portico_window_headless_desc *desc,
+                                                       portico_window_headless **out) {
+    if (!out)
+        return false;
     *out = nullptr;
+    if (!desc)
+        return false;
 
     portico_window_headless *s = calloc(1u, sizeof *s);
     if (!s)
-        return OPTICS_GFX_ERROR_OUT_OF_MEMORY;
+        return false;
 
     s->width = desc->width > 0 ? desc->width : HL_DEFAULT_W;
     s->height = desc->height > 0 ? desc->height : HL_DEFAULT_H;
     s->scale = (isfinite(desc->scale) && desc->scale > 0.0f) ? desc->scale : 1.0f;
-    s->dark = desc->dark;
-    s->gpu = desc->gpu;
-    s->no_clear = desc->no_clear;
-    s->ui = desc->ui;
-    s->on_event = desc->on_event;
-    s->start_fn = desc->start;
-    s->stop_fn = desc->stop;
-    s->record_fn = desc->record;
-    s->prepare_fn = desc->prepare;
-    s->user = desc->user;
+
+    s->px_width = hl_scaled_dim(s->width, s->scale);
+    s->px_height = hl_scaled_dim(s->height, s->scale);
+    s->hooks = *desc;
+
     s->need_full_damage = true;
-
-    optics_gfx_result res = OPTICS_GFX_OK;
-    if (s->gpu) {
-        optics_gfx_device_desc dd = OPTICS_GFX_DEVICE_DESC_INIT;
-        dd.headless = true;
-        dd.frames_in_flight = 2u;
-        res = optics_gfx_device_create(&dd, &s->device);
-        if (res != OPTICS_GFX_OK) {
-            free(s);
-            return res;
-        }
-    }
-
-    res = hl_create_targets(s);
-    if (res != OPTICS_GFX_OK) {
-        if (s->device)
-            optics_gfx_device_release(s->device);
-        free(s);
-        return res;
-    }
 
     portico_window_headless *prev = g_active_hl;
     g_active_hl = s;
     g_thread_last_hl = s;
     hl_register_live(s);
 
-    if (s->ui && s->ui->start) {
-        portico_window_ui_start_info info = {
-            .device = s->device,
-            .scale = s->scale,
-            .dark = s->dark,
-            .services =
-                {
-                    .clipboard_set_text = hl_clip_set_text,
-                    .clipboard_request_text = hl_clip_request_text,
-                    .user = s,
-                },
-        };
-        if (!s->ui->start(s->ui->user, &info)) {
-            if (g_thread_last_hl == s)
-                g_thread_last_hl = nullptr;
-            hl_free_posts(hl_unregister_live_and_take_posts(s));
-            g_active_hl = prev;
-            hl_release_targets(s);
-            if (s->device)
-                optics_gfx_device_release(s->device);
-            free(s->clipboard_text);
-            free(s);
-            return OPTICS_GFX_ERROR_BACKEND_FAILURE;
-        }
-    }
-
-    if (s->start_fn && !s->start_fn(s->device, s->user)) {
-        if (s->ui && s->ui->stop)
-            s->ui->stop(s->ui->user);
-        if (g_thread_last_hl == s)
-            g_thread_last_hl = nullptr;
-        hl_free_posts(hl_unregister_live_and_take_posts(s));
+    const portico_window_ui_services services = {.clipboard_set_text = hl_clip_set_text,
+                                                 .clipboard_request_text = hl_clip_request_text,
+                                                 .user = s};
+    const portico_window_headless_frame frame = hl_frame(s);
+    if (desc->start && !desc->start(s->hooks.user, &frame, &services)) {
         g_active_hl = prev;
-        if (s->device)
-            (void)optics_gfx_device_wait_idle(s->device);
-        if (s->ui && s->ui->destroy)
-            s->ui->destroy(s->ui->user);
-        hl_release_targets(s);
-        if (s->device)
-            optics_gfx_device_release(s->device);
-        free(s->clipboard_text);
-        free(s);
-        return OPTICS_GFX_ERROR_BACKEND_FAILURE;
+        portico_window_headless_destroy(s);
+        *out = nullptr;
+        return false;
     }
-
     s->started = true;
     g_thread_last_hl = s;
     g_active_hl = prev;
     *out = s;
-    return OPTICS_GFX_OK;
+    return true;
 }
 
 PORTICO_WINDOW_API void portico_window_headless_destroy(portico_window_headless *s) {
@@ -442,28 +301,20 @@ PORTICO_WINDOW_API void portico_window_headless_destroy(portico_window_headless 
      * posting late get -1 cleanly instead of enqueuing into a dying session. */
     if (g_thread_last_hl == s)
         g_thread_last_hl = nullptr;
-    hl_free_posts(hl_unregister_live_and_take_posts(s));
+    hl_post_job *jobs = hl_unregister_live_and_take_posts(s);
 
     portico_window_headless *prev = g_active_hl;
     g_active_hl = s;
 
-    if (s->started && s->stop_fn)
-        s->stop_fn(s->device, s->user);
-    if (s->ui && s->ui->stop)
-        s->ui->stop(s->ui->user);
-
+    /* Every accepted callback owns its user data, including work posted
+     * during a failed start. Drain before the host's stop callback. */
+    hl_run_posts(jobs);
+    if (s->started && s->hooks.stop)
+        s->hooks.stop(s->hooks.user);
     g_active_hl = prev;
     if (g_thread_last_hl == s)
         g_thread_last_hl = nullptr;
 
-    if (s->device)
-        (void)optics_gfx_device_wait_idle(s->device);
-    if (s->ui && s->ui->destroy)
-        s->ui->destroy(s->ui->user);
-
-    hl_release_targets(s);
-    if (s->device)
-        optics_gfx_device_release(s->device);
     free(s->clipboard_text);
     free(s);
 }
@@ -474,16 +325,12 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
         return false;
 
     portico_window_event ev = *in_ev;
-    if (ev.type == PORTICO_WINDOW_EVENT_CLOSE || ev.type == PORTICO_WINDOW_EVENT_RESIZE ||
-        ev.type == PORTICO_WINDOW_EVENT_SCALE || ev.type == PORTICO_WINDOW_EVENT_FOCUS) {
-        ev.flags |= PORTICO_WINDOW_EVENT_F_UNDROPPABLE;
-    }
 
     portico_window_headless *prev = g_active_hl;
     g_active_hl = s;
     g_thread_last_hl = s;
-    bool survived =
-        portico_window__event_seam_emit_with(s->on_event, s->user, &s->event_sequence, &ev);
+    bool survived = portico_window__event_seam_emit_with(s->hooks.on_event, s->hooks.user,
+                                                         &s->event_sequence, &ev);
     g_active_hl = prev;
     if (!survived)
         return false;
@@ -493,15 +340,15 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
     switch (ev.type) {
     case PORTICO_WINDOW_EVENT_POINTER_ENTER:
     case PORTICO_WINDOW_EVENT_POINTER_MOVE:
-        s->input.cursor = (optics_gfx_point){ev.pointer.x, ev.pointer.y};
+        s->input.cursor = (portico_window_point){ev.pointer.x, ev.pointer.y};
         s->input.pointer_kind = PORTICO_WINDOW_POINTER_MOUSE;
         break;
     case PORTICO_WINDOW_EVENT_POINTER_LEAVE:
-        s->input.cursor = (optics_gfx_point){-1.0e9f, -1.0e9f};
+        s->input.cursor = (portico_window_point){-1.0e9f, -1.0e9f};
         s->input.pointer_kind = PORTICO_WINDOW_POINTER_MOUSE;
         break;
     case PORTICO_WINDOW_EVENT_POINTER_BUTTON:
-        s->input.cursor = (optics_gfx_point){ev.button.x, ev.button.y};
+        s->input.cursor = (portico_window_point){ev.button.x, ev.button.y};
         s->input.pointer_kind = PORTICO_WINDOW_POINTER_MOUSE;
         if (ev.button.button >= 0 && ev.button.button < PORTICO_WINDOW_BUTTON_COUNT) {
             s->input.mouse_down[ev.button.button] = ev.button.pressed;
@@ -516,13 +363,13 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
             s->input.pointer_kind = PORTICO_WINDOW_POINTER_TOUCH;
             const int L = PORTICO_WINDOW_BUTTON_LEFT;
             if (ev.touch.phase == PORTICO_WINDOW_TOUCH_CANCEL) {
-                s->input.cursor = (optics_gfx_point){-1.0e9f, -1.0e9f};
+                s->input.cursor = (portico_window_point){-1.0e9f, -1.0e9f};
                 if (s->input.mouse_down[L])
                     s->input.mouse_released[L] = true;
                 s->input.mouse_down[L] = false;
                 s->input.mouse_pressed[L] = false;
             } else {
-                s->input.cursor = (optics_gfx_point){ev.touch.x, ev.touch.y};
+                s->input.cursor = (portico_window_point){ev.touch.x, ev.touch.y};
                 if (ev.touch.phase == PORTICO_WINDOW_TOUCH_DOWN) {
                     if (!s->input.mouse_down[L])
                         s->input.mouse_pressed[L] = true;
@@ -575,7 +422,7 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
         s->input.ime_delete_after += ev.ime_delete.after;
         break;
     case PORTICO_WINDOW_EVENT_TABLET:
-        s->input.cursor = (optics_gfx_point){ev.tablet.x, ev.tablet.y};
+        s->input.cursor = (portico_window_point){ev.tablet.x, ev.tablet.y};
         s->input.pointer_kind =
             ev.tablet.proximity ? PORTICO_WINDOW_POINTER_PEN : PORTICO_WINDOW_POINTER_MOUSE;
         s->input.pen_active = ev.tablet.proximity && ev.tablet.pressure > 0.0f;
@@ -583,9 +430,9 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
         s->input.pen_eraser = ev.tablet.eraser;
         break;
     case PORTICO_WINDOW_EVENT_DND:
-        if (s->ui && s->ui->drop && ev.dnd.text && ev.dnd.len > 0) {
-            s->ui->drop(s->ui->user, ev.dnd.text, ev.dnd.len,
-                        (optics_gfx_point){ev.dnd.x, ev.dnd.y});
+        if (s->hooks.ui && s->hooks.ui->drop && ev.dnd.text && ev.dnd.len > 0) {
+            s->hooks.ui->drop(s->hooks.ui->user, ev.dnd.text, ev.dnd.len,
+                              (portico_window_point){ev.dnd.x, ev.dnd.y});
         }
         break;
     case PORTICO_WINDOW_EVENT_RESIZE:
@@ -625,7 +472,7 @@ static void hl_clear_edge_input(portico_window_headless *s) {
     memset(s->input.mouse_released, 0, sizeof s->input.mouse_released);
     if (s->input.pointer_kind == PORTICO_WINDOW_POINTER_TOUCH &&
         !s->input.mouse_down[PORTICO_WINDOW_BUTTON_LEFT]) {
-        s->input.cursor = (optics_gfx_point){-1.0e9f, -1.0e9f};
+        s->input.cursor = (portico_window_point){-1.0e9f, -1.0e9f};
     }
     s->input.scroll_x = 0.0f;
     s->input.scroll_y = 0.0f;
@@ -639,10 +486,9 @@ static void hl_clear_edge_input(portico_window_headless *s) {
     s->has_input_delta = false;
 }
 
-PORTICO_WINDOW_API optics_gfx_result portico_window_headless_step(portico_window_headless *s,
-                                                                  float dt_seconds) {
+PORTICO_WINDOW_API bool portico_window_headless_step(portico_window_headless *s, float dt_seconds) {
     if (!s)
-        return OPTICS_GFX_ERROR_INVALID_ARGUMENT;
+        return false;
 
     portico_window_headless *prev = g_active_hl;
     g_active_hl = s;
@@ -650,35 +496,19 @@ PORTICO_WINDOW_API optics_gfx_result portico_window_headless_step(portico_window
 
     /* Drain any cross-thread callbacks posted via portico_app_post /
      * portico_window_post_to_main_thread before building this frame. */
-    bool had_posted = false;
     hl_post_job *jobs = hl_take_posts(s);
-    while (jobs) {
-        hl_post_job *next = jobs->next;
-        had_posted = true;
-        jobs->fn(jobs->user);
-        free(jobs);
-        jobs = next;
-    }
+    const bool had_posted = jobs != nullptr;
+    hl_run_posts(jobs);
 
     if (s->has_size_delta || s->has_scale_delta) {
-        if (s->has_scale_delta && s->ui && s->ui->set_scale)
-            s->ui->set_scale(s->ui->user, s->scale);
-        hl_release_targets(s);
-        optics_gfx_result target_res = hl_create_targets(s);
-        if (target_res != OPTICS_GFX_OK) {
-            s->px_width = 0u;
-            s->px_height = 0u;
-            s->has_size_delta = true;
-            g_active_hl = prev;
-            return target_res;
-        }
+        if (s->has_scale_delta && s->hooks.ui && s->hooks.ui->set_scale)
+            s->hooks.ui->set_scale(s->hooks.ui->user, s->scale);
+
+        s->px_width = hl_scaled_dim(s->width, s->scale);
+        s->px_height = hl_scaled_dim(s->height, s->scale);
+        s->need_full_damage = true;
         s->has_size_delta = false;
         s->has_scale_delta = false;
-    }
-
-    if (!s->canvas || (s->gpu && !s->surface)) {
-        g_active_hl = prev;
-        return OPTICS_GFX_ERROR_INVALID_STATE;
     }
 
     s->anim_requested = false;
@@ -686,129 +516,40 @@ PORTICO_WINDOW_API optics_gfx_result portico_window_headless_step(portico_window
     s->skip_render = false;
     s->wake_delay_ms = 0u;
 
-    s->input.display_size = (optics_gfx_point){(float)s->width, (float)s->height};
+    s->input.display_size = (portico_window_point){(float)s->width, (float)s->height};
     s->input.dt_seconds = (isfinite(dt_seconds) && dt_seconds > 0.0f) ? dt_seconds : HL_DEFAULT_DT;
 
     portico_window_ui_frame report = {
-        .clear_color = optics_gfx_color_rgba(0, 0, 0, 255),
+        .clear_color = UINT32_C(0xff000000),
     };
-    if (s->ui && s->ui->frame)
-        s->ui->frame(s->ui->user, &s->input, &report);
+    if (s->hooks.ui && s->hooks.ui->frame)
+        s->hooks.ui->frame(s->hooks.ui->user, &s->input, &report);
 
     const bool had_input = s->has_input_delta;
-    hl_clear_edge_input(s);
 
     const bool allow_static = s->mark_static && !s->anim_requested;
     const bool can_skip = (allow_static || s->skip_render) && !s->need_full_damage && !had_input &&
-                          !had_posted && !report.damaged && s->record_fn != nullptr;
+                          !had_posted && !report.damaged && s->hooks.allow_skip;
     if (can_skip) {
+
+        hl_clear_edge_input(s);
         s->last_presented = false;
         s->frame_count++;
         g_active_hl = prev;
-        return OPTICS_GFX_OK;
+        return true;
     }
 
-    optics_gfx_display_list *host_list = nullptr;
-    if (s->record_fn) {
-        portico_window_opts tmp = {
-            .record = s->record_fn,
-            .user = s->user,
-        };
-        host_list = portico_window_record_host_canvas(&tmp, s->scale);
-    }
-
-    portico_window_ui_snapshot *snap = nullptr;
-    optics_gfx_result res = OPTICS_GFX_OK;
-    if (s->ui && s->ui->snapshot_create) {
-        res = s->ui->snapshot_create(s->ui->user, &snap);
-        if (res != OPTICS_GFX_OK) {
-            if (host_list)
-                optics_gfx_display_list_release(host_list);
-            g_active_hl = prev;
-            return res;
-        }
-    }
-
-    const optics_gfx_color clear_color = report.clear_color;
-    const optics_gfx_color *clear_ptr = s->no_clear ? nullptr : &clear_color;
-    const bool force_full = s->need_full_damage || host_list != nullptr || s->prepare_fn != nullptr;
-    portico_window_frame_damage dmg = portico_window_frame_ui_damage(
-        s->ui, s->scale, (int32_t)s->px_width, (int32_t)s->px_height, force_full);
-
-    if (s->gpu) {
-        optics_gfx_frame *frame = nullptr;
-        res = portico_window_frame_begin(s->surface, &dmg, &frame);
-        if (res == OPTICS_GFX_OK) {
-            if (s->prepare_fn)
-                s->prepare_fn(frame, s->canvas, s->device, s->scale, s->user);
-            portico_window_pass_scope scope = portico_window_frame_pass_scope(frame);
-            optics_gfx_canvas_pass_desc pd = {
-                .type = OPTICS_GFX_TYPE_CANVAS_PASS_DESC,
-                .frame = frame,
-                .clear_color = clear_ptr,
-                .damage = scope.full
-                              ? (optics_gfx_damage){}
-                              : (optics_gfx_damage){.rects = scope.rects, .count = scope.count},
-            };
-            res = optics_gfx_canvas_begin(s->canvas, &pd);
-            if (res == OPTICS_GFX_OK) {
-                if (host_list)
-                    res = optics_gfx_canvas_submit_display_list(
-                        s->canvas,
-                        &(optics_gfx_canvas_submit_display_list_opts){.list = host_list});
-                if (res == OPTICS_GFX_OK && snap && s->ui && s->ui->snapshot_submit)
-                    res = s->ui->snapshot_submit(snap, s->canvas);
-                optics_gfx_result end_res = optics_gfx_canvas_end(s->canvas);
-                if (res == OPTICS_GFX_OK)
-                    res = end_res;
-            }
-            optics_gfx_result submit_res = optics_gfx_frame_submit(frame);
-            if (res == OPTICS_GFX_OK) {
-                if (submit_res == OPTICS_GFX_OK)
-                    res = optics_gfx_frame_present(frame);
-                else
-                    res = submit_res;
-            } else if (submit_res == OPTICS_GFX_OK) {
-                optics_gfx_frame_abandon(frame);
-            }
-        }
-    } else {
-        optics_gfx_canvas_pass_desc pd = {
-            .type = OPTICS_GFX_TYPE_CANVAS_PASS_DESC,
-            .clear_color = clear_ptr,
-            .damage = dmg.full ? (optics_gfx_damage){}
-                               : (optics_gfx_damage){.rects = dmg.rects, .count = dmg.count},
-        };
-        res = optics_gfx_canvas_begin(s->canvas, &pd);
-        if (res == OPTICS_GFX_OK) {
-            if (host_list)
-                res = optics_gfx_canvas_submit_display_list(
-                    s->canvas, &(optics_gfx_canvas_submit_display_list_opts){.list = host_list});
-            if (res == OPTICS_GFX_OK && snap && s->ui && s->ui->snapshot_submit)
-                res = s->ui->snapshot_submit(snap, s->canvas);
-            optics_gfx_result end_res = optics_gfx_canvas_end(s->canvas);
-            if (res == OPTICS_GFX_OK)
-                res = end_res;
-        }
-    }
-
-    if (res == OPTICS_GFX_OK && snap && s->ui && s->ui->snapshot_activate)
-        res = s->ui->snapshot_activate(s->ui->user, snap);
-
-    if (snap && s->ui && s->ui->snapshot_release)
-        s->ui->snapshot_release(snap);
-    if (host_list)
-        optics_gfx_display_list_release(host_list);
-
-    if (res == OPTICS_GFX_OK) {
-        s->need_full_damage = false;
-        s->last_presented = true;
-        s->frame_count++;
-    }
+    portico_window_headless_frame frame = hl_frame(s);
+    frame.clear_color = report.clear_color;
+    bool ok = !s->hooks.frame || s->hooks.frame(s->hooks.user, &frame);
+    hl_clear_edge_input(s);
+    s->last_presented = ok;
+    s->need_full_damage = !ok;
+    if (ok)
+        ++s->frame_count;
     g_active_hl = prev;
-    return res;
+    return ok;
 }
-
 PORTICO_WINDOW_API bool portico_window_headless_pixel_size(const portico_window_headless *s,
                                                            uint32_t *out_width,
                                                            uint32_t *out_height) {
@@ -819,31 +560,6 @@ PORTICO_WINDOW_API bool portico_window_headless_pixel_size(const portico_window_
     if (out_height)
         *out_height = s->px_height;
     return true;
-}
-
-PORTICO_WINDOW_API optics_gfx_result portico_window_headless_read_pixels(
-    const portico_window_headless *s, uint8_t *out_rgba, size_t byte_cap) {
-    if (!s || !out_rgba)
-        return OPTICS_GFX_ERROR_INVALID_ARGUMENT;
-    const size_t need = (size_t)s->px_width * (size_t)s->px_height * 4u;
-    if (byte_cap < need)
-        return OPTICS_GFX_ERROR_INVALID_ARGUMENT;
-
-    if (s->gpu) {
-        if (!s->surface)
-            return OPTICS_GFX_ERROR_INVALID_STATE;
-        return optics_gfx_surface_read_pixels(s->surface, out_rgba, need);
-    }
-
-    if (!s->canvas)
-        return OPTICS_GFX_ERROR_INVALID_STATE;
-    uint32_t w = 0u, h = 0u, stride = 0u;
-    const uint8_t *px = optics_gfx_canvas_read_pixels(s->canvas, &w, &h, &stride);
-    if (!px || w != s->px_width || h != s->px_height)
-        return OPTICS_GFX_ERROR_INVALID_STATE;
-    for (uint32_t y = 0u; y < h; ++y)
-        memcpy(out_rgba + (size_t)y * w * 4u, px + (size_t)y * stride, (size_t)w * 4u);
-    return OPTICS_GFX_OK;
 }
 
 PORTICO_WINDOW_API bool portico_window_headless_is_closed(const portico_window_headless *s) {
@@ -861,21 +577,21 @@ PORTICO_WINDOW_API bool portico_window_headless_last_presented(const portico_win
 PORTICO_WINDOW_API void portico_window_headless_a11y_walk(const portico_window_headless *s,
                                                           portico_window_a11y_visit_fn visit,
                                                           void *visit_user) {
-    if (!s || !s->ui || !s->ui->a11y_walk || !visit)
+    if (!s || !s->hooks.ui || !s->hooks.ui->a11y_walk || !visit)
         return;
-    s->ui->a11y_walk(s->ui->user, visit, visit_user);
+    s->hooks.ui->a11y_walk(s->hooks.ui->user, visit, visit_user);
 }
 
 PORTICO_WINDOW_API void portico_window_headless_a11y_activate(portico_window_headless *s,
                                                               portico_window_node_id id) {
-    if (!s || !s->ui || !s->ui->a11y_activate)
+    if (!s || !s->hooks.ui || !s->hooks.ui->a11y_activate)
         return;
-    s->ui->a11y_activate(s->ui->user, id);
+    s->hooks.ui->a11y_activate(s->hooks.ui->user, id);
 }
 
 PORTICO_WINDOW_API void portico_window_headless_a11y_focus(portico_window_headless *s,
                                                            portico_window_node_id id) {
-    if (!s || !s->ui || !s->ui->a11y_focus)
+    if (!s || !s->hooks.ui || !s->hooks.ui->a11y_focus)
         return;
-    s->ui->a11y_focus(s->ui->user, id);
+    s->hooks.ui->a11y_focus(s->hooks.ui->user, id);
 }

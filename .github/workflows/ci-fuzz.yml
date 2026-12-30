@@ -66,7 +66,7 @@ jobs:
         run: |
           meson setup ../optics/build ../optics --buildtype=debugoptimized -Db_sanitize=address -Db_lundef=false
           meson compile -C ../optics/build
-          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=debugoptimized -Db_sanitize=address -Db_lundef=false -Dfuzz=true -Dtests=true
+          meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=debugoptimized -Db_sanitize=address -Db_lundef=false -Dfuzz=true -Dtests=true
 
       - name: Build and replay the committed corpus with libFuzzer
         run: meson test -C build --suite fuzz --print-errorlogs "fuzz_${{ matrix.name }}_corpus"

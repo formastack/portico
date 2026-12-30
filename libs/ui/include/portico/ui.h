@@ -1,9 +1,9 @@
 /*
- * ui/ui.h — immediate-mode façade over a retained-mode core.
+ * Portico UI — immediate-mode widgets over a retained tree.
  *
- * One library (libportico_ui), one umbrella header. You write immediate-mode
- * code each frame; ui reconciles it against a retained tree that owns
- * layout, interaction, animation, and the draw list.
+ * The toolkit owns layout, interaction, animation and semantic state.
+ * It uses Optics for text layout and drawing. Supply input directly for
+ * headless use or let portico-app connect the UI to a native window.
  *
  * Design contract (see docs/adr):
  *   - Public symbols are `portico_ui_*`; library internals use an
@@ -47,7 +47,7 @@ extern "C" {
 
 #define PORTICO_UI_VERSION_MAJOR 0
 #define PORTICO_UI_VERSION_MINOR 0
-#define PORTICO_UI_VERSION_PATCH 137
+#define PORTICO_UI_VERSION_PATCH 138
 
 /* Expand macro arguments before stringification. */
 #define PORTICO_UI_STRINGIFY_(x) #x
@@ -434,11 +434,10 @@ typedef struct portico_ui_a11y_desc {
 
 PORTICO_UI_API void portico_ui_a11y(portico_ui *ui, const portico_ui_a11y_desc *desc);
 
-/* Read-only walk of the activated snapshot. Failed or skipped presentation
- * leaves its geometry and semantic content unchanged. Visits every node carrying non-decorative
- * semantics in pre-order with its solved bounds and its nearest semantic ancestor. The platform
- * AT-SPI bridge (or a test) consumes it; ui calls no assistive API itself (same host separation
- * as input, ADR-0029). */
+/* Walk the active snapshot in pre-order, visiting each non-decorative
+ * semantic node with its solved bounds and nearest semantic ancestor.
+ * The host selects the snapshot and supplies the platform accessibility
+ * bridge. Activation can precede display (ADR-0029). */
 typedef void (*portico_ui_a11y_visit_fn)(const portico_ui_semantics *s, optics_gfx_rect bounds,
                                          portico_ui_id id, portico_ui_id parent, void *user);
 PORTICO_UI_API void portico_ui_accessibility_walk(const portico_ui *ui,
@@ -1210,17 +1209,17 @@ PORTICO_UI_API uint64_t portico_ui_snapshot_generation(const portico_ui_scene_sn
 OPTICS_GFX_NODISCARD PORTICO_UI_API optics_gfx_result
 portico_ui_snapshot_submit(const portico_ui_scene_snapshot *snapshot, optics_gfx_canvas *canvas);
 
-/* Generation progression & presentation handshake (ADR-0094).
- * A new generation is published at each portico_ui_end. The presentation engine
- * activates the corresponding snapshot upon successful frame presentation. */
+/* Each portico_ui_end publishes a new generation (ADR-0094). */
 PORTICO_UI_API uint64_t portico_ui_generation(const portico_ui *ui);
-/* Activate exactly the successfully presented snapshot, or explicitly select
- * one in a headless host. Foreign and older generations are rejected. */
+/* Select the snapshot for interaction and accessibility. The host chooses
+ * when to activate it. Foreign and older generations are rejected. */
 OPTICS_GFX_NODISCARD PORTICO_UI_API optics_gfx_result
 portico_ui_snapshot_activate(portico_ui *ui, portico_ui_scene_snapshot *snapshot);
 PORTICO_UI_API void
 portico_ui_snapshot_accessibility_walk(const portico_ui_scene_snapshot *snapshot,
                                        portico_ui_a11y_visit_fn visit, void *user);
+/* Generation of the last activated snapshot. A threaded host can activate
+ * on publication before a presentation worker claims the frame. */
 PORTICO_UI_API uint64_t portico_ui_last_presented_generation(const portico_ui *ui);
 
 /* Borrowed immutable list, valid while the snapshot is retained. */
@@ -2268,8 +2267,7 @@ PORTICO_UI_NODISCARD PORTICO_UI_API bool portico_ui_get_stats(const portico_ui *
 /* Topmost node under a point, in presented paint order: band, then band
  * order, then tree order, with the same clipping the engine hit-tests. `p` is
  * in logical UI pixels (the portico_ui_input.cursor space). Queries the last
- * activated snapshot, so it is meaningful any time after the first present and
- * returns nullptr before it. */
+ * activated snapshot and returns nullptr before the first activation. */
 PORTICO_UI_API portico_ui_node *portico_ui_node_at(portico_ui *ui, optics_gfx_point p);
 
 /* Number of direct children this frame. */

@@ -25,17 +25,39 @@ def check_pins(label: str, deps: dict, version: str, optics_pin: str) -> list[st
     return errors
 
 
-def check_workspace(version: str, manifest: dict) -> list[str]:
-    workspace = manifest["workspace"]
-    shared = workspace.get("dependencies", {})
+def check_workspace(version: str) -> list[str]:
     project = (ROOT / "meson.build").read_text(encoding="utf-8")
     match = re.search(r"^optics_pkg_version\s*=\s*'(=[0-9]+\.[0-9]+\.[0-9]+)'", project, re.M)
     if not match:
         return ["meson.build: expected an exact optics_pkg_version pin"]
     optics_pin = match.group(1)
-    errors = check_pins("Cargo.toml", shared, version, optics_pin)
-    members = {path for pattern in workspace["members"] for path in ROOT.glob(pattern)}
-    for mod in ("window", "ui", "app"):
+    errors = []
+    members = {}
+    for base in (ROOT, ROOT / "crates"):
+        path = base / "Cargo.toml"
+        label = str(path.relative_to(ROOT))
+        workspace = tomllib.loads(path.read_text(encoding="utf-8"))["workspace"]
+        actual = workspace["package"]["version"]
+        if actual != version:
+            errors.append(f"{label}: workspace version {actual} differs from Meson {version}")
+        errors += check_pins(label, workspace.get("dependencies", {}), version, optics_pin)
+        excluded = {base / name for name in workspace.get("exclude", [])}
+        for pattern in workspace["members"]:
+            for directory in set(base.glob(pattern)) - excluded:
+                if directory in members:
+                    errors.append(f"{label}: duplicate membership of {directory.name}")
+                members[directory] = base
+
+    # Even optional or target-specific dependencies participate in lockfile
+    # resolution. A platform-only checkout must work without a sibling Optics.
+    lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
+    for package in lock["package"]:
+        name = package["name"]
+        if name.startswith("optics-") or members.get(ROOT / "crates" / name) == ROOT / "crates":
+            errors.append(f"Cargo.lock: platform workspace depends on {name}")
+    if not (ROOT / "crates/portico-render-sys/Cargo.toml").is_file():
+        errors.append("crates/portico-render-sys: missing Rust binding")
+    for mod in ("window", "audio", "gamepad", "ui", "app"):
         for suffix in ("", "-sys"):
             path = ROOT / "crates" / f"portico-{mod}{suffix}"
             if not (path / "Cargo.toml").is_file():
@@ -46,6 +68,8 @@ def check_workspace(version: str, manifest: dict) -> list[str]:
         label = str(path.relative_to(ROOT))
         if path.parent not in members:
             errors.append(f"{label}: not in Cargo workspace")
+        elif (path.parent / crate["package"].get("workspace", ".")).resolve() != members[path.parent]:
+            errors.append(f"{label}: inconsistent workspace selection")
         name = crate["package"]["name"]
         if not name.startswith("portico-") or name != path.parent.name:
             errors.append(f"{label}: expected portico package matching directory, got {name}")
@@ -61,11 +85,6 @@ def check_workspace(version: str, manifest: dict) -> list[str]:
 
 if __name__ == "__main__":
     version, = sys.argv[1:]
-    with (ROOT / "Cargo.toml").open("rb") as stream:
-        manifest = tomllib.load(stream)
-    actual = manifest["workspace"]["package"]["version"]
-    errors = check_workspace(version, manifest)
-    if actual != version:
-        errors.append(f"Cargo.toml: workspace version {actual} differs from Meson {version}")
+    errors = check_workspace(version)
     if errors:
         sys.exit("\n".join(errors))

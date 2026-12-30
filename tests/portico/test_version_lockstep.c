@@ -31,7 +31,16 @@
     static_assert(PREFIX##_VERSION_PATCH == PORTICO_PROJECT_VERSION_PATCH,                         \
                   #PREFIX " patch differs from meson.project_version()")
 
+#ifdef PORTICO_HAVE_AUDIO
+CHECK_PROJECT_VERSION(PORTICO_AUDIO);
+#endif
+#ifdef PORTICO_HAVE_GAMEPAD
+CHECK_PROJECT_VERSION(PORTICO_GAMEPAD);
+#endif
+#ifdef PORTICO_HAVE_RENDER
+CHECK_PROJECT_VERSION(PORTICO_RENDER);
 static_assert(OPTICS_GFX_SHADER_ABI > 0, "shader ABI must have a positive version");
+#endif
 #ifdef PORTICO_HAVE_WINDOW
 CHECK_PROJECT_VERSION(PORTICO_WINDOW);
 #endif
@@ -76,7 +85,16 @@ static_assert(PORTICO_VERSION_NUMBER == PORTICO_WINDOW_VERSION_NUMBER,
     } while (0)
 
 int main(void) {
+#ifdef PORTICO_HAVE_AUDIO
+    CHECK_VERSION_SUITE(portico_audio, PORTICO_AUDIO);
+#endif
+#ifdef PORTICO_HAVE_GAMEPAD
+    CHECK_VERSION_SUITE(portico_gamepad, PORTICO_GAMEPAD);
+#endif
+#ifdef PORTICO_HAVE_RENDER
     CHECK_VERSION_SUITE(optics_gfx, OPTICS_GFX);
+    CHECK_VERSION_SUITE(portico_render, PORTICO_RENDER);
+#endif
 
     OT_EXPECT(PORTICO_VERSION_NUMBER ==
               ((uint32_t)PORTICO_VERSION_MAJOR << 16 | (uint32_t)PORTICO_VERSION_MINOR << 8 |

@@ -73,10 +73,12 @@ class Lifecycle(unittest.TestCase):
     @patch("smoke.shell")
     def test_injected_device_loss_never_masks_another_error(self, shell):
         expected = ("I/Optics (9): device created: a\n"
-                    "E/Optics (9): present failed (OPTICS_GFX_ERROR_DEVICE_LOST)\n"
+                    "E/Portico (9): present failed (PORTICO_WINDOW_DEVICE_LOST)\n"
                     "I/Optics (9): device created: b\n")
         shell.return_value = expected
         self.assertEqual(smoke.log("9", injected=True), expected)
+        self.assertIn("Portico:V", shell.call_args.args)
+        self.assertIn("Optics:V", shell.call_args.args)
         for text in (expected + "E/vulkan (9): validation message", expected + expected,
                      expected.replace("DEVICE_LOST", "BACKEND_FAILURE")):
             shell.return_value = text
@@ -314,7 +316,7 @@ class Soak(unittest.TestCase):
 
     @patch("smoke.pin_device")
     @patch("smoke.installed_digest", return_value="a" * 64)
-    @patch("smoke.device_info", return_value="test (validation=off)")
+    @patch("smoke.gpu_info", return_value="test (validation=off)")
     @patch("smoke.home", return_value=1)
     @patch("smoke.wait_present", return_value=smoke.Surface(1, 0, 2.75))
     def test_report_keeps_single_probe_modes_and_the_final_window(self, *_mocks):

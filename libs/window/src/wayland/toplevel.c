@@ -93,8 +93,8 @@ bool wp_ack_compatible_locked(wp_platform *pl, portico_window_frame_configure co
 }
 
 static bool ack_current_buffer(wp_platform *pl) {
-    if (pl->has_surface_mutex)
-        pthread_mutex_lock(&pl->surface_mutex);
+    if (!wp_try_surface(pl))
+        return false;
     const bool compatible = wp_ack_compatible_locked(pl, pl->configure);
     if (pl->has_surface_mutex)
         pthread_mutex_unlock(&pl->surface_mutex);
@@ -168,6 +168,15 @@ static void surface_configure(void *data, struct xdg_surface *surface, uint32_t 
         pl->configure_needs_build = true;
     }
     if (resized) {
+        if (!initial && pl->pace_trace)
+            wp_pace_trace_add(pl->pace_trace, (wp_pace_trace_sample){
+                                                  .event = WP_PACE_TRACE_RESIZE,
+                                                  .now_ns = portico_window_now_ns(),
+                                                  .pulse_token = pl->pulse_token,
+                                                  .resize = {.generation = pl->configure.generation,
+                                                             .width = (uint32_t)w,
+                                                             .height = (uint32_t)h},
+                                              });
         pl->width = w;
         pl->height = h;
         atomic_store_explicit(&pl->resize_generation, pl->configure.generation,

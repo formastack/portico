@@ -265,7 +265,7 @@ void wp_ime_update(wp_platform *pl) {
     /* Candidate window follows the caret — only send when the integer
      * rectangle changed so steady-state frames do not spam protocol commits. */
     if (pl->ime.active && pl->ime.surface) {
-        optics_gfx_rect caret = ctx.caret;
+        portico_window_rect caret = ctx.caret;
         if (caret.w > 0.0f) {
             int32_t cx = (int32_t)caret.x;
             int32_t cy = (int32_t)caret.y;

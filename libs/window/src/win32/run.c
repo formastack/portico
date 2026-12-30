@@ -1,28 +1,10 @@
-/* win32/run.c — native Win32 window + gfx + portico_window_input.
- *
- * The Windows backend for window, mirroring wayland/run.c's structure and
- * behaviour: one overlapped window, a MsgWaitForMultipleObjectsEx + PeekMessage
- * pump that carries the same frame-pacing state machine (active ~60 Hz after
- * input, ~4 Hz idle while a caret blinks, fully event-driven when static),
- * IMM32 for IME, CF_UNICODETEXT for the clipboard, and
- * optics_gfx_surface_native_desc (OPTICS_GFX_NATIVE_SURFACE_WIN32) to hand gfx
- * core the native HINSTANCE/HWND (ADR-0212). Pointer and keyboard events are
- * folded into one portico_window_input per frame (ADR-0029).
- *
- * Built and tested on native Windows CI (MSYS2 UCRT64); parts that still
- * need manual on-hardware validation:
- *   - IMM32 composition/candidate behaviour against real IMEs (MS Pinyin,
- *     Japanese IME, Korean IME): GCS_CURSORPOS units, ATTR target-clause
- *     runs, candidate-window placement via CFS_POINT / CFS_CANDIDATEPOS.
- *   - PerMonitorV2 DPI transitions (WM_DPICHANGED ordering vs WM_SIZE,
- *     drag across mixed-DPI monitors, non-integer scales like 150 %).
- *   - Smooth-wheel (high-resolution) mouse deltas: the steps/pixels split
- *     documented in on_mouse_wheel.
- *   - Fullscreen style/placement restore, and DWM interactions of
- *     vsync=false (MAILBOX) present on a borderless-ish swapchain.
+/* Native Win32 event loop. The application borrows HINSTANCE and HWND
+ * through the surface descriptor for the lifetime of an attachment.
  */
 
 #include "win32/internal.h"
+#include <limits.h>
+#include <wchar.h>
 
 /* portico_window_set_cursor / portico_window_* are public, context-free APIs; they reach
  * the active app's platform through this single static pointer. Set at the
@@ -78,6 +60,8 @@ static WCHAR *w32_wide_from_utf8(const char *utf8) {
 /* portico_ui_clipboard.set_text — publish `utf8` as the system clipboard text. */
 static void clip_set_text(const char *utf8, size_t len, void *user) {
     w32_platform *pl = user;
+    if (!utf8 || !len || len > INT_MAX)
+        return;
     int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8, (int)len, nullptr, 0);
     if (wlen <= 0)
         return;
@@ -104,37 +88,48 @@ static void clip_set_text(const char *utf8, size_t len, void *user) {
     CloseClipboard();
 }
 
-/* portico_ui_clipboard.request_text — the ui contract is asynchronous: the
- * answer must arrive later via portico_ui_paste, not synchronously inside the
- * request (Wayland's offer/read round-trip has the same shape). We read the
- * clipboard eagerly, then PostMessage the payload to ourselves; the pump
- * delivers it through portico_ui_paste on the next loop iteration, outside any
- * portico_ui_begin/end pair. */
+/* Keep the payload in the owned callback queue. It drains before UI teardown
+ * even when the window closes before the next message pump. */
+static void clip_deliver(void *user) {
+    char *text = user;
+    w32_platform *pl = w32_active_platform();
+    if (pl && pl->ui)
+        portico_window__ui_paste(pl->ui, text, strlen(text));
+    free(text);
+}
+
 static void clip_request_text(void *user) {
     w32_platform *pl = user;
-    char *utf8 = nullptr;
-    if (OpenClipboard(pl->hwnd)) {
-        HANDLE h = GetClipboardData(CF_UNICODETEXT);
-        if (h) {
-            const WCHAR *w = GlobalLock(h);
-            if (w) {
-                int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-                if (n > 1) { /* > 1: ignore the empty string */
-                    utf8 = malloc((size_t)n);
-                    if (utf8)
-                        WideCharToMultiByte(CP_UTF8, 0, w, -1, utf8, n, nullptr, nullptr);
+    if (!OpenClipboard(pl->hwnd))
+        return;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    const WCHAR *w = h ? GlobalLock(h) : nullptr;
+    char *text = nullptr;
+    if (w) {
+        const WCHAR *end = wmemchr(w, L'\0', GlobalSize(h) / sizeof *w);
+        if (end && end > w && end - w <= INT_MAX) {
+            int count = (int)(end - w);
+            int n = WideCharToMultiByte(CP_UTF8, 0, w, count, nullptr, 0, nullptr, nullptr);
+            if (n > 0)
+                text = malloc((size_t)n + 1);
+            if (text) {
+                if (WideCharToMultiByte(CP_UTF8, 0, w, count, text, n, nullptr, nullptr) == n)
+                    text[n] = '\0';
+                else {
+                    free(text);
+                    text = nullptr;
                 }
-                GlobalUnlock(h);
             }
         }
-        CloseClipboard();
+        GlobalUnlock(h);
     }
-    if (utf8 && !PostMessageW(pl->hwnd, WM_WINDOW_PASTE_DELIVER, 0, (LPARAM)utf8))
-        free(utf8);
+    CloseClipboard();
+    if (text && portico_window_platform_wakeup_post(clip_deliver, text) != 0)
+        free(text);
 }
 
 /* Diagnostics go to stderr, never stdout: a consumer's stdout may be an
- * IPC wire (see optics_gfx_console_logger). */
+ * IPC wire. */
 static void log_raw(const portico_window_input *in) {
     static const char *names[PORTICO_WINDOW_BUTTON_COUNT] = {"left", "right", "middle"};
     for (int b = 0; b < PORTICO_WINDOW_BUTTON_COUNT; b++) {
@@ -157,41 +152,51 @@ static void log_raw(const portico_window_input *in) {
 /*  Message pump + frame pacing                                        */
 /* ------------------------------------------------------------------ */
 
-/* Kick for the cross-thread wakeup seam (platform_wakeup.h): callable from
- * any thread, never blocks, and wakes a loop blocked in pump_events.
- * PostThreadMessage is thread-safe by design; coalescing in the queue is
- * fine because the drain empties the whole callback queue. */
-static void w32_wakeup_kick(void *user) {
+/* Thread messages can disappear into nested dialog or drag loops. Only
+ * the owning pump consumes this event, and the queue owns every payload. */
+void w32_wakeup_kick(void *user) {
     w32_platform *pl = user;
-    PostThreadMessageW(pl->loop_thread_id, WM_WINDOW_WAKEUP, 0, 0);
+    SetEvent(pl->wake_event);
 }
 
-/* Block (up to timeout_ms) for thread/window messages, then drain the queue.
- * This is the Win32 form of wayland/display.c's wp_pump_events: MsgWaitForMultipleObjectsEx
- * plays poll(2), PeekMessage(PM_REMOVE) plays wl_display_dispatch_pending.
- * Returns true when any message was dispatched (an event wake, as opposed to
- * a deadline expiry), so the frame loop can tell the two apart. */
-static bool pump_events(w32_platform *pl, DWORD timeout_ms) {
-    (void)MsgWaitForMultipleObjectsEx(0, nullptr, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-    bool any = false;
+/* Sent messages can run inside PeekMessage even when it returns no
+ * queued message. Preserve that wake and distinguish a failed wait. */
+static bool pump_events(w32_platform *pl, DWORD timeout_ms, bool *woke) {
+    const DWORD result = MsgWaitForMultipleObjectsEx(1, &pl->wake_event, timeout_ms, QS_ALLINPUT,
+                                                     MWMO_INPUTAVAILABLE);
+    if (result == WAIT_FAILED)
+        return false;
+    *woke = result != WAIT_TIMEOUT;
+    if (result == WAIT_OBJECT_0)
+        portico_window_platform_wakeup_drain();
     MSG msg;
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-        any = true;
+    while (pl->running && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        *woke = true;
         if (msg.message == WM_QUIT) {
             pl->running = false;
             break;
         }
-        /* Cross-thread wakeup: a subsystem posted a callback from its own
-         * thread. Thread messages have no HWND and must not go through
-         * DispatchMessage — drain the queue here, on the loop thread. */
-        if (msg.message == WM_WINDOW_WAKEUP && msg.hwnd == nullptr) {
-            portico_window_platform_wakeup_drain();
-            continue;
-        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    return any;
+    return true;
+}
+
+/* A final Present or ResizeBuffers can synchronously contact the HWND.
+ * Service sent messages until the worker exits. Leave queued application
+ * work alone until the normal close-and-drain step. */
+static bool join_presenter(HANDLE worker) {
+    DWORD result;
+    while ((result = MsgWaitForMultipleObjectsEx(1, &worker, INFINITE, QS_SENDMESSAGE,
+                                                 MWMO_INPUTAVAILABLE)) == WAIT_OBJECT_0 + 1) {
+        MSG msg;
+        PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+    if (result == WAIT_OBJECT_0)
+        return true;
+    /* Even on a wait error the worker still borrows the stack and HWND. */
+    WaitForSingleObject(worker, INFINITE);
+    return false;
 }
 
 /* Query display refresh rate via DWM composition timing and Win32 Monitor APIs (ADR-0122). */
@@ -232,16 +237,27 @@ static int w32_start_drag(const char *text, size_t len, uint32_t actions, void *
     return portico_window_dnd_start(&src);
 }
 
+static void w32_drain_input(w32_platform *pl, portico_window_input *in, float dt, bool log) {
+    const portico_window_point size = {(float)pl->width, (float)pl->height};
+    portico_window_input_drain(&pl->acc, in, size, dt);
+    if (log)
+        log_raw(in);
+}
+
+static portico_window_surface w32_surface(const w32_platform *pl) {
+    return (portico_window_surface){
+        .kind = PORTICO_WINDOW_SURFACE_WIN32,
+        .display = pl->hinstance,
+        .window = pl->hwnd,
+        .width = pl->pixel_width,
+        .height = pl->pixel_height,
+        .scale = pl->scale,
+    };
+}
+
 int portico_window_run_win32(const portico_window_opts *cfg) {
-    /* All resources declared up front and NULL/VK_NULL_HANDLE-initialized so
-     * a single `fail:` cleanup block can run on every exit path (error or
-     * success) without referencing out-of-scope or indeterminate pointers. */
-    optics_gfx_device *device = nullptr;
-    optics_gfx_surface *surface = nullptr;
-    optics_gfx_canvas *canvas = nullptr;
-    const portico_window_ui_host *ui = nullptr; /* set once the UI host started */
-    bool ui_started = false;
-    bool host_started = false;
+    const portico_window_ui_host *ui = cfg->ui;
+    bool attached = false;
     int rc = 1; /* pessimistic; set to 0 only on success */
 
     w32_platform pl = {
@@ -249,7 +265,6 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
         .width = cfg->width > 0 ? cfg->width : 960,
         .height = cfg->height > 0 ? cfg->height : 720,
         .scale = 1.0f,
-        .pending_scale = 1.0f,
         .acc = {.cx = -100000.0, .cy = -100000.0}, /* outside until first move */
     };
 
@@ -259,7 +274,7 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
     g_active_pl = &pl;
     w32_cursor_begin();
 
-    OleInitialize(nullptr);
+    pl.ole_initialized = SUCCEEDED(OleInitialize(nullptr));
 
     w32_drop_target_impl drop_target = w32_drop_target(&pl);
 
@@ -270,11 +285,9 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     pl.hinstance = GetModuleHandleW(nullptr);
-    pl.loop_thread_id = GetCurrentThreadId();
-
-    /* Cross-thread wakeup seam: the kick posts WM_WINDOW_WAKEUP to this
-     * thread's message queue; pump_events drains the callback queue when it
-     * retrieves one. Registered before any subsystem can post. */
+    pl.wake_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!pl.wake_event)
+        goto fail;
     portico_window_platform_wakeup_set_kick(w32_wakeup_kick, &pl);
 
     /* --- Window class + window ------------------------------------- */
@@ -294,7 +307,7 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
     UINT sys_dpi = GetDpiForSystem();
     if (sys_dpi == 0)
         sys_dpi = 96;
-    pl.scale = pl.pending_scale = (float)sys_dpi / 96.0f;
+    pl.scale = (float)sys_dpi / 96.0f;
 
     const DWORD style = WS_OVERLAPPEDWINDOW;
     const DWORD exstyle = WS_EX_APPWINDOW; /* guarantee a taskbar button */
@@ -312,7 +325,8 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
         goto fail;
     }
 
-    RegisterDragDrop(pl.hwnd, (IDropTarget *)&drop_target);
+    if (pl.ole_initialized)
+        pl.drop_registered = SUCCEEDED(RegisterDragDrop(pl.hwnd, (IDropTarget *)&drop_target));
 
     /* The window may have been created on a monitor whose DPI differs from
      * the system DPI: re-derive the scale and resize the window so the
@@ -320,7 +334,7 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
     UINT wnd_dpi = GetDpiForWindow(pl.hwnd);
     if (wnd_dpi == 0)
         wnd_dpi = sys_dpi;
-    pl.scale = pl.pending_scale = (float)wnd_dpi / 96.0f;
+    pl.scale = (float)wnd_dpi / 96.0f;
     if (wnd_dpi != sys_dpi) {
         RECT r = {0, 0, (LONG)lroundf((float)pl.width * pl.scale),
                   (LONG)lroundf((float)pl.height * pl.scale)};
@@ -329,144 +343,53 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
-    /* --- Native gfx device (Win32 presentation) -------------------- */
-    optics_gfx_device_desc ddesc = {
-        .type = OPTICS_GFX_TYPE_DEVICE_DESC,
-        .log = optics_gfx_console_logger,
-        .validation = OPTICS_GFX_VALIDATION_AUTO,
-        .frames_in_flight = 2,
-        .presentation = OPTICS_GFX_NATIVE_SURFACE_WIN32,
+    w32_sync_client(&pl, pl.hwnd);
+    if (!pl.pixel_width || !pl.pixel_height)
+        goto fail;
+    const portico_window_surface surface = w32_surface(&pl);
+    float ui_scale = surface.scale;
+    const portico_window_ui_services services = {
+        .clipboard_set_text = clip_set_text,
+        .clipboard_request_text = clip_request_text,
+        .start_drag = w32_start_drag,
+        .user = &pl,
     };
-    if (optics_gfx_device_create(&ddesc, &device) != OPTICS_GFX_OK) {
-        fprintf(stderr, "optics_gfx_device_create failed\n");
+    if (output_attach(cfg, &surface, &services,
+                      cfg->dark || portico_window_system_prefers_dark()) != PORTICO_WINDOW_OK)
         goto fail;
-    }
+    attached = true;
+    pl.ui = ui;
+    portico_window_emit_lifecycle(PORTICO_WINDOW_EVENT_RESUMED);
 
-    /* --- Native surface + gfx surface/canvas ----------------------- */
-    /* Swapchain is sized in *device* pixels — logical × scale — while
-     * layout and portico_window_input stay in logical units. */
-    optics_gfx_surface_native_desc native_desc = {
-        .type = OPTICS_GFX_TYPE_SURFACE_NATIVE_DESC,
-        .kind = OPTICS_GFX_NATIVE_SURFACE_WIN32,
-        .handle_a = pl.hinstance,
-        .handle_b = pl.hwnd,
-    };
-    optics_gfx_surface_desc sdesc = {
-        .type = OPTICS_GFX_TYPE_SURFACE_DESC,
-        .next = &native_desc,
-        .width = (uint32_t)lroundf((float)pl.width * pl.scale),
-        .height = (uint32_t)lroundf((float)pl.height * pl.scale),
-        /* Non-blocking present: a FIFO/vsync present blocks the main
-         * thread until the compositor releases an image, freezing input
-         * handling and time-based UI between frames; the frame loop
-         * paces itself instead (see below). */
-        .vsync = false,
-    };
-    if (optics_gfx_surface_create(device, &sdesc, &surface) != OPTICS_GFX_OK) {
-        fprintf(stderr, "optics_gfx_surface_create failed\n");
-        goto fail;
-    }
-
-    if (optics_gfx_canvas_create(
-            &(optics_gfx_canvas_desc){.type = OPTICS_GFX_TYPE_CANVAS_DESC, .surface = surface},
-            &canvas) != OPTICS_GFX_OK) {
-        fprintf(stderr, "optics_gfx_canvas_create failed\n");
-        goto fail;
-    }
-
-    if (!portico_window__ui_start(cfg->ui,
-                                  &(portico_window_ui_start_info){
-                                      .device = device,
-                                      .scale = pl.scale,
-                                      .dark = cfg->dark || portico_window_system_prefers_dark(),
-                                      .services = {.clipboard_set_text = clip_set_text,
-                                                   .clipboard_request_text = clip_request_text,
-                                                   .start_drag = w32_start_drag,
-                                                   .user = &pl},
-                                  })) {
-        fprintf(stderr, "window UI host start failed\n");
-        goto fail;
-    }
-    ui = cfg->ui;
-    ui_started = true;
-
-    if (cfg->start && !cfg->start(device, cfg->user)) {
-        fprintf(stderr, "window host start callback failed\n");
-        goto fail;
-    }
-    host_started = true;
-
-    w32_present_context pctx = {
-        .pl = &pl,
-        .surface = surface,
-        .canvas = canvas,
-        .cfg = cfg,
-    };
-
-    /* Decoupled Presentation Engine (ADR-0124): launch the dedicated
-     * presentation worker thread for every host that does not need a
-     * main-thread prepare pass. Recorded host content travels through the
-     * mailbox as an immutable display list. */
-    if (!cfg->prepare) {
-        portico_window_mailbox_init(&pl.mailbox, cfg->ui);
+    w32_present_context pctx = {.pl = &pl, .cfg = cfg};
+    if (output_threaded(cfg)) {
         pl.present_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (pl.present_event) {
-            atomic_init(&pl.presenter_running, true);
-            pl.present_thread =
-                CreateThread(nullptr, 0, win32_presenter_thread_main, &pctx, 0, nullptr);
-            if (pl.present_thread) {
-                pl.has_presenter_thread = true;
-            } else {
-                CloseHandle(pl.present_event);
-                pl.present_event = nullptr;
-                portico_window_mailbox_destroy(&pl.mailbox);
-            }
-        } else {
-            portico_window_mailbox_destroy(&pl.mailbox);
+        if (!pl.present_event)
+            goto fail;
+        atomic_init(&pl.presenter_result, PORTICO_WINDOW_OK);
+        atomic_init(&pl.presenter_running, true);
+        pl.present_thread =
+            CreateThread(nullptr, 0, win32_presenter_thread_main, &pctx, 0, nullptr);
+        if (!pl.present_thread) {
+            CloseHandle(pl.present_event);
+            goto fail;
         }
+        pl.has_presenter_thread = true;
     }
-
     ShowWindow(pl.hwnd, SW_SHOW);
 
-    /* --- Frame loop --------------------------------------------------
-     * Presentation is paced by the display pacer (display_pacer.h, ADR-0122),
-     * not by ad-hoc client timer arithmetic.
-     *
-     * The surface presents non-blocking (Mailbox / Immediate) so acquiring an
-     * image never freezes input handling. The cadence state machine
-     * (portico_window_pacer) owns the whole decision: paint, skip, or quiesce — plus
-     * the poll budget:
-     *
-     *   - The display refresh rate is queried dynamically from Windows GDI /
-     *     EnumDisplaySettings (w32_query_refresh_ns), unlocking 120/144/240 Hz
-     *     displays rather than clamping to 60 Hz (INV-PACE-02).
-     *   - Zero-render skips (portico_window_request_frame_skip_render) advance the
-     *     scheduling baseline cleanly, eliminating the 100% CPU spin bug
-     *     (INV-PACE-03).
-     *   - Time-based UI advances on the simulation clock rather than render
-     *     timestamps (INV-PACE-04).
-     *
-     * A ui-only host reaches full quiescence (quiesced = true, blocking in
-     * pump_events with INFINITE); a host with cfg->record keeps the low idle
-     * tick alive so its cfg->build can observe state changes. */
     portico_window_pacer pacer;
     portico_window_pacer_init(&pacer);
     pl.refresh_ns = w32_query_refresh_ns(pl.hwnd);
     portico_window_pacer_set_refresh(&pacer, pl.refresh_ns);
 
-    int frame_no = 0;
-    /* Sticky until a frame containing the latest ui build is actually
-     * presented (see wayland/run.c for the acquire-timeout rationale). */
     bool surface_needs_paint = true;
-    bool has_presented_clear = false;
-    optics_gfx_color last_presented_clear = {};
     bool quiesced = false;
     long long wait_ns = 0;
     long long last_sim_ns = 0;
     double prev_cx = pl.acc.cx, prev_cy = pl.acc.cy;
-    const bool has_host_content = (cfg->prepare != nullptr || cfg->record != nullptr);
-
-    pl.ui = ui;
+    const bool has_host_content = output_content(cfg);
+    const bool frame_only = output_frame_only(cfg);
 
     /* Live colour-scheme watching: only when not forcing dark. On Win32 the
      * change signal (WM_SETTINGCHANGE) already arrives on this thread, so
@@ -490,29 +413,20 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
     pl.a11y_prefs_watching =
         (portico_window_a11y_prefs__watch_backend(w32_on_a11y_prefs, &pl) == 0);
 
-    /* Accessibility: the Win32 build links a11y_stub.c today, so all three
-     * calls are inert no-ops (portico_window_a11y_init reports the bridge unavailable
-     * and a11y_running stays false). The call sites deliberately mirror
-     * cocoa/run.m so a future UI Automation bridge plugs in behind the same
-     * public seam without backend changes. */
     pl.a11y_running = (portico_window_a11y_init() == 0);
 
     while (pl.running) {
-        /* While minimised there is no valid render target (a zero-size
-         * swapchain is invalid): sleep until a message (restore/close)
-         * wakes us. WM_SIZE clears the flag and marks the resize. */
-        if (pl.minimized) {
-            (void)pump_events(&pl, INFINITE);
-            continue;
-        }
-
         /* Sleep (inside MsgWaitForMultipleObjectsEx) until the next frame
          * deadline, or wake immediately on incoming messages. The poll budget
          * is governed by portico_window_pacer (ADR-0122) and is `>= 1 ns` whenever
          * active, preventing busy polling. */
         const DWORD POLL_CAP_MS = 200;
         DWORD timeout_ms;
-        if (quiesced)
+        if (pl.minimized)
+            timeout_ms = INFINITE;
+        else if (pl.resized || pl.force_paint)
+            timeout_ms = 0;
+        else if (quiesced)
             timeout_ms = INFINITE;
         else if (wait_ns <= 0)
             timeout_ms = 0;
@@ -524,13 +438,27 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
                 ms = POLL_CAP_MS;
             timeout_ms = (DWORD)ms;
         }
-        if (pl.wake_deadline_ns > 0) {
+        if (!pl.minimized && pl.wake_deadline_ns > 0) {
             const int64_t wait_ns = timeout_ms == INFINITE ? -1 : (int64_t)timeout_ms * 1000000LL;
             const int64_t clamped_ms = portico_window_wake_ns_to_ms_ceil(
                 portico_window_wake_clamp(pl.wake_deadline_ns, portico_window_now_ns(), wait_ns));
             timeout_ms = clamped_ms < 0 ? INFINITE : (DWORD)clamped_ms;
         }
-        bool woke_on_event = pump_events(&pl, timeout_ms);
+        bool woke_on_event;
+        if (!pump_events(&pl, timeout_ms, &woke_on_event))
+            goto fail;
+        if (pl.has_presenter_thread) {
+            const portico_window_result result = atomic_exchange_explicit(
+                &pl.presenter_result, PORTICO_WINDOW_OK, memory_order_acquire);
+            if (result == PORTICO_WINDOW_RETRY || result == PORTICO_WINDOW_OUTDATED)
+                surface_needs_paint = true;
+            else if (result != PORTICO_WINDOW_OK)
+                goto fail;
+        }
+        if (!pl.running)
+            break;
+        if (pl.minimized)
+            continue;
 
         long long now = portico_window_now_ns();
         const bool host_wake_due = portico_window_wake_take_due(&pl.wake_deadline_ns, now);
@@ -538,8 +466,8 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
 
         /* Quiescent fast-path: when completely idle with no pending events or
          * input, evaluate idle pacer tick and sleep until external message. */
-        if (quiesced && !input_active && !woke_on_event && !host_wake_due &&
-            !pl.animation_frame_requested) {
+        if (quiesced && !pl.resized && !pl.force_paint && !surface_needs_paint && !input_active &&
+            !woke_on_event && !host_wake_due && !pl.animation_frame_requested) {
             portico_window_pace_inputs idle_in = {
                 .now_ns = now,
                 .refresh_ns = pl.refresh_ns,
@@ -556,27 +484,13 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
         bool host_animating = pl.animation_frame_requested;
         pl.animation_frame_requested = false;
 
-        /* DPI change (window dragged to a mixed-DPI monitor): apply the new
-         * scale, resize the swapchain in device pixels, and tell ui so its
-         * replay transform matches. The first frame after a resize/scale must
-         * always paint (the swapchain contents were discarded). */
-        bool resized_this_frame = false;
-        if (pl.pending_scale > 0.0f && fabsf(pl.pending_scale - pl.scale) > 0.0001f) {
-            pl.scale = pl.pending_scale;
+        if (ui_scale != pl.scale) {
+            ui_scale = pl.scale;
             w32_apply_cursor(portico_window_cursor_current());
-            portico_window_emit_scale(pl.scale);
-            portico_window__ui_set_scale(ui, pl.scale);
-            pl.resized = true;
+            portico_window__ui_set_scale(ui, ui_scale);
         }
-        if (pl.resized) {
-            if (!pl.has_presenter_thread) {
-                (void)optics_gfx_surface_resize(surface,
-                                                (uint32_t)lroundf((float)pl.width * pl.scale),
-                                                (uint32_t)lroundf((float)pl.height * pl.scale));
-            }
-            pl.resized = false;
-            resized_this_frame = true;
-        }
+        const bool resized_this_frame = pl.resized;
+        pl.resized = false;
 
         /* Simulation clock (INV-PACE-04): evaluate animation and physics on
          * predictable display refresh intervals rather than execution noise. */
@@ -589,15 +503,12 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
             if (dt > 0.25f)
                 dt = 0.25f;
         }
-        last_sim_ns = sim_ns;
-
         portico_window_input in;
-        portico_window_input_drain(&pl.acc, &in,
-                                   (optics_gfx_point){(float)pl.width, (float)pl.height}, dt);
-        if (cfg->log_raw)
-            log_raw(&in);
-
-        portico_window__ui_frame(ui, &in, &pl.ui_frame);
+        if (!frame_only) {
+            last_sim_ns = sim_ns;
+            w32_drain_input(&pl, &in, dt, cfg->log_raw);
+            portico_window__ui_frame(ui, &in, &pl.ui_frame);
+        }
 
         /* Push the live semantic tree to the UI Automation bridge only when
          * the UI tree actually changed (ADR-0103). */
@@ -619,6 +530,11 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
             surface_needs_paint = true;
         }
 
+        /* Host callbacks can synchronously change the client rectangle.
+         * Never publish the previous layout with the new surface extent. */
+        if (!pl.running || pl.minimized || pl.resized)
+            continue;
+
         /* Cadence evaluation via portico_window_pacer (ADR-0122). */
         bool chrome_damaged = pl.ui_frame.damaged;
         bool surface_forced = resized_this_frame || surface_needs_paint;
@@ -637,8 +553,8 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
             .time_source = PORTICO_WINDOW_TIME_WALL,
             .input_active = input_active,
             .host_animating = host_animating,
-            .host_skip_render = pl.frame_skip_render,
-            .host_static = pl.record_static,
+            .host_skip_render = pl.frame_skip_render && !(frame_only && input_active),
+            .host_static = pl.record_static && !(frame_only && input_active),
             .has_host_content = has_host_content,
             .chrome_damaged = chrome_damaged,
             .caret_ticking = pl.ui_frame.caret_ticking,
@@ -655,171 +571,30 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
         if (d.action == PORTICO_WINDOW_PACE_PAINT) {
             surface_needs_paint = true;
 
-            if (pl.has_presenter_thread) {
-                /* Decoupled Presentation Engine (ADR-0124 & ADR-0127): hand off immutable snapshot
-                 * and optional host recorded display list to dedicated presentation worker thread.
-                 */
-                optics_gfx_display_list *host_list =
-                    portico_window_record_host_canvas(cfg, pl.scale);
-
-                portico_window_ui_snapshot *snapshot = nullptr;
-                if (portico_window__ui_snapshot_create(ui, &snapshot) == OPTICS_GFX_OK ||
-                    host_list != nullptr) {
-                    const portico_window_frame_packet_desc packet = {
-                        .snapshot = snapshot,
-                        .host_list = host_list,
-                        .width = pl.width,
-                        .height = pl.height,
-                        .scale = pl.scale,
-                        .clear_color = pl.ui_frame.clear_color,
-                        .has_clear = !cfg->no_clear,
-                        .surface_forced = surface_forced,
-                        .has_host_content = has_host_content,
-                    };
-                    portico_window_frame_packet *pkt =
-                        portico_window_mailbox_prepare(&pl.mailbox, &packet);
-                    if (pkt) {
-                        portico_window_mailbox_publish(&pl.mailbox, pkt);
-                        SetEvent(pl.present_event);
-                        /* Without a UI layer there is nothing to activate: the
-                         * published host content is the whole frame. */
-                        if (!ui ||
-                            portico_window__ui_snapshot_activate(ui, snapshot) == OPTICS_GFX_OK) {
-                            surface_needs_paint = false;
-                        }
-                        if (++frame_no == 1) {
-                            fprintf(
-                                stderr,
-                                "first frame presented: %dx%d logical, %ux%u device (scale=%.2f)\n",
-                                pl.width, pl.height, (uint32_t)lroundf((float)pl.width * pl.scale),
-                                (uint32_t)lroundf((float)pl.height * pl.scale), pl.scale);
-                        }
-                    }
-                    portico_window__ui_snapshot_release(ui, snapshot);
-                    if (host_list) {
-                        optics_gfx_display_list_release(host_list);
-                    }
-                }
-                continue;
+            if (frame_only) {
+                last_sim_ns = sim_ns;
+                w32_drain_input(&pl, &in, dt, cfg->log_raw);
             }
-
-            optics_gfx_surface_info info;
-            optics_gfx_surface_get_info(surface, &info);
-
-            /* Clear to the current theme's body background. */
-            optics_gfx_color clear = pl.ui_frame.clear_color;
-            optics_gfx_color *pass_clear = cfg->no_clear ? nullptr : &clear;
-
-            /* Damage for this frame, recorded in the surface's ledger at begin
-             * (ADR-0205). A host with opaque canvas content (or a forced
-             * repaint) records the full extent — its own content is not
-             * something ui can localise. */
-            portico_window_frame_damage dmg = {.full = true};
-            const bool clear_changed =
-                !cfg->no_clear && (!has_presented_clear || clear != last_presented_clear);
-            if (!surface_forced && !has_host_content && !clear_changed)
-                dmg = portico_window_frame_ui_damage(ui, pl.scale, (int32_t)info.width,
-                                                     (int32_t)info.height,
-                                                     /*force_full=*/false);
-
-            optics_gfx_frame *frame = nullptr;
-            optics_gfx_result r = portico_window_frame_begin(surface, &dmg, &frame);
-            if (r == OPTICS_GFX_ERROR_SURFACE_LOST) {
-                (void)optics_gfx_surface_resize(surface,
-                                                (uint32_t)lroundf((float)pl.width * pl.scale),
-                                                (uint32_t)lroundf((float)pl.height * pl.scale));
-                continue;
-            }
-            if (r == OPTICS_GFX_ERROR_INVALID_STATE)
-                continue;
-            /* Acquire timeout (display asleep or window occluded): not an
-             * error — no swapchain image was consumed, so skip this frame and
-             * retry on the next deadline instead of exiting the loop. */
-            if (r == OPTICS_GFX_ERROR_TIMEOUT)
-                continue;
-            if (r != OPTICS_GFX_OK)
-                break;
-
-            if (cfg->prepare)
-                cfg->prepare(frame, canvas, device, pl.scale, cfg->user);
-
-            /* Recorded host content draws *under* ui's chrome. */
-            bool drew = false;
-            portico_window_ui_snapshot *snapshot = nullptr;
-            optics_gfx_display_list *host_list = portico_window_record_host_canvas(cfg, pl.scale);
-
-            /* The set travels to the pass as a set (ADR-0149). */
-            const portico_window_pass_scope scope = portico_window_frame_pass_scope(frame);
-            optics_gfx_canvas_pass_desc pass_desc = {
-                .type = OPTICS_GFX_TYPE_CANVAS_PASS_DESC,
-                .frame = frame,
-                .clear_color = pass_clear,
-                .damage = {.rects = scope.rects, .count = scope.count},
-                .clear_extent = scope.full,
+            const portico_window_ticket ticket = {
+                .surface = w32_surface(&pl),
+                .width = pl.width,
+                .height = pl.height,
+                .clear_color = pl.ui_frame.clear_color,
+                .forced = surface_forced,
             };
-
-            if (optics_gfx_canvas_begin(canvas, &pass_desc) == OPTICS_GFX_OK) {
-                if (host_list) {
-                    drew = optics_gfx_canvas_submit_display_list(
-                               canvas, &(optics_gfx_canvas_submit_display_list_opts){
-                                           .list = host_list}) == OPTICS_GFX_OK;
-                }
-                if (!ui) {
-                    /* Canvas-only host: the cleared pass plus whatever the host
-                     * recorded is the frame. */
-                    drew = true;
-                } else if (portico_window__ui_snapshot_create(ui, &snapshot) == OPTICS_GFX_OK) {
-                    drew = (portico_window__ui_snapshot_submit(ui, snapshot, canvas) ==
-                            OPTICS_GFX_OK) ||
-                           drew;
-                }
-                if (optics_gfx_canvas_end(canvas) != OPTICS_GFX_OK)
-                    drew = false;
-            }
-            optics_gfx_display_list_release(host_list);
-
-            if (!drew) {
-                portico_window__ui_snapshot_release(ui, snapshot);
+            if (!output_publish(cfg, &ticket))
                 goto fail;
-            }
-            portico_window__capture_job capture_job = {};
-            portico_window__capture_arm(surface, frame, &capture_job);
-            if (optics_gfx_frame_submit(frame) != OPTICS_GFX_OK) {
-                portico_window__ui_snapshot_release(ui, snapshot);
-                goto fail;
-            }
-            r = optics_gfx_frame_present(frame);
-            if (r == OPTICS_GFX_ERROR_SURFACE_LOST) {
-                (void)optics_gfx_surface_resize(surface,
-                                                (uint32_t)lroundf((float)pl.width * pl.scale),
-                                                (uint32_t)lroundf((float)pl.height * pl.scale));
-                has_presented_clear = false;
-            } else if (r != OPTICS_GFX_OK) {
-                portico_window__ui_snapshot_release(ui, snapshot);
-                goto fail;
-            } else if (drew) {
-                portico_window__capture_write(surface, &capture_job);
-                if (ui && portico_window__ui_snapshot_activate(ui, snapshot) != OPTICS_GFX_OK) {
-                    portico_window__ui_snapshot_release(ui, snapshot);
+            if (pl.has_presenter_thread) {
+                SetEvent(pl.present_event);
+            } else {
+                const portico_window_result result =
+                    output_draw(cfg, output_claim(cfg, &ticket), &in, nullptr, nullptr);
+                if (result == PORTICO_WINDOW_RETRY || result == PORTICO_WINDOW_OUTDATED)
+                    continue;
+                if (result != PORTICO_WINDOW_OK)
                     goto fail;
-                }
-                surface_needs_paint = false;
-                if (!cfg->no_clear) {
-                    last_presented_clear = clear;
-                    has_presented_clear = true;
-                } else {
-                    has_presented_clear = false;
-                }
             }
-
-            portico_window__ui_snapshot_release(ui, snapshot);
-
-            if (++frame_no == 1) {
-                /* Re-read: begin may have recreated the swapchain. */
-                optics_gfx_surface_get_info(surface, &info);
-                fprintf(stderr, "first frame presented: %dx%d logical, %ux%u device (scale=%.2f)\n",
-                        pl.width, pl.height, info.width, info.height, (double)pl.scale);
-            }
+            surface_needs_paint = false;
         }
 
         if (quiesced) {
@@ -831,15 +606,30 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
 
     /* --- Cleanup (shared by the success path and every `goto fail`) --- */
 fail:
-    /* Let the host release every resource created from window's borrowed
-     * device before that device, the ui context, or the canvas disappears.
-     * Keep the active platform published during the callback so thread-affine
-     * window helpers remain valid through the host's teardown. */
-    if (host_started && cfg->stop)
-        cfg->stop(device, cfg->user);
-    if (ui_started)
-        portico_window__ui_stop(cfg->ui);
-
+    /* A pending post may unblock the worker. Stop admitting jobs and
+     * drain accepted ones while the attachment and wake event are live. */
+    portico_window_platform_wakeup_close();
+    if (pl.has_presenter_thread) {
+        atomic_store_explicit(&pl.presenter_running, false, memory_order_release);
+        SetEvent(pl.present_event);
+        if (!join_presenter(pl.present_thread))
+            rc = 1;
+        CloseHandle(pl.present_thread);
+        CloseHandle(pl.present_event);
+        const portico_window_result result =
+            atomic_load_explicit(&pl.presenter_result, memory_order_acquire);
+        if (result != PORTICO_WINDOW_OK && result != PORTICO_WINDOW_RETRY &&
+            result != PORTICO_WINDOW_OUTDATED)
+            rc = 1;
+    }
+    if (pl.wake_event)
+        CloseHandle(pl.wake_event);
+    if (attached) {
+        portico_window_emit_lifecycle(PORTICO_WINDOW_EVENT_PAUSED);
+        if (output_detach(cfg) != PORTICO_WINDOW_OK)
+            rc = 1;
+    }
+    output_shutdown(cfg);
     /* Stop publishing this w32_platform to the context-free APIs — any host
      * call after this returns is a no-op rather than a use-after-free. */
     if (pl.cursor_inside && portico_window_cursor_current().shape == PORTICO_WINDOW_CURSOR_HIDDEN)
@@ -847,22 +637,6 @@ fail:
     portico_window_cursor_end();
     g_active_pl = nullptr;
 
-    /* Stop decoupled presenter thread before teardown (ADR-0124, INV-THREAD-04) */
-    if (pl.has_presenter_thread) {
-        atomic_store_explicit(&pl.presenter_running, false, memory_order_release);
-        SetEvent(pl.present_event);
-        WaitForSingleObject(pl.present_thread, INFINITE);
-        CloseHandle(pl.present_thread);
-        CloseHandle(pl.present_event);
-        portico_window_mailbox_destroy(&pl.mailbox);
-        pl.has_presenter_thread = false;
-    }
-
-    /* GPU side first: let in-flight work finish before tearing down objects. */
-    if (device)
-        (void)optics_gfx_device_wait_idle(device);
-    if (ui_started)
-        portico_window__ui_destroy(cfg->ui);
     pl.ui = nullptr; /* after this, queued main-thread callbacks must not touch ui */
     /* The Win32 theme watcher holds no thread or handle; unwatch just drops
      * the backend's internal registration (the host's public watch, if any,
@@ -871,25 +645,14 @@ fail:
         portico_window_theme__unwatch_backend();
     if (pl.a11y_prefs_watching)
         portico_window_a11y_prefs__unwatch_backend();
-    /* Inert with a11y_stub.c; mirrors cocoa/run.m. */
     if (pl.a11y_running)
         portico_window_a11y_shutdown();
-    /* Wakeup seam teardown: nothing can post after the unregistrations
-     * above (Win32 has no watcher thread), except detached subsystem
-     * threads — unregister the kick first so late posts fail cleanly, then
-     * drain whatever was legitimately queued. */
-    portico_window_platform_wakeup_set_kick(nullptr, nullptr);
-    portico_window_platform_wakeup_drain();
-    if (canvas)
-        optics_gfx_canvas_release(canvas);
-    if (surface)
-        optics_gfx_surface_release(surface);
-    if (device)
-        optics_gfx_device_release(device);
     if (pl.hwnd) {
-        RevokeDragDrop(pl.hwnd);
+        if (pl.drop_registered)
+            RevokeDragDrop(pl.hwnd);
         DestroyWindow(pl.hwnd);
     }
-    OleUninitialize();
+    if (pl.ole_initialized)
+        OleUninitialize();
     return rc;
 }

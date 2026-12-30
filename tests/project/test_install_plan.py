@@ -9,7 +9,11 @@ from meson_info import ROOT, Build
 
 sys.path.insert(0, str(ROOT / "tools"))
 from c_source import is_library_test
-from check_library_purity import LIBRARY_DEPENDENCIES
+from check_library_purity import LIBRARY_DEPENDENCIES, LIBRARY_REQUIREMENTS
+
+
+def package_names(modules: set[str]) -> set[str]:
+    return {("optics-" if mod in {"gfx", "text"} else "portico-") + mod for mod in modules}
 
 
 def expected_headers(root: Path, build: Build) -> dict[Path, Path]:
@@ -26,6 +30,21 @@ def expected_headers(root: Path, build: Build) -> dict[Path, Path]:
 
 
 class InstallPlan(unittest.TestCase):
+    def test_selected_modules(self):
+        build = Build(build_dir)
+        self.assertIn("window", build.modules)
+        self.assertLessEqual(build.modules, set(LIBRARY_REQUIREMENTS))
+        for name in ("render", "audio", "gamepad"):
+            option = build.options[name]
+            if option != "auto":
+                self.assertEqual(name in build.modules, option == "enabled", name)
+        self.assertEqual("app" in build.modules, build.ui)
+        if build.ui:
+            self.assertTrue(build.options["ui"])
+            self.assertIn("render", build.modules)
+        if build.options["render"] == "enabled":
+            self.assertEqual(build.ui, build.options["ui"])
+
     def test_android_device_suite(self):
         build = Build(build_dir)
         if build.system != "android" or not build.options.get("tests"):
@@ -33,15 +52,27 @@ class InstallPlan(unittest.TestCase):
         cases = [t for t in build.read("tests") if "portico:android" in t["suite"]]
         names = {case["name"] for case in cases}
         self.assertEqual(len(names), len(cases))
-        window = {"android_recovery", "platform_input", "capability", "a11y_util"}
-        ui = {"textedit", "clipboard", "a11y_activate", "app_driver", "app_headless_gpu"}
-        self.assertFalse(window - names, window - names)
-        self.assertEqual(ui & names, ui if build.ui else set())
+        required = {"native_headless", "capability", "android_recovery", "platform_input",
+                    "a11y_util", "sdk_versions"}
+        self.assertFalse(required - names, required - names)
+        for module, tests in {
+            "audio": {"audio_api", "audio_queue", "audio_aaudio"},
+            "gamepad": {"gamepad_connections"},
+            "ui": {"textedit", "clipboard", "a11y_activate", "app_driver", "app_headless_gpu"},
+        }.items():
+            self.assertEqual(tests & names, tests if module in build.modules else set())
         for case in cases:
             with self.subTest(test=case["name"]):
                 self.assertFalse(case["is_parallel"])
                 self.assertEqual(Path(case["cmd"][1]).resolve(), ROOT / "tests/android/run.py")
                 self.assertEqual(Path(case["cmd"][2]).name, "test_" + case["name"])
+                if case["name"] == "sdk_versions" and build.options["default_library"] != "static":
+                    libraries = {f"libportico_{name}.so" for name in build.modules}
+                    if "render" in build.modules:
+                        libraries.add("liboptics_gfx.so")
+                    if build.ui:
+                        libraries.add("liboptics_text.so")
+                    self.assertEqual({Path(p).name for p in case["cmd"][3:]}, libraries)
 
     def test_linux_shared_library_graph(self):
         build = Build(build_dir)
@@ -74,10 +105,34 @@ class InstallPlan(unittest.TestCase):
                      for source, item in build.read("install_plan").get("data", {}).items()
                      if source.endswith(".pc") and not item.get("subproject")}
         self.assertEqual(set(installed), packages)
-        flags = installed["portico"].read_text(encoding="utf-8").splitlines()
-        requires = next(line for line in flags if line.startswith("Requires:"))
-        self.assertEqual(set(re.findall(r"(?:optics|portico)(?:-[a-z]+)?", requires)),
-                         packages - {"portico"})
+        for package, path in installed.items():
+            flags = path.read_text(encoding="utf-8").splitlines()
+            requires = next((line for line in flags if line.startswith("Requires:")), "")
+            sdk_name = r"(?:optics|portico)(?:-[a-z]+)?"
+            direct = set(re.findall(sdk_name, requires))
+            private = {dep for line in flags if line.startswith("Requires.private:")
+                       for dep in re.findall(sdk_name, line)}
+            if package == "portico":
+                expected = packages - {"portico"}
+                allowed = expected.copy()
+                for module in build.modules:
+                    allowed.update(package_names(LIBRARY_DEPENDENCIES[module]))
+                features = set(re.findall(r"-DPORTICO_HAVE_([A-Z]+)=1\b", "\n".join(flags)))
+                self.assertEqual(features, {mod.upper() for mod in build.modules})
+            else:
+                module = package.removeprefix("portico-")
+                expected = package_names(LIBRARY_REQUIREMENTS[module])
+                allowed = package_names(LIBRARY_DEPENDENCIES[module])
+            with self.subTest(package=package):
+                # Meson folds private linker inputs into Requires for a static
+                # SDK. Only transitive dependencies may appear as extra edges.
+                self.assertLessEqual(direct | private, allowed)
+                if build.options["default_library"] == "static":
+                    self.assertLessEqual(expected, direct)
+                else:
+                    self.assertEqual(direct, expected)
+                for dep in expected:
+                    self.assertRegex(requires, rf"\b{dep}\s*=\s*\d+\.\d+\.\d+\b")
 
     def test_installed_libraries_exclude_tests(self):
         for target in Build(build_dir).read("targets"):

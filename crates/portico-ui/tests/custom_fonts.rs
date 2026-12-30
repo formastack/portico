@@ -1,26 +1,6 @@
 //! Custom font family registration tests (ADR-0208).
 
 use portico_ui::{FontFaceDesc, FontFamily, Input, Ui};
-use std::path::PathBuf;
-
-fn find_system_ttf() -> Option<PathBuf> {
-    let candidates = [
-        "/usr/share/fonts/TTF/DejaVuSerif.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/inter/Inter-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSerif-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    ];
-    for p in candidates {
-        let path = PathBuf::from(p);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    None
-}
 
 fn synth_ttf(codepoint: u16, advance: u16) -> Vec<u8> {
     fn push_u16(out: &mut Vec<u8>, v: u16) {
@@ -218,10 +198,8 @@ fn register_font_rejects_empty_and_corrupt_bytes() {
 
 #[test]
 fn register_font_family_measures_and_renders_mixed_scripts() {
-    let Some(font_path) = find_system_ttf() else {
-        return;
-    };
-    let bytes = std::fs::read(&font_path).expect("read system ttf");
+    // Give W an exact one-em advance. Other characters require fallback.
+    let bytes = synth_ttf(u16::from(b'W'), 1000);
     let mut ui = Ui::headless().expect("create headless ui");
 
     let custom = ui
@@ -237,8 +215,10 @@ fn register_font_family_measures_and_renders_mixed_scripts() {
         let before = frame.text_family();
         frame.set_text_family(custom);
         assert_eq!(frame.text_family(), custom);
+        let single = frame.measure_text("W", 26.0);
+        assert!((single.width - 26.0).abs() < 1.0);
         let m = frame.measure_text("Whenever It Rains · 情花", 26.0);
-        assert!(m.width > 0.0 && m.height > 0.0);
+        assert!(m.width > single.width && m.height > 0.0);
         frame.set_text_family(before);
 
         // LabelBuilder::family scopes the custom family cleanly without leaking.

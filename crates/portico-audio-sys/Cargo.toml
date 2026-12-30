@@ -1,0 +1,17 @@
+[package]
+workspace = "../.."
+name = "portico-audio-sys"
+description = "Raw bindings to Portico PCM output"
+links = "portico_audio"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+portico-build.workspace = true
+
+[features]
+static = []

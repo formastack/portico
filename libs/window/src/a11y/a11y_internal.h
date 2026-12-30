@@ -22,7 +22,6 @@
 #ifndef PORTICO_WINDOW_A11Y_INTERNAL_H
 #define PORTICO_WINDOW_A11Y_INTERNAL_H
 
-#include <optics/gfx/math.h>
 #include <portico/window/host.h>
 #include <stdbool.h>
 

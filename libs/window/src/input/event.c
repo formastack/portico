@@ -34,6 +34,12 @@ void portico_window__event_seam_clear(void) {
     if (fn == nullptr)
         return true;
 
+    /* Native and injected lifecycle events have identical delivery rules. */
+    if (ev->type == PORTICO_WINDOW_EVENT_CLOSE || ev->type == PORTICO_WINDOW_EVENT_RESIZE ||
+        ev->type == PORTICO_WINDOW_EVENT_SCALE || ev->type == PORTICO_WINDOW_EVENT_FOCUS ||
+        ev->type == PORTICO_WINDOW_EVENT_RESUMED || ev->type == PORTICO_WINDOW_EVENT_PAUSED)
+        ev->flags |= PORTICO_WINDOW_EVENT_F_UNDROPPABLE;
+
     /* Snapshot the undroppable flag before the callback: a host that
      * clears it mid-call cannot thereby make a lifecycle event droppable. */
     bool undroppable = (ev->flags & PORTICO_WINDOW_EVENT_F_UNDROPPABLE) != 0;
@@ -54,24 +60,21 @@ void portico_window__event_seam_clear(void) {
  * back. */
 void portico_window_emit_resize(uint32_t w, uint32_t h) {
     portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_RESIZE,
-                               .flags = PORTICO_WINDOW_EVENT_F_UNDROPPABLE,
                                .resize = {.width = w, .height = h}};
     (void)portico_window__event_seam_emit(&ev);
 }
 void portico_window_emit_scale(float scale) {
-    portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_SCALE,
-                               .flags = PORTICO_WINDOW_EVENT_F_UNDROPPABLE,
-                               .scale = {.scale = scale}};
+    portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_SCALE, .scale = {.scale = scale}};
     (void)portico_window__event_seam_emit(&ev);
 }
 void portico_window_emit_focus(bool focused) {
-    portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_FOCUS,
-                               .flags = PORTICO_WINDOW_EVENT_F_UNDROPPABLE,
-                               .focus = {.focused = focused}};
+    portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_FOCUS, .focus = {.focused = focused}};
     (void)portico_window__event_seam_emit(&ev);
 }
 void portico_window_emit_close(void) {
-    portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_CLOSE,
-                               .flags = PORTICO_WINDOW_EVENT_F_UNDROPPABLE};
+    portico_window_emit_lifecycle(PORTICO_WINDOW_EVENT_CLOSE);
+}
+void portico_window_emit_lifecycle(portico_window_event_type type) {
+    portico_window_event ev = {.type = type};
     (void)portico_window__event_seam_emit(&ev);
 }

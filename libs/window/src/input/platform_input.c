@@ -78,6 +78,15 @@ void portico_window_emit_modifiers(portico_window_accum *acc, uint32_t mods) {
     acc->mods = ev.modifiers.mods;
 }
 
+void portico_window_emit_text_cp(portico_window_accum *acc, uint32_t cp) {
+    char bytes[5];
+    const size_t n = portico_window_encode_text_cp(cp, bytes);
+    if (n) {
+        bytes[n] = '\0';
+        portico_window_emit_text(acc, bytes, n);
+    }
+}
+
 void portico_window_emit_text(portico_window_accum *acc, const char *utf8, size_t n) {
     portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_TEXT_COMMIT,
                                .text = {.utf8 = utf8, .len = n}};
@@ -108,9 +117,9 @@ void portico_window_emit_preedit(portico_window_accum *acc, portico_window_event
 /* Copy this frame's edges and retain held state and the IME composition
  * for subsequent frames. Backends append protocol-specific data afterwards. */
 void portico_window_input_drain(portico_window_accum *acc, portico_window_input *in,
-                                optics_gfx_point display_size, float dt) {
+                                portico_window_point display_size, float dt) {
     memset(in, 0, sizeof *in);
-    in->cursor = (optics_gfx_point){(float)acc->cx, (float)acc->cy};
+    in->cursor = (portico_window_point){(float)acc->cx, (float)acc->cy};
     in->pointer_kind = acc->pointer_kind;
     in->display_size = display_size;
     in->dt_seconds = dt;

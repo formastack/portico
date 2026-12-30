@@ -1,0 +1,20 @@
+[package]
+workspace = "../.."
+name = "portico-audio"
+description = "Buffered native PCM output independent of the rendering and event loops"
+links = "portico_audio_rs"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+portico-audio-sys = { path = "../portico-audio-sys", version = "0.0.138" }
+
+[build-dependencies]
+portico-build.workspace = true
+
+[features]
+static = ["portico-audio-sys/static"]

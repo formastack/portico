@@ -1,10 +1,9 @@
 # API Reference
 
-Portico exposes a native window host, a headless UI toolkit and an application
-shell. The [symbol index](symbols.md) lists their exported entry points.
-The umbrella header `<portico/portico.h>` includes gfx and, when UI is enabled, text.
-Use the compile and link flags from `pkg-config portico`. The window library
-is always present. With `-Dui=false`, UI and app are omitted.
+The [symbol index](symbols.md) lists exported entry points. Use
+`pkg-config --cflags --libs portico` with `<portico/portico.h>` for the
+configured modules, or link a single component such as `portico-window`.
+Window is always present. The other headers follow the build configuration.
 
 ## Headers
 
@@ -15,10 +14,66 @@ is always present. With `-Dui=false`, UI and app are omitted.
 | `<portico/ui/devtools.h>` | Iff `PORTICO_HAVE_UI` | Compile-time-gated runtime DevTools drawer (Elements, Rendering, Frame, Input & A11y), zero-damage visual overlays, and versioned host metrics contract (ADR-0195). See [Inspect and Debug a UI](../how-to/inspect-ui.md). |
 | `<portico/window.h>` | With window | Native window shell, event pump and desktop integration. |
 | `<portico/window/android.h>` | Android with window | Bind the NDK glue thread to the [NativeActivity loop](../how-to/run-on-android.md). |
-| `<portico/window/headless.h>` | With window | Portable headless window session (`portico_window_headless_*`) for CPU or offscreen Vulkan rendering, event injection, pixel readback, and accessibility tree queries without a display server. |
+| `<portico/window/headless.h>` | With window | Portable headless window session (`portico_window_headless_*`) for input injection, deterministic stepping and accessibility. |
+| `<portico/window/presentation.h>` | With window | Optional asynchronous presenter contract. |
+| `<portico/render.h>` | `PORTICO_HAVE_RENDER` | Optics device lifecycle and canvas submission. |
+| `<portico/render/headless.h>` | `PORTICO_HAVE_RENDER` | CPU or GPU rendering, event injection and pixel readback. |
+| `<portico/audio.h>` | `PORTICO_HAVE_AUDIO` | Bounded interleaved PCM output. |
+| `<portico/gamepad.h>` | `PORTICO_HAVE_GAMEPAD` | Controller polling, buttons and axes. |
 | `<portico/app.h>` | Iff `PORTICO_HAVE_APP` | Application shell joining `window` and `ui`, including `portico_app_headless_*` headless sessions. |
 
 ## Resource lifecycle
+
+### Application activity
+
+`portico_window_run`, `portico_render_run` and `portico_app_run` deliver
+`PORTICO_WINDOW_EVENT_RESUMED` and `PORTICO_WINDOW_EVENT_PAUSED` to
+`on_event` in sequence on the window thread. Both events are observe-only.
+The Rust window runner routes this pair to `Handler::lifecycle` once.
+With the Rust app builder, use `window::event::lifecycle(event)` in
+`on_event`. A focus change alone leaves the activity state unchanged.
+
+Desktop hosts emit one pair during a successful run. Android can pause
+and resume many times and can replace a surface independently. Use these
+events for application policy such as suspending playback. Use attach and
+detach for resources tied to a native surface. A resume may precede the
+first surface. Headless tests can inject either event explicitly.
+
+### Input between frames
+
+On Android, Win32 and Wayland a native `frame` callback without a UI frame consumer
+receives accumulated input on the next paint. Waiting for a display grant
+or a timer leaves the input pending. The snapshot has fixed capacity.
+Use `on_event` for ordered individual events and copy borrowed text before
+returning. A UI frame consumer can process input even on a skipped paint.
+
+Use logical coordinates for layout and pointer events. The native surface
+contains the actual client extent in device pixels. On Win32 a DPI change
+can change the mapping even when the window rectangle stays the same.
+
+### Presenting a larger buffer
+
+With `<portico/window/presentation.h>`, leave
+`portico_window_presenter.crop_to_surface` zero for exact sizing. To reuse
+storage, set it to true and check `ticket.crop_to_surface` on **every**
+publication. The host grants permission per frame. Currently only a
+Wayland window with a viewport can grant it, outside maximized and
+fullscreen states.
+
+When granted, render the requested `ticket.surface.width` by
+`ticket.surface.height` device pixels starting at the upper left. Both
+buffer axes must cover this region. Repaint it fully on a forced frame.
+Use the ticket's logical dimensions and scale for layout. Always pass
+the actual attached buffer width and height to `commit.begin`. The host
+sets the crop and destination before the commit and clears the crop when
+returning to an exact buffer. Input coordinates stay in logical pixels.
+
+Portico Render manages this automatically for cleared canvas frames.
+A `prepare` callback or `no_clear` keeps the exact requested extent.
+On a fractional viewport, Render keeps an axis exact when converting
+logical units to pixels requires rounding. This preserves sampling
+precision on that axis. The other axis can still reuse extra space.
+Frame capture reads only the displayed region.
 
 ### ui frame references
 
@@ -385,7 +440,7 @@ differently:
 | Major (`N.0 → N+1.0`)        | May break                  | May break                  |
 
 Before 1.0 the SONAME carries the **full version string**, such as
-`libportico_ui.so.0.0.137`. A patch update can change descriptor layouts.
+`libportico_ui.so.0.0.138`. A patch update can change descriptor layouts.
 Rebuild consumers and generated bindings against matching headers and
 libraries whenever you upgrade. Use complete, current `portico_ui_desc`,
 `portico_ui_input` and `portico_ui_theme` values. Initialize the descriptor

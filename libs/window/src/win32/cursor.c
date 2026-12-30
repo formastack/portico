@@ -55,7 +55,7 @@ static void release_handle(HCURSOR handle) {
     if (GetCursor() == handle)
         SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     DestroyCursor(handle);
-    portico_window_process_release("HCURSOR");
+    portico_window_process_release(WINDOW_HCURSOR);
 }
 
 static void w32_destroy_cursor(cursor_resource *image) {
@@ -102,7 +102,7 @@ static HCURSOR w32_make_cursor(const portico_window_cursor_image_opts *opts, uin
     }
     DeleteObject(color);
     if (handle)
-        portico_window_process_acquire("HCURSOR");
+        portico_window_process_acquire(WINDOW_HCURSOR);
     return handle;
 }
 
@@ -144,7 +144,7 @@ HCURSOR w32_current_cursor(cursor_selection selected, float scale) {
                 ? (HCURSOR)CopyImage(source, IMAGE_CURSOR, (int)round(w), (int)round(h), 0)
                 : nullptr;
         if (image->resized)
-            portico_window_process_acquire("HCURSOR");
+            portico_window_process_acquire(WINDOW_HCURSOR);
     }
     return image->resized ? image->resized : source;
 }

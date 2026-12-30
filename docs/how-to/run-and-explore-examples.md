@@ -16,7 +16,7 @@ For build configuration, the startup handshake, and failure diagnosis, see
 Enable examples via Meson and compile:
 
 ```bash
-meson setup build -Dexamples=true -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)"
+meson setup build -Drender=enabled -Dexamples=true -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)"
 meson compile -C build
 ```
 
@@ -58,6 +58,6 @@ Renders Portico's built-in `Dark` and `Light` themes with zero per-widget style 
 
 | Binary | Libraries | What it teaches |
 | :--- | :--- | :--- |
-| `build/examples/getting_started/hello_app` | `app`, `ui`, `window` | Minimal windowed GUI app with an interactive click counter following the system theme. |
-| `build/examples/getting_started/canvas_window` | `window`, `gfx` | Native window drawing 2D vector geometry without linking `ui`. |
-| `build/examples/getting_started/shader_window` | `window`, `gfx` | A full-screen fragment shader in a real window: a **caller-owned** graphics pipeline whose target format comes from `optics_gfx_frame_get_target_info`. Edit the shader, rebuild, rerun (ADR-0200). |
+| `build/examples/getting_started/hello_app` | `app`, `ui`, `render`, `window`, `gfx`, `text` | Minimal windowed GUI app with an interactive click counter following the system theme. |
+| `build/examples/getting_started/canvas_window` | `render`, `window`, `gfx` | Native window drawing 2D vector geometry without linking `ui`. |
+| `build/examples/getting_started/shader_window` | `render`, `window`, `gfx` | A full-screen fragment shader in a real window: a **caller-owned** graphics pipeline whose target format comes from `optics_gfx_frame_get_target_info`. Edit the shader, rebuild, rerun (ADR-0200). |

@@ -15,7 +15,7 @@
 
 static void test_android_tree(void) {
     android_accessibility_tree tree = {.scale = 2.5f, .click = true, .focus = true};
-    const optics_gfx_rect b = {-1.5f, 0.25f, 12, 8};
+    const portico_window_rect b = {-1.5f, 0.25f, 12, 8};
     const uint64_t key = UINT64_C(0xabcd000000000002);
     portico_window_semantics s = {.role = PORTICO_WINDOW_ROLE_BUTTON,
                                   .name = "Run \xf0\x9f\x9a\x80",
@@ -48,7 +48,7 @@ static void test_android_tree(void) {
     s = (portico_window_semantics){.role = PORTICO_WINDOW_ROLE_SLIDER, .value = "50%"};
     android_accessibility_visit(&s, b, 5, 1, &tree);
     OT_EXPECT(tree.size == before + 2 * sizeof node + 3);
-    android_accessibility_visit(&s, (optics_gfx_rect){.x = NAN, .w = 1, .h = 1}, 6, 1, &tree);
+    android_accessibility_visit(&s, (portico_window_rect){.x = NAN, .w = 1, .h = 1}, 6, 1, &tree);
     OT_EXPECT(!android_accessibility_allows(&tree, 6, ANDROID_A11Y_FOCUS));
 
     char label[PORTICO_WINDOW_A11Y__NODE_NAME_MAX + 4];

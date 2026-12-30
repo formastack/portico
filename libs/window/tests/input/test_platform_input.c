@@ -37,6 +37,9 @@ static portico_window_event_disposition rewrite_input(portico_window_event *ev, 
     case PORTICO_WINDOW_EVENT_SCROLL:
         ev->scroll = (portico_window_event_scroll){.dx = 2, .dy = -4, .continuous = true};
         break;
+    case PORTICO_WINDOW_EVENT_TEXT_COMMIT:
+        OT_EXPECT(ev->text.len == 1 && ev->text.utf8[ev->text.len] == '\0');
+        break;
     case PORTICO_WINDOW_EVENT_KEY:
         OT_EXPECT(ev->keyboard.mods == PORTICO_WINDOW_MOD_SHIFT);
         ev->keyboard.key = 'b';
@@ -52,7 +55,7 @@ static portico_window_event_disposition rewrite_input(portico_window_event *ev, 
 static void test_native_input(void) {
     portico_window_accum acc = {};
     portico_window_input in = {};
-    const optics_gfx_point size = {800, 600};
+    const portico_window_point size = {800, 600};
     double x = 0, y = 0;
     unsigned events = 0;
     portico_window__event_seam_configure(rewrite_input, &events);
@@ -64,7 +67,8 @@ static void test_native_input(void) {
     portico_window_emit_scroll(&acc, 0, 1, false);
     portico_window_emit_modifiers(&acc, PORTICO_WINDOW_MOD_SHIFT);
     portico_window_emit_key(&acc, 'a', true, false);
-    portico_window_emit_text(&acc, "A", 1);
+    portico_window_emit_text_cp(&acc, 0xd800);
+    portico_window_emit_text_cp(&acc, 'A');
     portico_window_emit_preedit(
         &acc, (portico_window_event_preedit){.utf8 = "ime", .cursor = 5, .sel_lo = 1, .sel_hi = 7});
     portico_window__event_seam_clear();
@@ -215,7 +219,7 @@ static void test_android_focus_loss(void) {
     android_discard_input(&acc); /* focus lost */
     android_discard_input(&acc); /* pause before the next frame */
     portico_window_input in;
-    portico_window_input_drain(&acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&acc, &in, (portico_window_point){}, 0);
     OT_EXPECT(!in.mods && !in.key_count && !in.text_utf8[0]);
     OT_EXPECT(!portico_window_input_key_down(&in, 'v') && !in.preedit_utf8[0]);
     OT_EXPECT(!in.preedit_cursor && !in.scroll_pixels_x && !in.scroll_pixels_y);
@@ -226,12 +230,12 @@ static void test_android_focus_loss(void) {
     OT_EXPECT(!portico_window_input_discrete(&acc));
 
     portico_window_emit_button(&acc, down);
-    portico_window_input_drain(&acc, &in, (optics_gfx_point){100, 100}, 0);
+    portico_window_input_drain(&acc, &in, (portico_window_point){100, 100}, 0);
     OT_EXPECT(android_input_gesture(&in));
 }
 
 static void test_android_gesture(void) {
-    const optics_gfx_point size = {200, 100};
+    const portico_window_point size = {200, 100};
     portico_window_accum acc = {};
     portico_window_input in;
     portico_window_emit_key(&acc, 'v', true, false);
@@ -295,19 +299,19 @@ static void test_android_ime(void) {
     in.text_utf8[0] = 'a';
     OT_EXPECT(!android_ime_apply(edit, &acc, &in, 77));
     OT_EXPECT(edit->consumed == 0 && in.text_utf8[0] == 'a');
-    portico_window_input_drain(&acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&acc, &in, (portico_window_point){}, 0);
     OT_EXPECT(!android_ime_apply(edit, &acc, &in, 77));
     OT_EXPECT(strlen(in.text_utf8) == prefix && in.ime_delete_before == 4 &&
               in.ime_delete_after == 3);
     OT_EXPECT(in.ime_field_id == 77 && !in.ime_selection && !in.preedit_utf8[0]);
-    portico_window_input_drain(&acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&acc, &in, (portico_window_point){}, 0);
     OT_EXPECT(android_ime_apply(edit, &acc, &in, 77));
     OT_EXPECT_STR_EQ(in.text_utf8, suffix);
     OT_EXPECT_STR_EQ(in.preedit_utf8, composition);
     OT_EXPECT(in.preedit_cursor == 3 && in.preedit_sel_hi == 6);
     OT_EXPECT(in.ime_delete_before == 0 && in.ime_delete_after == 0);
     OT_EXPECT(in.ime_selection && in.ime_cursor == 42 && in.ime_anchor == 41);
-    portico_window_input_drain(&acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&acc, &in, (portico_window_point){}, 0);
     OT_EXPECT_STR_EQ(in.preedit_utf8, composition);
     *edit = (android_ime_edit){.key = PORTICO_WINDOW_KEY_RETURN};
     edit->bytes[0] = edit->bytes[1] = '\0';
@@ -448,7 +452,7 @@ int main(void) {
     {
         portico_window_accum acc = {};
         portico_window_input in = {};
-        const optics_gfx_point disp = {392.0f, 872.0f};
+        const portico_window_point disp = {392.0f, 872.0f};
         portico_window_emit_button_with_kind(&acc,
                                              (portico_window_event_button){
                                                  .x = 120.0f,

@@ -1,3 +1,4 @@
+#include <portico/render.h>
 /* Tap the overlapping screens in the top left or press R to rotate.
  * Touch elsewhere to move the light. */
 #include <optics/gfx/canvas.h>
@@ -111,7 +112,7 @@ static void record(optics_gfx_encoder *enc, float scale, void *user) {
 #ifdef PORTICO_HAVE_APP
     const bool side_by_side = w > h && w >= 500.0f;
     const float cx = w * (side_by_side ? 0.32f : 0.50f);
-    optics_gfx_rect safe = {0, 0, w, h};
+    portico_window_rect safe = {0, 0, w, h};
     (void)portico_window_android_content_rect(&safe);
     const float cy = side_by_side ? h * 0.50f : safe.y + fmaxf(42, (safe.h - 156) * 0.5f);
     const float radius = side_by_side ? fminf(w * 0.17f, h * 0.29f)
@@ -181,7 +182,7 @@ static void record(optics_gfx_encoder *enc, float scale, void *user) {
 #ifdef PORTICO_HAVE_APP
 static void build(portico_ui *ui, const portico_ui_input *in, void *user) {
     demo *scene = user;
-    optics_gfx_rect safe = {0, 0, in->display_size.x, in->display_size.y};
+    portico_window_rect safe = {0, 0, in->display_size.x, in->display_size.y};
     (void)portico_window_android_content_rect(&safe);
     const bool compact = safe.h < 166;
     const bool wide = in->display_size.x > in->display_size.y && in->display_size.x >= 500.0f;
@@ -253,7 +254,7 @@ void android_main(struct android_app *app) {
         .user = &scene,
     });
 #else
-    const int result = portico_window_run(&(portico_window_opts){
+    const int result = portico_render_run(&(portico_render_opts){
         .on_event = event,
         .record = record,
         .user = &scene,

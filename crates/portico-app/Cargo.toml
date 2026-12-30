@@ -1,7 +1,7 @@
 [package]
-workspace = "../.."
+workspace = ".."
 name = "portico-app"
-description = "Safe Rust bindings to app: the application shell that runs a UI in a native window"
+description = "Application shell connecting Portico UI to the Optics render adapter"
 publish = false
 links = "portico_app_rs"
 version.workspace = true
@@ -11,6 +11,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+portico-render-sys.workspace = true
 portico-app-sys = { workspace = true }
 portico-window = { workspace = true }
 portico-ui = { workspace = true }
@@ -26,4 +27,11 @@ name = "hello"
 # Force a static link of the Portico and Optics archives; the default links the shared
 # objects. OPTICS_STATIC /
 # OPTICS_DYNAMIC in the environment override it.
-static = ["portico-app-sys/static", "portico-window/static", "portico-ui/static", "optics-gfx/static"]
+static = ["portico-render-sys/static", "portico-app-sys/static", "portico-window/static", "portico-ui/static", "optics-gfx/static"]
+
+[target.'cfg(target_os = "android")'.dev-dependencies]
+portico-android = { path = "../portico-android", version = "0.0.138" }
+
+[[example]]
+name = "portico_mobile"
+crate-type = ["cdylib"]

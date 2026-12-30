@@ -1,7 +1,18 @@
 //! Smoke tests for the `app` binding that do not require a window:
-//! Config construction and validation.
+//! Config construction, validation and controls outside an active session.
 
 #![deny(rust_2018_idioms)]
+
+// Keep this in a process without headless sessions. A worker may post to
+// another thread's session when it is the only one in the process.
+#[test]
+fn runtime_controls_outside_active_loop_are_safe() {
+    use portico_app::Application;
+
+    assert_eq!(Application::geometry(), None);
+    assert!(!Application::post(|| {}));
+    Application::request_frame();
+}
 
 #[test]
 fn config_new_succeeds_with_valid_title() {

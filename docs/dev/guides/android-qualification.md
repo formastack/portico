@@ -1,8 +1,11 @@
 # Qualify an Android build on a device
 
 Use the [Android example](../../how-to/run-on-android.md) to investigate a
-single failure. Use the checks below to exercise a candidate across both projects and their five
-libraries, both Activities and both build profiles. The platform remains
+single failure. The complete SDK includes two Optics and six Portico
+libraries. Test both Activities in both build profiles. The native suite
+checks runtime versions against headers, event delivery, the audio API
+and queue, and controller state with a simulated provider. It takes
+physical devices to verify audible output and controller hotplug. The platform remains
 [experimental](../cross-platform.md#android).
 
 ## Choose a check
@@ -22,7 +25,7 @@ run the focused Linux checks before the full
 
 ```sh
 meson test -C build --print-errorlogs android_tooling test_android_services \
-    test_android_recovery test_platform_input test_textedit
+    test_android_loop test_android_recovery test_platform_input test_textedit
 python3 -B -m unittest discover -s tools/android
 python3 -B tests/project/test_android_ci.py
 meson test -C ../optics/build --print-errorlogs wsi vulkan_selection
@@ -34,9 +37,18 @@ Meson or the SDK. The workflow test requires PyYAML. No host test sends
 ADB input. The service tests drive the real C callbacks and wake queue
 through a private JNI substitute. They cover invalidated editor sessions,
 password context, failed Java calls, disabled actions, clipboard reads and
-queue limits. Android instrumentation exercises the compiled Java bridge.
+queue limits. The [loop test](../../../libs/window/tests/android/test_android_loop.c)
+uses scripted NDK commands and a deterministic display clock to check
+pause, resume, cancellation, saved bytes, geometry changes and teardown
+against the Android dispatcher. Android instrumentation exercises the
+compiled Java bridge.
 
-The hosted job checks the native test plans in both repositories. It also links a consumer against the staged SDK, inspects the
+The hosted job checks the native test plans in both repositories and
+cross-compiles the Rust tests for both SDK profiles, including the
+NativeActivity snapshot tests. It packages [two Rust applications](../../how-to/run-on-android.md#verify-two-rust-applications-with-one-java-host)
+with the same AAR and checks their distinct identities, native libraries
+and Vulkan requirements. It links a consumer
+against the staged SDK, inspects the
 installed Java sources and shrinker rules, and checks the packaged
 manifest, JNI signatures, instrumentation, Vulkan layer exports, ELF
 dependencies and ZIP contents. It resolves each delivered library's strong
@@ -45,6 +57,19 @@ checks 16 KiB ELF alignment, the writable data after RELRO and the actual
 ZIP payload offsets. With the NDK configured, a negative test builds an
 API 33 library with API 34 imports. Runtime loading, weak symbol guards and
 real 16 KiB execution still require a device.
+
+## Check native libraries without installing a package
+
+Follow the [native test procedure](../../how-to/run-on-android.md#run-native-tests-on-a-device)
+on an ADB-authorized arm64 device. Use separate report paths for the
+platform and paired profiles. Check the model, API level and page size,
+the successful C cases, library hashes and optional Rust counts. The
+platform cases recur in the paired run. Keep the two reports separate.
+
+This check leaves the foreground app alone. It covers native execution
+and silent AAudio playback. Activity lifecycle, IME, accessibility,
+package loading and display timing still need the complete procedure.
+The release verifier only accepts complete qualification evidence.
 
 ## Run the complete device procedure
 
@@ -101,7 +126,7 @@ invocation. A previous report cannot satisfy a failed retry.
 - Compare `source.commit` (Optics), `source.portico_commit` (Portico) and
   `source.dirty` first. Keep results for different
   revisions separate. Archive the candidate artifacts alongside the report.
-- Check `native.passed` against both Android test plans. Match the five
+- Check `native.passed` against both Android test plans. Match the eight
   hashes in `native.libraries` to the installed SDK. Meson removes build
   search paths during installation, which can change library digests.
 - Read each entry in `runs` for the APK digest, model, API, page size,

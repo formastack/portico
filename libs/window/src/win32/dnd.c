@@ -63,7 +63,7 @@ static HRESULT STDMETHODCALLTYPE dt_Drop(IDropTarget *This, IDataObject *pDataOb
     POINT p = {pt.x, pt.y};
     ScreenToClient(impl->pl->hwnd, &p);
     float scale = (impl->pl->scale > 0.0f) ? impl->pl->scale : 1.0f;
-    optics_gfx_point drop_pos = {(float)p.x / scale, (float)p.y / scale};
+    portico_window_point drop_pos = {(float)p.x / scale, (float)p.y / scale};
 
     FORMATETC fmt_text = {CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     STGMEDIUM med = {};
@@ -327,7 +327,7 @@ static IDataObjectVtbl g_data_object_vtbl = {
 
 PORTICO_WINDOW_API int portico_window_dnd_start(const portico_window_dnd_source *source) {
     w32_platform *pl = w32_active_platform();
-    if (!pl || !pl->hwnd || !source)
+    if (!pl || !pl->hwnd || !pl->ole_initialized || !source)
         return -1;
 
     pl->drag_source = *source;

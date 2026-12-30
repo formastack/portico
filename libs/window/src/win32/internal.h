@@ -28,8 +28,8 @@
 #include "a11y/a11y_prefs_internal.h"
 #include "fd_observe.h"
 #include "frame/display_pacer.h"
-#include "frame/frame_capture.h"
-#include "frame/frame_mailbox.h"
+
+#include "frame/output.h"
 #include "input/cursor_internal.h"
 #include "input/platform_input.h"
 #include "input/platform_keymap.h"
@@ -45,8 +45,6 @@
 #include <portico/window/dnd.h>
 #include <portico/window/state.h>
 #include <portico/window/theme.h>
-
-#include <optics/gfx.h>
 
 /* clang-format off */
 /* windows.h MUST precede imm.h, ole2.h, and shellapi.h:
@@ -80,12 +78,6 @@ void portico_window_theme_win32__notify_setting_change(void);
  * forward declaration keeps the WndProc's call site self-describing. */
 void portico_window_a11y_prefs_win32__notify_setting_change(void);
 
-/* Backend-reserved thread/window messages (WM_APP band). WM_WINDOW_WAKEUP is
- * the wakeup-seam kick (PostThreadMessage; hwnd == NULL). WM_WINDOW_PASTE_DELIVER
- * carries an asynchronous clipboard payload (PostMessage to the window). */
-#define WM_WINDOW_WAKEUP (WM_APP + 0x100)
-#define WM_WINDOW_PASTE_DELIVER (WM_APP + 0x101)
-
 #define PORTICO_WINDOW_WNDCLASS_NAME L"portico_window_window"
 
 /* ------------------------------------------------------------------ */
@@ -95,13 +87,15 @@ void portico_window_a11y_prefs_win32__notify_setting_change(void);
 typedef struct w32_platform {
     HINSTANCE hinstance;
     HWND hwnd;
-    DWORD loop_thread_id; /* for the wakeup-seam kick (PostThreadMessage) */
+    HANDLE wake_event;
+    bool ole_initialized;
+    bool drop_registered;
 
     int width, height; /* client size in *logical* pixels              */
     int min_w, min_h;  /* size hints (logical); 0 = unset              */
     int max_w, max_h;
-    float scale;         /* device pixels per logical pixel (dpi / 96) */
-    float pending_scale; /* from WM_DPICHANGED, applied next frame     */
+    float scale;                        /* device pixels per logical pixel (dpi / 96) */
+    uint32_t pixel_width, pixel_height; /* exact extent matching the logical size */
 
     bool running;
     bool resized;                     /* size or scale changed -> resize swapchain */
@@ -118,8 +112,9 @@ typedef struct w32_platform {
     const portico_window_ui_host *ui; /* live UI host; null before start / after teardown */
     portico_window_ui_frame ui_frame; /* report of the most recent UI frame */
 
-    bool cursor_inside;  /* pointer currently over the client area */
-    bool tracking_leave; /* TrackMouseEvent(TME_LEAVE) armed       */
+    bool cursor_inside;        /* pointer currently over the client area */
+    bool tracking_leave;       /* TrackMouseEvent(TME_LEAVE) armed       */
+    unsigned captured_buttons; /* native mouse chord before host interception */
 
     /* Fullscreen: style/placement saved on entry, restored on exit. */
     bool fullscreen;
@@ -138,7 +133,7 @@ typedef struct w32_platform {
     bool drag_active;
 
     /* Decoupled Presentation Engine (ADR-0124) */
-    portico_window_frame_mailbox mailbox;
+    _Atomic(portico_window_result) presenter_result;
     HANDLE present_thread;
     HANDLE present_event;
     _Atomic(bool) presenter_running;
@@ -155,19 +150,19 @@ typedef struct w32_drop_target_impl {
 
 typedef struct w32_present_context {
     w32_platform *pl;
-    optics_gfx_surface *surface;
-    optics_gfx_canvas *canvas;
     const portico_window_opts *cfg;
 } w32_present_context;
 
 w32_platform *w32_active_platform(void);
 int64_t w32_query_refresh_ns(HWND hwnd);
+void w32_sync_client(w32_platform *pl, HWND hwnd);
 LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 void w32_ime_update_position(w32_platform *pl);
 void w32_cursor_begin(void);
 HCURSOR w32_current_cursor(cursor_selection selected, float scale);
 void w32_apply_cursor(cursor_selection selected);
 w32_drop_target_impl w32_drop_target(w32_platform *pl);
+void w32_wakeup_kick(void *user);
 DWORD WINAPI win32_presenter_thread_main(LPVOID arg);
 
 #endif /* PORTICO_WINDOW_WIN32_INTERNAL_H */

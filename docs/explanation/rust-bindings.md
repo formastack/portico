@@ -1,45 +1,74 @@
-# Rust Bindings
+# Rust bindings
 
-Portico owns a [Cargo workspace](../../Cargo.toml) and lockfile. Its Rust
-bindings depend on the adjacent Optics workspace. The C libraries build
-directly through Meson. A C-only consumer does not need Cargo.
+The [platform workspace](../../Cargo.toml) builds on its own. The
+[graphics workspace](../../crates/Cargo.toml) adds the Optics adapter,
+UI and application bindings. Cargo resolves path dependencies before
+selecting feature flags, so the workspaces keep separate lockfiles. C
+clients use Meson directly.
 
-## Direct Orthogonal Crates
+## Choose a crate
 
 Choose the layer that owns your entry point. A desktop application can
 depend on `portico-app` alone, an existing renderer can embed `portico-ui`,
 and code resolving storage paths can use `portico-platform` without loading
 graphics or starting an event loop.
 
+For a renderer you control, implement [`portico_window::Handler`](../../crates/portico-window/src/runner.rs)
+and call `Window::run`. Use `attach` and `detach` to manage resources
+associated with each native surface. `Handler::lifecycle` receives pause
+and resume notifications. The [Android platform example](../../crates/portico-android/examples/platform_probe.rs)
+uses those notifications to close and reopen its audio and controller
+services. With `AppBuilder::on_event`, decode the same transitions with
+`window::event::lifecycle`. The [Android entry point](../how-to/run-on-android.md#start-a-rust-application)
+provides private directories and an optional borrowed Activity for transient
+state and controller input.
+
+### Event callbacks
+
+`Handler::event`, `AppBuilder::on_event` and `HeadlessAppBuilder::on_event`
+borrow a read-only `portico_window::Event`. Use the
+[event accessors](../../crates/portico-window/src/event.rs) and return
+`false` to consume a droppable event. The C ABI permits raw payload
+rewrites under its lifetime and union rules. If a native control operation
+synchronously dispatches another event during a Rust callback, the nested
+event passes through without borrowing the active callback again.
+
 ### Crate & Subsystem Mapping
 
 | Crate | Responsibility | Re-exports | Native library |
 | --- | --- | --- | --- |
 | `portico-window` | Events, native window controls, input, pacing and host services | `sys` | `libportico_window` |
+| `portico-audio` | Queued PCM playback | `sys` | `libportico_audio` |
+| `portico-gamepad` | Controller state and connection changes | `sys` | `libportico_gamepad` |
+| `portico-render-sys` | Raw Optics presenter and readback bindings | Window and Optics types | `libportico_render` |
 | `portico-ui` | Layout, widgets, semantics, immutable snapshots and motion | `gfx`, `sys` | `libportico_ui` |
 | `portico-app` | Bind UI frames to the window host | `gfx`, `ui`, `window`, `sys` | `libportico_app` |
 | `portico-platform` | Application directories | None | Pure Rust |
-| `portico-android` | Android entry point and host integration | `app`, `AppDirs` on Android | NativeActivity glue |
+| `portico-android` | Android entry point and host integration | `window`, `AppDirs` on Android | NativeActivity glue |
 
-## Workspace Structure
+## How the bindings share native types
 
-Each Portico C library has a raw `-sys` crate and a safe Rust wrapper.
+Each native library has a raw `-sys` crate. Use `portico-app` for the safe
+application and offscreen rendering interface. The standalone render
+adapter currently exposes only raw bindings through `portico-render-sys`.
 Bindgen reads the public headers and the raw bindings re-export upstream
 opaque types. Sharing `optics-gfx-sys` prevents a device pointer in a
 Portico callback from acquiring a separate Rust type. Use the wrapper's
 `sys` export only where the caller can enforce the native lifetime and
 threading requirements.
 
-The `optics-build` helper discovers the exact pkg-config packages, stages
-Windows DLLs and passes library paths to dependents. Each project selects
+Platform bindings use `portico-build`. The graphics bindings use
+`optics-build` to discover the matching pkg-config packages, stage
+Windows DLLs and pass library paths to dependents. Each project selects
 its own source tree, Meson build or SDK prefix. A single
 [link mode](../how-to/choose-a-static-or-shared-link.md) keeps all crates
 on the same native graphics runtime.
 
-## Development Linking & Testing
+## Verify each workspace
 
 Follow the [Rust setup](../how-to/use-portico-from-rust.md), then run these
-commands from the Portico repository.
+commands from the Portico repository. The platform checks work with a
+single Portico checkout.
 
 ```sh
 cargo test --locked --workspace
@@ -48,5 +77,15 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-The static suite requires both projects' archives. Android cross-compilation
-and on-device behaviour need [separate checks](../how-to/run-on-android.md).
+The graphics workspace requires a sibling Optics checkout. For static
+linking it needs native archives from both projects.
+
+```sh
+cargo test --manifest-path crates/Cargo.toml --workspace --locked
+cargo test --manifest-path crates/Cargo.toml --workspace --locked --features static
+cargo clippy --manifest-path crates/Cargo.toml --workspace --locked --all-targets -- -D warnings
+cargo fmt --manifest-path crates/Cargo.toml --all --check
+```
+
+Android cross-compilation and on-device behaviour need
+[separate checks](../how-to/run-on-android.md).

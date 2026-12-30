@@ -1,7 +1,7 @@
 [package]
-workspace = "../.."
+workspace = ".."
 name = "portico-ui"
-description = "Safe idiomatic Rust bindings to ui, the Portico immediate-mode UI toolkit"
+description = "Portico immediate-mode widgets and layout using Optics graphics and text"
 publish = false
 links = "portico_ui_rs"
 version.workspace = true

@@ -2,6 +2,8 @@
 -keep class org.portico.window.PorticoActivity {
     org.portico.window.PorticoEditor porticoEditor;
     org.portico.window.PorticoAccessibility porticoAccessibility;
+    native static void nativeBack(long);
+    void updateBack(long);
 }
 -keep class org.portico.window.PorticoEditor { *; }
 -keep class org.portico.window.PorticoAccessibility { *; }

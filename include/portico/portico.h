@@ -1,9 +1,17 @@
-/* Expose just the Optics components required by this Portico build.
- * portico.pc advertises the components present in this SDK. */
+/* A cross-platform framework for native applications.
+ * portico.pc selects the installed services and optional graphics packages. */
 #ifndef PORTICO_H
 #define PORTICO_H
 
-#include <optics/gfx.h>
+#ifdef PORTICO_HAVE_AUDIO
+#include <portico/audio.h>
+#endif
+#ifdef PORTICO_HAVE_GAMEPAD
+#include <portico/gamepad.h>
+#endif
+#ifdef PORTICO_HAVE_RENDER
+#include <portico/render.h>
+#endif
 #include <portico/window.h>
 
 #define PORTICO_VERSION_MAJOR PORTICO_WINDOW_VERSION_MAJOR

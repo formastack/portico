@@ -1,7 +1,7 @@
 //! Raw FFI bindings to `libportico_app`.
 //!
 //! Generated at build time by bindgen from `<portico/app.h>`. The gfx,
-//! window and ui types its API speaks are re-exported from their own -sys
+//! render, window and ui types its API speaks are re-exported from their own -sys
 //! crates, not duplicated. This crate is `unsafe` by nature; prefer the safe
 //! `portico-app` wrapper crate for application code.
 #![allow(non_upper_case_globals)]

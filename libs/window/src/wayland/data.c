@@ -225,7 +225,7 @@ static void *paste_reader_main(void *arg) {
     wp_paste_job *job = arg;
     size_t len = 0;
     char *text = read_offer_fd(job->fd, (int)job->timeout_ms, &len);
-    portico_window_fd_close_record(job->fd, "fd_pipe_read");
+    portico_window_fd_close_record(job->fd, WINDOW_FD_PIPE_READ);
     if (text && job->strip_crlf) {
         /* uri-list payloads are CRLF-terminated; the terminator is not
          * part of the dropped text. */
@@ -280,7 +280,7 @@ static void ddev_enter(void *d, struct wl_data_device *dev, uint32_t s, struct w
     (void)su;
     wp_platform *pl = d;
     pl->dnd_inside = true;
-    pl->dnd_pos = (optics_gfx_point){wl_fixed_to_double(x), wl_fixed_to_double(y)};
+    pl->dnd_pos = (portico_window_point){wl_fixed_to_double(x), wl_fixed_to_double(y)};
     (void)wp_emit_dnd(pl, pl->dnd_pos.x, pl->dnd_pos.y, true);
     if (pl->dnd_offer != o) {
         if (pl->dnd_offer)
@@ -320,7 +320,7 @@ static void ddev_motion(void *d, struct wl_data_device *dev, uint32_t t, wl_fixe
     (void)dev;
     (void)t;
     wp_platform *pl = d;
-    pl->dnd_pos = (optics_gfx_point){wl_fixed_to_double(x), wl_fixed_to_double(y)};
+    pl->dnd_pos = (portico_window_point){wl_fixed_to_double(x), wl_fixed_to_double(y)};
     (void)wp_emit_dnd(pl, pl->dnd_pos.x, pl->dnd_pos.y, true);
 }
 static void ddev_drop(void *d, struct wl_data_device *dev) {
@@ -335,15 +335,15 @@ static void ddev_drop(void *d, struct wl_data_device *dev) {
         if (mime && pl->ui && !pl->dnd_job_offer) {
             int fds[2];
             if (pipe(fds) == 0) {
-                portico_window_fd_open_record(fds[1], "fd_pipe_write");
-                portico_window_fd_open_record(fds[0], "fd_pipe_read");
+                portico_window_fd_open_record(fds[1], WINDOW_FD_PIPE_WRITE);
+                portico_window_fd_open_record(fds[0], WINDOW_FD_PIPE_READ);
                 wl_data_offer_receive(pl->dnd_offer, mime, fds[1]);
-                portico_window_fd_close_record(fds[1], "fd_pipe_write");
+                portico_window_fd_close_record(fds[1], WINDOW_FD_PIPE_WRITE);
                 wl_display_flush(pl->display);
                 started = start_offer_read(pl, fds[0], pl->dnd_offer, WP_DND_READ_TIMEOUT_MS,
                                            true /* uri-list CRLF strip */);
                 if (!started)
-                    portico_window_fd_close_record(fds[0], "fd_pipe_read");
+                    portico_window_fd_close_record(fds[0], WINDOW_FD_PIPE_READ);
                 else
                     pl->dnd_job_offer = pl->dnd_offer;
             }
@@ -373,7 +373,7 @@ static void dsource_send(void *data, struct wl_data_source *src, const char *mim
     (void)src;
     /* The compositor hands the destination's pipe write end to us; it is
      * ours to close on every path (adopted here, released by the wrapper). */
-    portico_window_fd_open_record(fd, "fd_selection_write");
+    portico_window_fd_open_record(fd, WINDOW_FD_SELECTION_WRITE);
     const char *p = pl->copy_buf;
     size_t left = pl->copy_len;
 
@@ -394,7 +394,7 @@ static void dsource_send(void *data, struct wl_data_source *src, const char *mim
         p += w;
         left -= (size_t)w;
     }
-    portico_window_fd_close_record(fd, "fd_selection_write");
+    portico_window_fd_close_record(fd, WINDOW_FD_SELECTION_WRITE);
 }
 static void dsource_cancelled(void *data, struct wl_data_source *src) {
     wp_platform *pl = data;
@@ -455,7 +455,7 @@ static void drag_source_cleanup(wp_platform *pl) {
 static void drag_source_send(void *data, struct wl_data_source *src, const char *mime, int32_t fd) {
     wp_platform *pl = data;
     (void)src;
-    portico_window_fd_open_record(fd, "fd_drag_write");
+    portico_window_fd_open_record(fd, WINDOW_FD_DRAG_WRITE);
     /* A host callback that owns the fd still goes through the wrapper so the
      * row balances; ownership of the descriptor itself is unchanged. */
     if (pl->drag_info.callbacks.provide_data) {
@@ -469,7 +469,7 @@ static void drag_source_send(void *data, struct wl_data_source *src, const char 
             if (n > 0 && (size_t)n < sizeof(uri)) {
                 ssize_t w = write(fd, uri, (size_t)n);
                 (void)w;
-                portico_window_fd_close_record(fd, "fd_drag_write");
+                portico_window_fd_close_record(fd, WINDOW_FD_DRAG_WRITE);
                 return;
             }
         }
@@ -480,9 +480,9 @@ static void drag_source_send(void *data, struct wl_data_source *src, const char 
             p += w;
             left -= (size_t)w;
         }
-        portico_window_fd_close_record(fd, "fd_drag_write");
+        portico_window_fd_close_record(fd, WINDOW_FD_DRAG_WRITE);
     } else {
-        portico_window_fd_close_record(fd, "fd_drag_write");
+        portico_window_fd_close_record(fd, WINDOW_FD_DRAG_WRITE);
     }
 }
 
@@ -675,6 +675,7 @@ static void psource_send(void *data, struct zwp_primary_selection_source_v1 *src
     wp_platform *pl = data;
     (void)src;
     (void)mime;
+    portico_window_fd_open_record(fd, WINDOW_FD_PRIMARY_WRITE);
     const char *p = pl->copy_buf;
     size_t left = pl->copy_len;
     while (left) {
@@ -684,7 +685,7 @@ static void psource_send(void *data, struct zwp_primary_selection_source_v1 *src
         p += w;
         left -= (size_t)w;
     }
-    portico_window_fd_close_record(fd, "fd_primary_write");
+    portico_window_fd_close_record(fd, WINDOW_FD_PRIMARY_WRITE);
 }
 static void psource_cancelled(void *data, struct zwp_primary_selection_source_v1 *src) {
     wp_platform *pl = data;
@@ -723,14 +724,14 @@ void wp_primsel_paste(wp_platform *pl) {
                         m->text_plain && !m->text_utf8)
                            ? "text/plain"
                            : "text/plain;charset=utf-8";
-    portico_window_fd_open_record(fds[1], "fd_pipe_write");
-    portico_window_fd_open_record(fds[0], "fd_pipe_read");
+    portico_window_fd_open_record(fds[1], WINDOW_FD_PIPE_WRITE);
+    portico_window_fd_open_record(fds[0], WINDOW_FD_PIPE_READ);
     zwp_primary_selection_offer_v1_receive(pl->primsel_offer, mime, fds[1]);
-    portico_window_fd_close_record(fds[1], "fd_pipe_write");
+    portico_window_fd_close_record(fds[1], WINDOW_FD_PIPE_WRITE);
     wl_display_flush(pl->display);
 
     if (!start_offer_read(pl, fds[0], nullptr, WP_PASTE_TIMEOUT_MS, false))
-        portico_window_fd_close_record(fds[0], "fd_pipe_read");
+        portico_window_fd_close_record(fds[0], WINDOW_FD_PIPE_READ);
 }
 
 /* portico_ui_clipboard.set_text — advertise `utf8` as the system selection, and
@@ -801,14 +802,14 @@ void wp_clip_request_text(void *user) {
     const char *mime = offer_pick_mime(m);
     if (!mime)
         mime = "text/plain;charset=utf-8";
-    portico_window_fd_open_record(fds[1], "fd_pipe_write");
-    portico_window_fd_open_record(fds[0], "fd_pipe_read");
+    portico_window_fd_open_record(fds[1], WINDOW_FD_PIPE_WRITE);
+    portico_window_fd_open_record(fds[0], WINDOW_FD_PIPE_READ);
     wl_data_offer_receive(pl->selection_offer, mime, fds[1]);
-    portico_window_fd_close_record(fds[1], "fd_pipe_write");
+    portico_window_fd_close_record(fds[1], WINDOW_FD_PIPE_WRITE);
     wl_display_flush(pl->display);
 
     if (!start_offer_read(pl, fds[0], nullptr, WP_PASTE_TIMEOUT_MS, false))
-        portico_window_fd_close_record(fds[0], "fd_pipe_read");
+        portico_window_fd_close_record(fds[0], WINDOW_FD_PIPE_READ);
 }
 
 int wp_start_drag(const char *text, size_t len, uint32_t actions, void *user) {

@@ -1,0 +1,20 @@
+[package]
+workspace = "../.."
+name = "portico-gamepad"
+description = "Gamepad discovery and state independent of graphics and windowing"
+publish = false
+links = "portico_gamepad_rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+portico-gamepad-sys = { path = "../portico-gamepad-sys", version = "0.0.138" }
+
+[build-dependencies]
+portico-build.workspace = true
+
+[features]
+static = ["portico-gamepad-sys/static"]

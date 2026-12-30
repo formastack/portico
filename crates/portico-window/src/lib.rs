@@ -1,8 +1,9 @@
-//! Safe Rust bindings to **window** — the platform shell of the Portico stack.
+//! Native windows, input events, application lifecycle and frame pacing.
 //!
-//! window owns the native window, the event pump and the frame cadence, and
-//! depends on gfx only. This crate wraps the parts of it an application
-//! calls directly:
+//! Use [`Window::run`] and [`Handler`] to present with your own renderer.
+//! Portico owns the native handles and event loop. The handler borrows
+//! handles for drawing and receives pause and resume notifications
+//! independently of surface attachment. This crate also provides
 //!
 //! - window control ([`window_close`], [`window_maximize`], ...) and
 //!   [`set_cursor`] and [`set_cursor_image`];
@@ -12,14 +13,12 @@
 //! - native file dialogs ([`pick_file`], [`FileDialog`]), capability queries
 //!   and drag-and-drop.
 //!
-//! Running an application with a UI is the `app` crate's job
-//! (`portico_app::Application`); it builds on this one. The raw UI-host seam a
-//! different UI layer would implement is available through [`sys`].
+//! For Portico widgets rendered with Optics, use `portico_app::Application`.
+//! Other UI integrations can use the host interface in [`sys`].
 
 #![deny(rust_2018_idioms)]
 
-/// Raw-bindings escape hatch (see the `gfx` crate's note). Kept `pub`
-/// deliberately as the one documented unsafe escape hatch.
+/// Native C interface for integrations using the low-level ABI.
 pub use portico_window_sys as sys;
 
 mod a11y_prefs;
@@ -34,7 +33,9 @@ pub mod dnd;
 /// `portico_window_event`. Hosts that only inspect events (global shortcuts,
 /// close interception) do not need to touch the tagged union directly.
 pub mod event;
+pub use event::Event;
 mod pacing;
+mod runner;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -45,6 +46,7 @@ pub use control::*;
 pub use cursor::*;
 pub use dialog::*;
 pub use pacing::*;
+pub use runner::*;
 pub use theme::*;
 
 /// Library version string returned by `libportico_window`.

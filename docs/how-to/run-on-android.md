@@ -1,5 +1,10 @@
 # Run Portico on Android
 
+For the platform SDK alone, start with the
+[Rust NativeActivity host](#start-a-rust-application). It runs without
+Optics. The application decides how to respond to pause, resume and
+storage availability.
+
 Use the [NativeActivity example](../../examples/android/main.c) to run
 Canvas alone or the full C stack on an arm64-v8a phone. The example targets
 Android API 36 and requires API 33 or later. Check the
@@ -105,7 +110,7 @@ Canvas. Omit `--require-validation` when the layer is absent.
 Look for `validation=on` and `first present` in the application's log.
 
 ```sh
-adb logcat -d --pid="$(adb shell pidof org.portico.demo)" -v brief Optics:V vulkan:V '*:S'
+adb logcat -d --pid="$(adb shell pidof org.portico.demo)" -v brief Portico:V Optics:V vulkan:V '*:S'
 ```
 
 For release testing, record the device, GPU, OS and driver, check the
@@ -134,19 +139,27 @@ Omit the cycle and duration options for ten cycles per variant and a
 
 ## Run native tests on a device
 
-Build with tests enabled in a separate directory. Select one device using
-`ANDROID_SERIAL` if more than one is connected.
+Select one ADB-authorized arm64 device using `ANDROID_SERIAL` if more
+than one is connected. Each command rebuilds its own SDK, stages it under
+a temporary prefix and links a C23 consumer using the installed pkg-config
+metadata and the NDK. Choose a new report path for each run.
 
 ```sh
-python3 -B tools/android/check_sdk.py build-android --build
-meson test -C build-android/optics-check-sdk --suite android --print-errorlogs
-meson test -C build-android/check-sdk --suite android --print-errorlogs
+python3 -B tools/android/check_sdk.py build-android --platform-only \
+  --device-report build-android/platform-native.json
+python3 -B tools/android/check_sdk.py build-android \
+  --device-report build-android/paired-native.json
 ```
 
-The first command cross-compiles the tests and stages both projects under
-a temporary prefix. It links a C23 consumer using the installed pkg-config
-metadata and the NDK. The other two commands use ADB. To keep the SDK,
-install both build trees into one directory.
+The first command tests window, audio and gamepad without Optics. The
+second includes Optics, render, UI and app. Add `--rust-tests` to either
+command to build and run Rust tests after installing the
+`aarch64-linux-android` Rust target. Reports include the device model,
+API level, page size, installed library hashes, C test names and optional
+Rust test counts. Replace `--device-report FILE` with `--build`
+for a host-only build and SDK check without ADB.
+
+To keep the paired SDK, install both build trees into one directory.
 
 ```sh
 meson install -C build-android/optics-check-sdk --skip-subprojects --destdir "$PWD/build-android/sdk"
@@ -157,9 +170,12 @@ The default prefix under the staging directory is `usr/local`. The private
 font archives are linked into `liboptics_text.so`.
 
 The test runner uses a temporary directory under `/data/local/tmp` per test.
-It stages the executable and Portico and Optics libraries, requires a working GPU,
-treats skipped tests as failures and removes the directory afterwards.
-It does not install an APK. Tests include GPU rendering against the CPU
+It stages the executable and required shared libraries and removes the
+directory afterwards. Every configured C test must pass. The runner
+matches Rust binaries against the selected Cargo test targets and rejects
+empty, skipped or filtered runs. No APK is installed. Both profiles
+check that AAudio drains a queue of silent mono and stereo samples.
+The paired tests require a working GPU and include rendering against the CPU
 reference, compute readback, depth formats, deferred resource destruction,
 glyph atlas retirement, text editing and the headless app driver.
 Standalone executables use the NDK system font iterator. In an
@@ -231,50 +247,118 @@ example, package `libtimer.so` under `src/main/jniLibs/arm64-v8a/` and set
 the value to `timer`. The application owns its launcher, identity, permissions
 and native code. Include only one copy of the Java host.
 
+## Build a standalone APK from source
+
+For a project that builds directly against a sibling Portico checkout,
+the [build helpers](../../tools/android/build.py) also accept application
+resources. Use the same checkout for the native libraries, Rust bindings,
+host AAR and packaging helpers. These Python functions are source build
+tools and may change with the checkout.
+
+1. Call `build_projects(out, sdk, "ui", release=...)` for a static SDK.
+   For a renderer-independent build, use `"platform"` and
+   `platform_only=True`. Examples require an explicit `examples=True`.
+2. `rust_toolchain(build, out / "optics-ui")` returns the NDK tools
+   directory and Cargo environment. Omit the second argument for the
+   platform SDK. Build a cdylib with an explicit SONAME matching the module.
+3. Supply a [NativeApp](../../tools/android/verify.py), the application's
+   manifest, compiled library, [host AAR](../../tools/android/aar.py),
+   optional resource directory and asset files to `package_apk`. The helper
+   compiles the resources, builds the DEX, aligns and verifies the APK.
+   Pass a disposable key path to sign a debug package. Omit it for an
+   unsigned release build. The application chooses its package names and
+   launcher labels. The demo instrumentation stays with the demo.
+
 ## Start a Rust application
 
-Use the [Rust example](../../crates/portico-android/examples/portico_mobile.rs)
-as the entry point of a `cdylib` crate with a dependency on `portico-android`.
-The application receives owned directory paths. Android supplies the private
-files directory for settings and persistent data and a separate cache
-directory for disposable files. The host never substitutes a public path
-when a directory lookup fails.
+Build a Rust `cdylib` with `portico-android`. Register one entry point
+and run the window loop synchronously from it. The glue thread receives
+owned [application directories](application-directories.md) before the
+first surface exists. Keep startup brief and move expensive I/O to a worker.
+
+Use `portico_android::main!(run)` for a function taking just `AppDirs`.
+Use `with_activity` when you also need transient state or controllers.
+The [UI example](../../crates/portico-app/examples/portico_mobile.rs)
+uses this form with `portico-app` and Optics.
 
 ```rust
-use portico_android::{AppDirs, app::{Application, Config, RunError}};
+use portico_android::{Activity, AppDirs};
+use portico_app::{Application, Config, RunError};
 
-portico_android::main!(run);
+portico_android::main!(run, with_activity);
 
-fn run(dirs: AppDirs) -> Result<(), RunError> {
-    let path = dirs.data().join("history.sqlite3");
-    let name = path.display().to_string();
+fn run(dirs: AppDirs, activity: &Activity) -> Result<(), RunError> {
+    let history = dirs.data().join("history.sqlite3");
+    let mut expanded = activity.saved_state() == [1, 1];
     Application::run(Config::new("History")?, |frame, _| {
-        frame.label(&name);
+        if frame.checkbox("Show history location", &mut expanded) {
+            activity.set_saved_state(&[1, u8::from(expanded)])
+                .expect("two-byte Activity snapshot");
+        }
+        if expanded {
+            frame.label(&history.display().to_string());
+        }
     })
 }
 ```
 
-The macro owns the NativeActivity entry point, builds the NDK glue and binds
-the Portico window loop. Register it once. Run the window loop synchronously
-in the entry function. Keep expensive I/O off the glue thread. For an existing
-host that owns NDK glue or saves instance state, use the lower-level binding
-described below instead.
+The first byte selects the application's format version. The second
+records the checkbox. An empty or unrecognized snapshot starts collapsed.
+Update the snapshot when the value changes. The save callback copies
+the latest bytes without invoking application code or accessing storage.
+An empty slice clears it. Portico caps each snapshot at 64 KiB
+(`window::android::MAX_STATE_SIZE`). A larger update returns
+`InvalidInput` and preserves the previous value. A larger restore is
+ignored. Android may omit a save or restore. Keep secrets out of
+snapshots and persist settings and history separately.
 
-With the debug UI example built, install Rust, libclang and the Android Rust
-target. Run the host check from Portico with Optics at `../optics`.
+The [platform example](../../crates/portico-android/examples/platform_probe.rs)
+runs without Optics. Enable the `gamepad` Cargo feature on
+`portico-android`. Call `activity.set_gamepads_enabled(true)` on resume
+and pass `false` on pause. Read one snapshot with `activity.poll_gamepads`.
+The window loop forwards controller input before keyboard and touch
+translation. Losing focus, the input queue or the surface cancels held
+controls and resets axes while preserving live connection IDs.
+Both controller forwarding and snapshot saves use the
+entry point's binding. Calling the low-level `android::bind` yourself
+replaces that binding.
+
+Use `Handler::lifecycle` for a raw window or
+`portico_app::window::event::lifecycle(event)` in an app's
+`on_event` callback. Resume can arrive before the first surface.
+Pause can occur without a detach, and Android can replace a surface
+while the application stays resumed. Reserve graphics start and stop
+callbacks for device resources. Pass `recover_device = true` to
+`main!` only if the application can repeat both graphics callbacks.
+
+### Verify two Rust applications with one Java host
+
+From the Portico root, install Rust, libclang and the Android target.
+The first three commands need only Portico and the Android build tools.
+The last two require the matching Optics checkout at `../optics`.
 
 ```sh
 rustup target add aarch64-linux-android
-python3 -B tools/android/check_rust.py build-android
+python3 -B tools/android/aar.py build-android
+python3 -B tools/android/check_rust.py build-android --platform-only --aar build-android/portico-window.aar
+python3 -B tools/android/build.py build-android
+python3 -B tools/android/check_rust.py build-android --aar build-android/portico-window.aar
 ```
 
-The check compiles and links a Rust library with the same NDK and static
-archives as the UI example. It verifies the entry point, API 33 imports
-and 16 KiB alignment. It prints the path to `libportico_mobile.so`.
-To run the example, package this library in `lib/arm64-v8a/` with
-`org.portico.window.PorticoActivity` and set the Activity's
-`android.app.lib_name` metadata to `portico_mobile`. The C example APK
-continues to load `portico_demo`.
+Both checks link an arm64 library, inspect its NativeActivity entry
+point, resolve API 33 imports and verify 16 KiB alignment. With
+`--aar` they also package the supplied host classes with each Rust
+library and check the final manifest, DEX and native payload. The
+unsigned test packages under `build-android/cargo/` use development
+Rust builds. These commands never install an application.
+
+| Package | Native library | Graphics requirement |
+| --- | --- | --- |
+| `org.portico.platform` | `libplatform_probe.so` | No Vulkan requirement. The probe exercises native services without painting a scene. |
+| `org.portico.mobile` | `libportico_mobile.so` | Optics with Vulkan 1.3 |
+
+Use your own application ID, library name, release configuration and
+signing process when [packaging with Gradle](#reuse-the-android-host-in-gradle).
 
 ## Integrate the C libraries
 
@@ -286,7 +370,7 @@ Portico's event loop, configure both projects with the same cross file.
 python3 -B ../optics/tools/android/cross.py > /tmp/portico-android.ini
 meson setup build-android-gfx ../optics --cross-file /tmp/portico-android.ini -Dtext=false
 meson compile -C build-android-gfx
-meson setup build-android-window --cross-file /tmp/portico-android.ini -Dui=false \
+meson setup build-android-window --cross-file /tmp/portico-android.ini -Drender=enabled -Dui=false \
     -Dpkg_config_path="$PWD/build-android-gfx/meson-uninstalled"
 meson compile -C build-android-window
 ```
@@ -294,7 +378,7 @@ meson compile -C build-android-window
 For the complete shared SDK, use the [two-project build](#run-native-tests-on-a-device).
 Hosts using NDK
 `native_app_glue` bind the looper in `android_main` before `portico_app_run`
-or `portico_window_run`.
+or `portico_render_run` for Optics, or `portico_window_run` for a custom renderer.
 
 ```c
 portico_window_android_bind(&(portico_window_android_opts){.app = app});
@@ -310,8 +394,13 @@ destruction. Run one Portico window at a time per process. The
 [manifest](../../examples/android/AndroidManifest.xml) handles configuration
 changes in a single Activity. To handle process recreation, validate and copy
 `app->savedState` before entering the loop. The optional `save_state` callback
-returns borrowed bytes and their size for the glue to copy. Keep this small,
-versioned and free of secrets. Store durable application data separately.
+returns borrowed bytes and their size for an immediate copy. Portico
+omits null, empty and oversized snapshots. Stay within
+`PORTICO_WINDOW_ANDROID_MAX_STATE_SIZE` and validate the format before
+use. Keep secrets and durable data out of the snapshot.
+If you forward gamepad input through `on_input`, call
+`portico_gamepad_android_cancel` in `on_input_cancel`. Input can stop
+without a pause or a final button release.
 Set `recover_device` only if the host can repeat its complete start and stop
 sequence using application state alone. This permits one device restart
 during a run. Window recreation on a healthy device needs no such opt-in.
@@ -360,11 +449,21 @@ modality so widgets suppress desktop hover and hover tooltips, and
 ([ADR-0230](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0230-touch-modality-scroll-physics-and-android-host-integration.md)).
 `portico_window_a11y_prefs_query()` reads Android `Configuration.fontScale`,
 `Settings.Global.animator_duration_scale`, and
-`Settings.Secure.high_text_contrast_enabled`. Application navigation policy
-(such as API 33+ `OnBackInvokedCallback` Predictive Back interception) belongs
-in the embedder's `PorticoActivity` subclass, waking the Portico loop via
-`portico_window_post_to_main_thread` (`Application::post`).
-Stock NativeActivity omits the Java editor and virtual node provider.
+`Settings.Secure.high_text_contrast_enabled`.
+
+For screens that already handle Escape, opt into
+[Android Back](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)
+with `android:enableOnBackInvokedCallback="true"` on `PorticoActivity`.
+Call `portico_window_android_set_back_as_escape(can_go_back)` or
+`portico_window::android::set_back_as_escape(can_go_back)` from the window
+thread. A committed Back action sends an Escape press and release through
+the event callback and schedules a frame. Portico uses the
+[default dispatcher priority](https://developer.android.com/reference/android/window/OnBackInvokedDispatcher)
+so the keyboard can dismiss first. Pass `false` on the root screen to
+restore system navigation. Repeating the same choice each frame is safe.
+The bridge discards callbacks from earlier registrations after pause or
+focus loss. Stock NativeActivity omits this bridge, the Java editor and
+the virtual node provider.
 See [ADR-0225](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0225-android-native-vulkan.md) and
 [ADR-0230](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0230-touch-modality-scroll-physics-and-android-host-integration.md)
 for the boundaries.

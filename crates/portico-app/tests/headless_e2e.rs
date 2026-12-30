@@ -413,3 +413,50 @@ fn headless_app_delivers_live_region_announcements() {
         ]
     );
 }
+
+#[test]
+fn accepted_posts_run_before_stop_without_another_step() {
+    let calls = Arc::new(AtomicU32::new(0));
+    let app = HeadlessApp::builder(
+        Config::new("drain on shutdown").unwrap().size(160, 120),
+        HeadlessConfig::cpu(),
+    )
+    .on_stop(|_| {
+        assert_eq!(calls.fetch_add(1, Ordering::SeqCst), 1);
+        let rejected = Arc::clone(&calls);
+        assert!(!Application::post(move || {
+            rejected.fetch_add(10, Ordering::SeqCst);
+        }));
+    })
+    .start(|_, _| {})
+    .unwrap();
+    let posted = Arc::clone(&calls);
+    assert!(Application::post(move || {
+        posted.fetch_add(1, Ordering::SeqCst);
+    }));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    drop(app);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(Arc::strong_count(&calls), 1);
+}
+
+#[test]
+fn teardown_after_a_callback_panic_preserves_the_first_failure() {
+    let stopped = std::cell::Cell::new(0);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = HeadlessApp::builder(
+            Config::new("teardown").unwrap().size(160, 120),
+            HeadlessConfig::cpu(),
+        )
+        .on_stop(|_| {
+            stopped.set(stopped.get() + 1);
+            panic!("stop failed");
+        })
+        .start(|_, _| panic!("build failed"));
+    }));
+    assert_eq!(stopped.get(), 1);
+    assert_eq!(
+        result.unwrap_err().downcast_ref::<&str>(),
+        Some(&"build failed")
+    );
+}

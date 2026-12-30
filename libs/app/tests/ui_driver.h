@@ -1,6 +1,7 @@
+#include <portico/render.h>
 /*
  * ui_driver.h — Playwright-style semantic automation driver over public
- * portico_app_headless + portico_window_headless APIs.
+ * portico_app_headless + portico_render_headless APIs.
  *
  * Uses strictly public headers (<portico/app.h>), so unit, integration, and
  * public-API E2E tests can drive real portico_app applications by semantic
@@ -27,7 +28,7 @@ typedef struct portico_driver_node {
 
 typedef struct portico_driver {
     portico_app_headless *app;
-    portico_window_headless *win;
+    portico_render_headless *win;
     float scale;
 } portico_driver;
 

@@ -11,13 +11,13 @@ OPTICS = Path(os.environ.get("PORTICO_OPTICS_SOURCE", ROOT.parent / "optics")).r
 # release policy from the same checkout that provides the Android toolchain.
 policy = OPTICS / "tools/android"
 if __name__ == "__main__":
-    # Native SDK consumers can run the desktop suite without lab sources.
-    # An explicit, incorrect override or incomplete checkout must still fail.
-    if "PORTICO_OPTICS_SOURCE" not in os.environ and not OPTICS.exists():
-        print("SKIP: Android tooling tests require the Optics source checkout")
-        sys.exit(77)
     import unittest
-    unittest.main(module=None, argv=[sys.argv[0], "discover", "-s", str(Path(__file__).parent)])
+    # Platform packaging has no Optics dependency. Keep it covered in a
+    # standalone checkout and require a complete tree for the paired lab.
+    argv = [sys.argv[0], "discover", "-s", str(Path(__file__).parent)]
+    if "PORTICO_OPTICS_SOURCE" not in os.environ and not OPTICS.exists():
+        argv.extend(["-p", "test_build.py"])
+    unittest.main(module=None, argv=argv)
 
 if not (policy / "evidence.py").is_file():
     sys.exit("Check out the matching Optics revision or set PORTICO_OPTICS_SOURCE")

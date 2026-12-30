@@ -13,35 +13,67 @@ static const char path[] = "/org/freedesktop/portal/desktop";
 static const char iface[] = "org.freedesktop.portal.Settings";
 static const char appearance[] = "org.freedesktop.appearance";
 static const char desktop[] = "org.gnome.desktop.interface";
-static atomic_bool done;
+static atomic_bool ready, done;
 static atomic_uint kicks;
 static unsigned schemes, updates;
+static bool legacy_only;
+
+/* Verify the production startup budget. Give the private D-Bus daemon and
+ * test peer time to run even when a CI worker is oversubscribed. */
+int __real_sd_bus_set_method_call_timeout(sd_bus *bus, uint64_t usec);
+int __wrap_sd_bus_set_method_call_timeout(sd_bus *bus, uint64_t usec) {
+    OT_EXPECT(usec == 50000);
+    return __real_sd_bus_set_method_call_timeout(bus, 1000000);
+}
 
 static int read_setting(sd_bus_message *m, void *user, sd_bus_error *error) {
     (void)user;
     const char *ns, *key;
     if (sd_bus_message_read(m, "ss", &ns, &key) <= 0)
         return 0;
+    const bool legacy = sd_bus_message_is_method_call(m, iface, "Read") > 0;
+    if (!legacy && (legacy_only || sd_bus_message_is_method_call(m, iface, "ReadOne") <= 0))
+        return sd_bus_error_set_const(error, SD_BUS_ERROR_UNKNOWN_METHOD, "Unavailable");
     if (strcmp(ns, appearance) == 0 && strcmp(key, "color-scheme") == 0)
-        return sd_bus_reply_method_return(m, "v", "u", 2u);
+        return legacy ? sd_bus_reply_method_return(m, "v", "v", "u", 2u)
+                      : sd_bus_reply_method_return(m, "v", "u", 2u);
     if (strcmp(ns, desktop) == 0 && strcmp(key, "enable-animations") == 0)
-        return sd_bus_reply_method_return(m, "v", "b", 0);
-    if (strcmp(ns, desktop) == 0 && strcmp(key, "text-scaling-factor") == 0 &&
-        sd_bus_message_is_method_call(m, iface, "Read") > 0)
+        return legacy ? sd_bus_reply_method_return(m, "v", "v", "b", 0)
+                      : sd_bus_reply_method_return(m, "v", "b", 0);
+    if (strcmp(ns, desktop) == 0 && strcmp(key, "text-scaling-factor") == 0 && legacy)
         return sd_bus_reply_method_return(m, "v", "v", "d", 1.5);
     if (strcmp(ns, "org.gnome.desktop.a11y.interface") == 0 && strcmp(key, "high-contrast") == 0)
-        return sd_bus_reply_method_return(m, "v", "b", 1);
+        return legacy ? sd_bus_reply_method_return(m, "v", "v", "b", 1)
+                      : sd_bus_reply_method_return(m, "v", "b", 1);
     return sd_bus_error_set_const(error, SD_BUS_ERROR_UNKNOWN_METHOD, "Unavailable");
 }
 
 static void *serve(void *arg) {
     sd_bus *bus = arg;
+    atomic_store(&ready, true);
     for (unsigned i = 0; i < 1000 && !atomic_load(&done); ++i) {
         int rc = sd_bus_process(bus, nullptr);
         if (rc < 0 || (!rc && sd_bus_wait(bus, 10000) < 0))
             return nullptr;
     }
     return arg;
+}
+
+static void start_peer(pthread_t *thread, sd_bus *bus, bool legacy) {
+    legacy_only = legacy;
+    atomic_store(&done, false);
+    atomic_store(&ready, false);
+    OT_REQUIRE(pthread_create(thread, nullptr, serve, bus) == 0);
+    /* The production method deadline excludes scheduling the test peer. */
+    for (unsigned i = 0; i < 2000 && !atomic_load(&ready); ++i)
+        usleep(1000);
+    OT_REQUIRE(atomic_load(&ready));
+}
+
+static void stop_peer(pthread_t thread, sd_bus *bus) {
+    void *result = nullptr;
+    atomic_store(&done, true);
+    OT_REQUIRE(pthread_join(thread, &result) == 0 && result == bus);
 }
 
 static void kick(void *user) {
@@ -84,14 +116,13 @@ int main(int argc, char **argv) {
     OT_REQUIRE(sd_bus_flush(bus) >= 0);
     wait_for_jobs(2);
     pthread_t thread;
-    OT_REQUIRE(pthread_create(&thread, nullptr, serve, bus) == 0);
+    start_peer(&thread, bus, false);
     OT_EXPECT(portico_window_query_system_color_scheme() ==
               PORTICO_WINDOW_COLOR_SCHEME_PREFER_LIGHT);
     portico_window_platform_wakeup_drain();
     OT_EXPECT(schemes == 1 && updates == 1);
     portico_window_theme__unwatch_backend();
-    atomic_store(&done, true);
-    OT_REQUIRE(pthread_join(thread, nullptr) == 0);
+    stop_peer(thread, bus);
 
     OT_REQUIRE(sd_bus_emit_signal(bus, path, iface, "SettingChanged", "ssv", desktop,
                                   "enable-animations", "b", 0) >= 0);
@@ -102,14 +133,14 @@ int main(int argc, char **argv) {
                                   1) >= 0);
     OT_REQUIRE(sd_bus_flush(bus) >= 0);
     wait_for_jobs(5);
-    atomic_store(&done, false);
-    OT_REQUIRE(pthread_create(&thread, nullptr, serve, bus) == 0);
+    start_peer(&thread, bus, true);
+    OT_EXPECT(portico_window_query_system_color_scheme() ==
+              PORTICO_WINDOW_COLOR_SCHEME_PREFER_LIGHT);
     portico_window_platform_wakeup_drain();
     OT_EXPECT(schemes == 1 && updates == 4);
     portico_window_a11y_prefs_unwatch();
     portico_window_platform_wakeup_set_kick(nullptr, nullptr);
-    atomic_store(&done, true);
-    OT_REQUIRE(pthread_join(thread, nullptr) == 0);
+    stop_peer(thread, bus);
     sd_bus_flush_close_unref(bus);
     return OT_REPORT();
 }

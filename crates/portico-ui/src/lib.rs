@@ -1,15 +1,14 @@
-//! Safe Rust bindings to **ui** — a retained scene graph with a declarative
-//! frame protocol and compositional [`optics_gfx::DisplayList`] viewports,
-//! publishing immutable snapshots to Vulkan/CPU canvases.
+//! Immediate-mode widgets with retained layout, interaction and semantic state.
+//! Portico UI uses Optics for text layout and rendering, including embedded
+//! [`optics_gfx::DisplayList`] viewports. It can run without a window.
 //!
-//! Three ways in, lowest to highest level:
+//! Choose how to host the toolkit.
 //!
-//! 1. **Headless** ([`Ui::headless`]) — logic/layout/interaction with no GPU.
-//! 2. **Embedded** ([`Ui::with_device`] + [`Snapshot::submit`]) — you own a gfx
-//!    device and canvas; ui draws the UI into your frame. This is the
-//!    seam for putting UI inside an existing gfx/Vulkan app.
-//! 3. **Windowed** — use the `portico-app` crate, which owns the window,
-//!    device, and event loop and hands you a [`Frame`] each frame.
+//! 1. **Headless** — use [`Ui::headless`] to test layout and interaction without a GPU.
+//! 2. **Embedded** — use [`Ui::with_device`] and [`Snapshot::submit`] to draw
+//!    immutable snapshots into an open Optics Canvas session.
+//! 3. **Windowed** — use `portico-app` to connect the toolkit to the native
+//!    event loop and Optics render adapter. Build widgets in each [`Frame`].
 //!
 //! Widget `.tooltip()` hints expose an accessible description immediately.
 //! After 500 ms over the same widget, the hint opens by the pointer and
@@ -30,6 +29,13 @@
 //! ```
 
 #![deny(rust_2018_idioms)]
+#![cfg_attr(
+    target_os = "android",
+    expect(
+        clippy::missing_const_for_thread_local,
+        reason = "Clippy 1.100 flags Android's thread_local! expansion even for const initializers"
+    )
+)]
 
 /// The 2D vector canvas and Vulkan rendering foundation (`CornerRadii`, etc.).
 pub use optics_gfx as gfx;

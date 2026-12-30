@@ -481,8 +481,7 @@ static void draw_notifications_page(portico_ui *ui, settings_state *s) {
 }
 
 static void draw_about_page(portico_ui *ui, settings_state *s) {
-    page_header(ui, "About Portico",
-                "Native windows and immediate-mode UI built on Optics graphics and text.");
+    page_header(ui, "About Portico", "A cross-platform framework for native applications.");
 
     option_group_begin(ui);
     char line[128];

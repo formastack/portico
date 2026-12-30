@@ -1,16 +1,20 @@
 /* Drive the actual Android bridges from their registered JNI callbacks.
  * Fake only the framework boundary. The wake queue, UI-host dispatch, UTF-8
  * conversion, session checks and cancellation paths are production code. */
+#include "../../../../crates/portico-android/src/dirs.h"
 #include "android/accessibility.h"
 #include "android/accessibility_tree.h"
+#include "android/back.h"
 #include "android/clipboard.h"
 #include "android/ime.h"
 #include "android/jni_scope.h"
 #include "android/services.h"
+#include "android/touch.h"
 #include "input/event_internal.h"
 #include "optics_test.h"
 #include "platform_wakeup.h"
 
+#include <portico/window/android.h>
 #include <stdarg.h>
 
 typedef jboolean (*edit_fn)(JNIEnv *, jclass, jlong, jint, jint, jint, jbyteArray, jbyteArray, jint,
@@ -18,11 +22,14 @@ typedef jboolean (*edit_fn)(JNIEnv *, jclass, jlong, jint, jint, jint, jbyteArra
 typedef jboolean (*action_fn)(JNIEnv *, jobject, jlong, jlong, jint);
 static edit_fn edit;
 static action_fn action;
+static void (*invoke_back)(JNIEnv *, jclass, jlong);
 
 static struct {
-    bool attached, exception, fail_push, missing_field, fail_call, focused, uri_only;
+    bool attached, exception, fail_attach, fail_push, fail_region, missing_field, fail_call;
+    bool focused, uri_only;
     int frames, attaches, globals, kicks, walks, publishes, edits, reads, pastes, writes;
-    jlong session, token;
+    jlong session, token, back_session;
+    int back_updates;
     jint cursor, anchor, origin;
     bool password;
     uint64_t clicked, focused_node;
@@ -42,6 +49,8 @@ static jint get_env(JavaVM *vm, void **out, jint version) {
 }
 static jint attach(JavaVM *vm, JNIEnv **out, void *args) {
     OT_REQUIRE(!state.attached);
+    if (state.fail_attach)
+        return -1;
     state.attached = true;
     ++state.attaches;
     *out = &env;
@@ -53,6 +62,7 @@ static jint detach(JavaVM *vm) {
     return JNI_OK;
 }
 static jint push(JNIEnv *e, jint n) {
+    OT_REQUIRE(!state.exception);
     if (state.fail_push) {
         state.exception = true;
         return -1;
@@ -93,6 +103,13 @@ static jobject get_field(JNIEnv *e, jobject object, jfieldID id) {
     return &component;
 }
 static jmethodID method(JNIEnv *e, jclass type, const char *name, const char *sig) {
+    if (!strcmp(name, "updateBack")) {
+        OT_REQUIRE(!strcmp(sig, "(J)V"));
+        if (state.missing_field) {
+            state.exception = true;
+            return nullptr;
+        }
+    }
     return name;
 }
 static jint register_methods(JNIEnv *e, jclass cls, const JNINativeMethod *methods, jint count) {
@@ -100,6 +117,9 @@ static jint register_methods(JNIEnv *e, jclass cls, const JNINativeMethod *metho
     if (!strcmp(methods->name, "nativeEdit")) {
         OT_REQUIRE(!strcmp(methods->signature, "(JIII[B[BIIII)Z"));
         memcpy(&edit, &methods->fnPtr, sizeof edit);
+    } else if (!strcmp(methods->name, "nativeBack")) {
+        OT_REQUIRE(!strcmp(methods->signature, "(J)V"));
+        memcpy(&invoke_back, &methods->fnPtr, sizeof invoke_back);
     } else {
         OT_REQUIRE(!strcmp(methods->name, "request") && !strcmp(methods->signature, "(JJI)Z"));
         memcpy(&action, &methods->fnPtr, sizeof action);
@@ -131,6 +151,9 @@ static void call_void(JNIEnv *e, jobject object, jmethodID method_id, ...) {
     va_start(args, method_id);
     if (!strcmp(method_id, "connect")) {
         state.token = va_arg(args, jlong);
+    } else if (!strcmp(method_id, "updateBack")) {
+        state.back_session = va_arg(args, jlong);
+        ++state.back_updates;
     } else if (!strcmp(method_id, "setPrimaryClip")) {
         ++state.writes;
     } else if (!strcmp(method_id, "publish")) {
@@ -154,6 +177,30 @@ static void call_void(JNIEnv *e, jobject object, jmethodID method_id, ...) {
 static jstring string_utf(JNIEnv *e, const char *s) {
     OT_REQUIRE(!strcmp(s, "clipboard") || !strcmp(s, "UTF-8"));
     return &component;
+}
+static jchar cache_path[] = {'/', 'a', '/', 0xd83d, 0xde00};
+static jobject directory(JNIEnv *e, jobject object, jmethodID id, ...) {
+    OT_REQUIRE(state.frames > 0 && !state.exception);
+    if (!strcmp(id, "getCacheDir")) {
+        if (state.fail_call) {
+            state.exception = true;
+            return nullptr;
+        }
+        return &component;
+    }
+    OT_REQUIRE(!strcmp(id, "getAbsolutePath"));
+    return cache_path;
+}
+static jsize string_length(JNIEnv *e, jstring path) {
+    OT_REQUIRE(path == cache_path);
+    return sizeof cache_path / sizeof *cache_path;
+}
+static void string_region(JNIEnv *e, jstring path, jsize offset, jsize count, jchar *dst) {
+    OT_REQUIRE(!offset && count == string_length(e, path));
+    if (state.fail_region)
+        state.exception = true;
+    else
+        memcpy(dst, cache_path, sizeof cache_path);
 }
 static jclass find_class(JNIEnv *e, const char *name) {
     OT_REQUIRE(!strcmp(name, "java/lang/String") || !strcmp(name, "android/content/ClipData"));
@@ -214,6 +261,9 @@ static const struct test_env calls = {
     .CallVoidMethod = call_void,
     .GetArrayLength = length,
     .NewStringUTF = string_utf,
+    .GetStringLength = string_length,
+    .GetStringRegion = string_region,
+    .CallObjectMethod = directory,
     .CallObjectMethodA = call_object,
     .CallIntMethod = item_count,
     .GetByteArrayElements = elements,
@@ -234,7 +284,7 @@ static void walk(void *user, portico_window_a11y_visit_fn visit, void *context) 
     ++state.walks;
     const portico_window_semantics s = {
         .role = PORTICO_WINDOW_ROLE_BUTTON, .name = "Go", .flags = state.flags};
-    visit(&s, (optics_gfx_rect){1, 2, 3, 4}, 42, 0, context);
+    visit(&s, (portico_window_rect){1, 2, 3, 4}, 42, 0, context);
 }
 static void click(void *user, portico_window_node_id id) {
     state.clicked = id;
@@ -264,13 +314,112 @@ static void test_attachment(void) {
     android_jni_close(&outer);
     OT_EXPECT(!state.attached);
 
-    /* A stock NativeActivity has neither Java component. */
+    /* A stock NativeActivity has no Java services. */
     state.missing_field = true;
     android_accessibility_init(&activity);
     android_ime_init(&activity);
+    portico_window_accum input = {};
+    android_back_init(&activity, &input);
+    OT_EXPECT(!portico_window_android_set_back_as_escape(true) && !invoke_back);
+    android_back_shutdown();
     OT_EXPECT(portico_window_a11y_init() == -1 && !action && !edit);
     OT_EXPECT(!state.exception && !state.attached && !state.frames && !state.globals);
     state.missing_field = false;
+}
+
+static void test_back(void) {
+    portico_window_accum input = {};
+    android_back_init(&activity, &input);
+    OT_REQUIRE(invoke_back);
+    android_back_focus(true);
+    OT_EXPECT(portico_window_android_set_back_as_escape(false));
+    OT_EXPECT(!state.back_updates);
+    OT_EXPECT(portico_window_android_set_back_as_escape(true));
+    OT_EXPECT(portico_window_android_set_back_as_escape(true));
+    OT_REQUIRE(state.back_session && state.back_updates == 1);
+    const jlong first = state.back_session;
+    invoke_back(&env, nullptr, first);
+    OT_EXPECT(!input.key_count);
+    portico_window_platform_wakeup_drain();
+    portico_window_input frame;
+    portico_window_input_drain(&input, &frame, (portico_window_point){100, 100}, 0);
+    OT_REQUIRE(frame.key_count == 2);
+    OT_EXPECT(frame.keys[0].key == PORTICO_WINDOW_KEY_ESCAPE && frame.keys[0].pressed);
+    OT_EXPECT(frame.keys[1].key == PORTICO_WINDOW_KEY_ESCAPE && !frame.keys[1].pressed);
+    OT_EXPECT(!portico_window_input_key_down(&frame, PORTICO_WINDOW_KEY_ESCAPE));
+    OT_EXPECT(!android_input_gesture(&frame));
+
+    /* Cancel before dispatch, then resume on a new session. */
+    invoke_back(&env, nullptr, first);
+    android_back_focus(false);
+    OT_EXPECT(!state.back_session);
+    android_back_focus(true);
+    OT_REQUIRE(state.back_session && state.back_session != first);
+    portico_window_platform_wakeup_drain();
+    OT_EXPECT(!input.key_count);
+    state.focused = false;
+    invoke_back(&env, nullptr, state.back_session);
+    portico_window_platform_wakeup_drain();
+    OT_EXPECT(!input.key_count);
+    state.focused = true;
+
+    /* Failed removal must still retire the old cookie. */
+    invoke_back(&env, nullptr, state.back_session);
+    state.fail_call = true;
+    OT_EXPECT(!portico_window_android_set_back_as_escape(false));
+    state.fail_call = false;
+    OT_EXPECT(portico_window_android_set_back_as_escape(true));
+    portico_window_platform_wakeup_drain();
+    OT_EXPECT(!input.key_count);
+    OT_EXPECT(portico_window_android_set_back_as_escape(false));
+    OT_EXPECT(!state.back_session);
+    OT_EXPECT(portico_window_android_set_back_as_escape(true));
+    invoke_back(&env, nullptr, state.back_session);
+    android_back_shutdown();
+    OT_EXPECT(!state.back_session && !portico_window_android_set_back_as_escape(true));
+    portico_window_platform_wakeup_drain();
+    OT_EXPECT(!input.key_count && !state.exception && !state.attached);
+}
+
+static void test_private_dirs(void) {
+    ANativeActivity host = activity;
+    uint16_t cache[8] = {};
+    const size_t units = sizeof cache_path / sizeof *cache_path;
+    size_t length = units;
+    OT_EXPECT(!android_private_dirs(&host, cache, &length));
+    host.internalDataPath = "/private/app/files";
+    state.fail_attach = true;
+    OT_EXPECT(!android_private_dirs(&host, cache, &length));
+    state.fail_attach = false;
+    length = units - 1;
+    OT_EXPECT(!android_private_dirs(&host, cache, &length));
+    OT_EXPECT(!cache[0] && length == units - 1 && !state.attached);
+    length = units;
+    OT_EXPECT(android_private_dirs(&host, cache, &length) == host.internalDataPath);
+    OT_EXPECT_MEM_EQ(cache, cache_path, sizeof cache_path);
+    OT_EXPECT(length == units && !state.attached && !state.frames);
+
+    /* A host may already own a JNI attachment and its own pending exception. */
+    android_jni_scope outer;
+    OT_REQUIRE(android_jni_open(&host, &outer));
+    const int attaches = state.attaches;
+    length = sizeof cache / sizeof *cache;
+    state.exception = true;
+    OT_EXPECT(!android_private_dirs(&host, cache, &length));
+    OT_EXPECT(state.exception && state.frames == 1);
+    state.exception = false;
+    state.fail_call = true;
+    OT_EXPECT(!android_private_dirs(&host, cache, &length));
+    state.fail_call = false;
+    state.fail_region = true;
+    OT_EXPECT(!android_private_dirs(&host, cache, &length));
+    state.fail_region = false;
+    OT_EXPECT(length == sizeof cache / sizeof *cache && !state.exception && state.frames == 1);
+    host.internalDataPath = "/private/other/files";
+    OT_EXPECT(android_private_dirs(&host, cache, &length) == host.internalDataPath);
+    OT_EXPECT(length == units && state.frames == 1 && state.attaches == attaches);
+    android_jni_close(&outer);
+    OT_EXPECT(!state.attached && !state.frames);
 }
 
 static void test_accessibility(void) {
@@ -278,12 +427,13 @@ static void test_accessibility(void) {
     OT_REQUIRE(portico_window_a11y_init() == 0 && action && state.token);
     const jlong token = state.token;
     const int attaches = state.attaches;
+    const int kicks = state.kicks;
     android_accessibility_update(&ui, 2);
     OT_EXPECT(!state.walks && state.attaches == attaches);
     OT_EXPECT(!action(&env, nullptr, token, 42, ANDROID_A11Y_ENABLE));
     OT_EXPECT(!action(&env, nullptr, token, 42, ANDROID_A11Y_CLICK | ANDROID_A11Y_FOCUS));
     OT_REQUIRE(action(&env, nullptr, token, 0, ANDROID_A11Y_ENABLE));
-    OT_EXPECT(!portico_window_a11y_is_active() && state.kicks == 1);
+    OT_EXPECT(!portico_window_a11y_is_active() && state.kicks == kicks + 1);
     portico_window_platform_wakeup_drain();
     OT_EXPECT(portico_window_a11y_is_active());
     android_accessibility_update(&ui, 2);
@@ -367,7 +517,7 @@ static void test_ime(void) {
     portico_window_accum acc = {};
     portico_window_input in = {};
     portico_window_emit_preedit(&acc, (portico_window_event_preedit){.utf8 = "old", .cursor = 3});
-    portico_window_input_drain(&acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&acc, &in, (portico_window_point){}, 0);
     OT_REQUIRE(in.preedit_utf8[0] && acc.preedit[0]);
     OT_REQUIRE(edit(&env, nullptr, session, 1, 0, 0, &clipboard, &empty, 0, 0, 0, 0));
     field_text.password = true;
@@ -380,7 +530,7 @@ static void test_ime(void) {
     portico_window__event_seam_configure(filter_preedit, nullptr);
     OT_EXPECT(!android_ime_drain(&acc, &in));
     portico_window__event_seam_clear();
-    portico_window_input_drain(&acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&acc, &in, (portico_window_point){}, 0);
     OT_EXPECT(!android_ime_drain(&acc, &in));
     OT_EXPECT(!in.preedit_utf8[0] && !in.preedit_cursor && !acc.preedit[0]);
     OT_EXPECT(!in.text_utf8[0] && !in.ime_field_id);
@@ -393,7 +543,7 @@ static void test_ime(void) {
     OT_REQUIRE(edit(&env, nullptr, state.session, 2, 0, 0, &clipboard, &empty, 0, -1, -1, 0));
     portico_window_platform_wakeup_drain();
     android_ime_cancel();
-    portico_window_input_drain(&acc, &in, (optics_gfx_point){}, 0);
+    portico_window_input_drain(&acc, &in, (portico_window_point){}, 0);
     OT_EXPECT(!android_ime_drain(&acc, &in) && !in.text_utf8[0] && !state.session);
     android_ime_update(&field_text, 2);
     for (int i = 0; i < 128; ++i)
@@ -448,6 +598,8 @@ int main(void) {
     state.focused = true;
     portico_window_platform_wakeup_set_kick(kick, nullptr);
     test_attachment();
+    test_back();
+    test_private_dirs();
     test_accessibility();
     test_ime();
     test_clipboard();

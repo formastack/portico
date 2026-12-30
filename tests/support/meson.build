@@ -18,6 +18,21 @@ optics_test_dep = declare_dependency(
   include_directories : include_directories('.'),
 )
 
+if window_backend == 'wayland'
+  pointer_test_lib = static_library('wayland_test_pointer',
+    'wayland/wayland_test_pointer.c',
+    wl.scan_xml('wayland/wlr-virtual-pointer-unstable-v1.xml'),
+    dependencies : wl_client_dep,
+    install : false,
+  )
+  pointer_test_dep = declare_dependency(
+    link_with : pointer_test_lib,
+    include_directories : include_directories('.'),
+    dependencies : wl_client_dep,
+  )
+endif
+
+if opt_render
 gfx_test_lib = static_library(
   'gfx_test',
   gfx_vulkan ? 'gfx_test.c' : 'native_test.c',
@@ -31,6 +46,7 @@ gfx_test_dep = declare_dependency(
   dependencies        : [gfx_dep, m_dep, optics_test_dep] + (gfx_vulkan ? [vulkan_dep] : []),
 )
 
+endif
 if get_option('fuzz')
   # Check the link, including the runtime that provides main().
   libfuzzer_enabled = cc.get_id() == 'clang' and cc.links('''

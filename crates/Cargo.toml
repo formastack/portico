@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+# Only graphics clients require the sibling Optics checkout.
+members = ["portico-render-sys", "portico-app", "portico-app-sys", "portico-ui", "portico-ui-sys"]
+exclude = ["portico-window", "portico-window-sys", "portico-android", "portico-platform", "portico-build"]
+
+[workspace.package]
+version = "0.0.138"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/ming2k/portico"
+rust-version = "1.85"
+
+[workspace.dependencies]
+# The Rust and native dependencies must target the same Optics revision.
+optics-build = { path = "../../optics/crates/optics-build", version = "=0.0.137" }
+optics-gfx = { path = "../../optics/crates/optics-gfx", version = "=0.0.137" }
+optics-gfx-sys = { path = "../../optics/crates/optics-gfx-sys", version = "=0.0.137" }
+
+portico-render-sys = { path = "portico-render-sys", version = "0.0.138" }
+portico-app-sys = { path = "portico-app-sys", version = "0.0.138" }
+portico-ui = { path = "portico-ui", version = "0.0.138" }
+portico-ui-sys = { path = "portico-ui-sys", version = "0.0.138" }
+portico-window = { path = "portico-window", version = "0.0.138" }
+portico-window-sys = { path = "portico-window-sys", version = "0.0.138" }

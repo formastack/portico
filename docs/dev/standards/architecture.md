@@ -6,18 +6,29 @@ The Meson targets define the direct dependencies between Portico and Optics libr
 
 | Target | Direct dependencies | Responsibility |
 | :--- | :--- | :--- |
-| [window](../../../libs/window/meson.build) | gfx | Windows, events, display pacing, platform services and host interface |
-| [ui](../../../libs/ui/meson.build) | gfx, text | Headless UI, layout, input, icons, motion and accessibility |
-| [app](../../../libs/app/meson.build) | window, ui | Application shell implementing the window host over a UI context |
+| [window](../../../libs/window/meson.build) | Native OS | Native handles, events, lifecycle, frame pacing and presentation coordination |
+| [audio](../../../libs/audio/meson.build) | Native OS | PCM playback |
+| [gamepad](../../../libs/gamepad/meson.build) | Native OS | Controller discovery and input |
+| [render](../../../libs/render/meson.build) | window, optics-gfx | Optics device and surface references, frame packets, Canvas and offscreen targets |
+| [ui](../../../libs/ui/meson.build) | optics-gfx, optics-text | Headless UI, layout, input, icons, motion and accessibility |
+| [app](../../../libs/app/meson.build) | render, ui | Application shell implementing the window host over a UI context |
 
 ## Architectural rules
 
-The [Portico boundary](../../adr/0001-native-application-framework.md) carries
-forward the following Optics contracts.
+Apply the [platform boundary](../../adr/0002-renderer-independent-platform.md)
+when placing a new capability.
 
+- Keep `window`, `audio`, `gamepad` and the [root Cargo workspace](../../../Cargo.toml)
+  usable without Optics. Let applications open each service independently.
+  The Android host passes borrowed controller events to the input manager.
+- Keep graphics dependencies behind the public Optics SDK in `render`
+  and `ui`. The application shell combines those libraries. The host
+  provides application directories and lifecycle events. The application
+  owns persistence formats, migrations, navigation and background policy.
 - Preserve the [one-way graph](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0166-one-way-library-graph-and-enforced-invariants.md).
-  Only `app` links both `window` and `ui`. Neither may include the other’s
-  headers. A new dependency edge requires an ADR.
+  Only `app` connects `ui` to the window loop through `render`. Keep
+  `window` and `ui` free of each other's headers. A new dependency edge
+  requires an ADR.
 - Follow [library naming](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0170-semantic-module-naming-and-optics-namespace.md).
   Each `libs/<mod>/` installs headers under `include/portico/`, exports
   `portico_<mod>_` symbols and publishes `portico-<mod>` crates.
@@ -42,6 +53,12 @@ also checks Meson’s shared library linker inputs against the allowed
 transitive dependencies before the linker removes unused libraries.
 
 ## Window surface ownership
+
+The window backend owns native objects and the order of protocol events.
+It stops the presentation worker before detaching the native target.
+The [presenter](../../../libs/window/include/portico/window/presentation.h)
+owns its published frame data. The Optics adapter releases its graphics
+surface before the window backend releases the native handles.
 
 Route swapchain damage through the [gfx frame ledger](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0205-window-presenters-record-damage-in-the-gfx-ledger.md).
 The [Wayland cursor backend](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0217-wayland-cursor-surface-damage.md)

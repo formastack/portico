@@ -12,7 +12,7 @@ struct cursor_resource {
 static void destroy_image(cursor_resource *image) {
     for (uint32_t i = 0; i < image->count; i++) {
         wl_buffer_destroy(image->buffers[i]);
-        portico_window_process_release("wl_buffer");
+        portico_window_process_release(WINDOW_WL_BUFFER);
     }
     free(image);
 }
@@ -41,9 +41,9 @@ static bool create_buffers(struct wl_shm *shm, const portico_window_cursor_image
     int fd = memfd_create("portico-cursor", MFD_CLOEXEC);
     if (fd < 0)
         return false;
-    portico_window_fd_open_record(fd, "fd_cursor");
+    portico_window_fd_open_record(fd, WINDOW_FD_CURSOR);
     struct wl_shm_pool *pool = copy_pixels(fd, opts) ? wl_shm_create_pool(shm, fd, total) : nullptr;
-    portico_window_fd_close_record(fd, "fd_cursor");
+    portico_window_fd_close_record(fd, WINDOW_FD_CURSOR);
     if (!pool)
         return false;
 
@@ -55,7 +55,7 @@ static bool create_buffers(struct wl_shm *shm, const portico_window_cursor_image
                                                       WL_SHM_FORMAT_ARGB8888);
         if (!image->buffers[i])
             break;
-        portico_window_process_acquire("wl_buffer");
+        portico_window_process_acquire(WINDOW_WL_BUFFER);
         image->count++;
         offset += (int32_t)opts->byte_counts[i];
     }
@@ -200,7 +200,7 @@ static void apply_target(wp_cursor_target *target, cursor_selection selection) {
             target->cursor_surface = nullptr;
             return;
         }
-        portico_window_process_acquire("wl_surface");
+        portico_window_process_acquire(WINDOW_WL_SURFACE);
     }
     const bool scalable =
         wl_surface_get_version(target->cursor_surface) >= WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION;
@@ -283,7 +283,7 @@ void wp_cursor_reset(wp_cursor_target *target) {
         wp_cursor_shape_device_v1_destroy(target->device);
     if (target->cursor_surface) {
         wl_surface_destroy(target->cursor_surface);
-        portico_window_process_release("wl_surface");
+        portico_window_process_release(WINDOW_WL_SURFACE);
     }
     *target = (wp_cursor_target){};
 }

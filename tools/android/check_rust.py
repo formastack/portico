@@ -1,52 +1,127 @@
 #!/usr/bin/env python3
-"""Build and check the Portico Rust NativeActivity example using the UI APK toolchain."""
+"""Build and check the Portico Rust NativeActivity example with or without Optics."""
 
 import argparse
 import json
-import os
 from pathlib import Path
+import re
 import subprocess
 
-from optics_lab import ROOT
-from verify import api33_libdir, output, require, verify_elf, verify_exports, verify_imports
+from aar import platform_jar, sdk_argument
+from build import OPTICS, ROOT, TARGET, build_projects, package_apk, rust_toolchain
+from verify import NativeApp, api33_libdir, output, require, verify_elf, verify_exports, verify_imports
 
-TARGET = "aarch64-linux-android"
-LIBRARY = "libportico_mobile.so"
+PLATFORM = NativeApp("org.portico.platform", "platform_probe", False)
+MOBILE = NativeApp("org.portico.mobile", "portico_mobile", True)
+
+
+def cargo_test_plan(workspace, crates, env):
+    """Match Cargo package identities and test targets, including integration tests."""
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"],
+        cwd=workspace, env=env, timeout=60))
+    plan = {}
+    missing = set(crates)
+    for package in metadata["packages"]:
+        crate = package["name"]
+        if crate not in crates:
+            continue
+        for target in package["targets"]:
+            if target["test"] and target["kind"] in (["lib"], ["test"]):
+                key = f"{crate}/{target['name']}"
+                require(key not in plan.values(), f"ambiguous Cargo test {key}")
+                plan[package["id"], target["name"]] = key
+                missing.discard(crate)
+    require(not missing, f"no Android Rust test targets for {sorted(missing)}")
+    return plan
+
+
+def test_binaries(build, platform_only, libraries):
+    """Collect only test executables emitted by this Cargo invocation."""
+    tools, env = rust_toolchain(build, None if platform_only else build.parent / "optics-check-sdk")
+    env.update(PORTICO_STATIC="0", PORTICO_DYNAMIC="1", OPTICS_STATIC="0", OPTICS_DYNAMIC="1")
+    groups = [(ROOT, ("portico-platform", "portico-window", "portico-audio", "portico-gamepad", "portico-android"))]
+    if not platform_only:
+        groups += [(OPTICS, ("optics-gfx", "optics-text")),
+                   (ROOT / "crates", ("portico-ui", "portico-app"))]
+    binaries = {}
+    linked = set()
+    for workspace, crates in groups:
+        pending = cargo_test_plan(workspace, crates, env)
+        args = [flag for crate in crates for flag in ("-p", crate)]
+        if "portico-android" in crates:
+            args += ["--features", "portico-android/gamepad"]
+        messages = subprocess.check_output(
+            ["cargo", "test", "--locked", "--target", TARGET, "--target-dir", build.parent / "cargo-tests",
+             "--lib", "--tests", "--no-run", "--message-format=json-render-diagnostics", *args],
+            cwd=workspace, env=env, text=True, timeout=900)
+        for message in map(json.loads, messages.splitlines()):
+            if not message.get("executable") or not message["profile"]["test"]:
+                continue
+            name = message["target"]["name"]
+            key = pending.pop((message["package_id"], name), None)
+            require(key and key not in binaries, f"unexpected Cargo test {message['package_id']}/{name}")
+            binary = Path(message["executable"])
+            dynamic = output(tools / "llvm-readelf", "-d", binary)
+            require("(RUNPATH)" not in dynamic and "(RPATH)" not in dynamic,
+                    f"host library search path in {key}")
+            linked.update(re.findall(r"\(NEEDED\).*?\[(lib(?:optics|portico)_[^\]]+)\]", dynamic))
+            binaries[key] = binary
+        require(not pending, f"missing Android Rust test binaries for {sorted(pending.values())}")
+    require(linked == libraries, f"Rust test SDK dependency mismatch: {sorted(linked ^ libraries)}")
+    return binaries
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="Android output root created by tools/android/build.py")
+    parser.add_argument("--platform-only", action="store_true",
+                        help="build a native activity using only window, audio and gamepad")
+    parser.add_argument("--aar", type=Path, help="package and verify an unsigned APK using this host AAR")
+    sdk_argument(parser)
     args = parser.parse_args()
+    if args.aar:
+        jar = platform_jar(parser, args.sdk)
+        if not args.aar.is_file():
+            parser.error(f"missing AAR: {args.aar}")
     root = args.output.resolve()
-    compiler = root / "ui/meson-info/intro-compilers.json"
-    if not compiler.is_file():
-        parser.error("build the UI demo before compiling the Rust example")
-    tools = Path(json.loads(compiler.read_bytes())["host"]["c"]["exelist"][0]).parent
-    clang = tools / (TARGET + "33-clang")
+    if args.platform_only:
+        if not args.sdk:
+            parser.error("set ANDROID_HOME")
+        build = build_projects(root, args.sdk, "platform", release=True, platform_only=True)
+        manifest, package, example = "Cargo.toml", "portico-android", PLATFORM
+    else:
+        build = root / "ui"
+        manifest, package, example = "crates/Cargo.toml", "portico-app", MOBILE
+    library = example.library
+    tools, env = rust_toolchain(build, None if args.platform_only else root / "optics-ui")
     target = root / "cargo"
-    env = dict(os.environ,
-               ANDROID_NDK_HOME=str(tools.parents[4]),
-               CC_aarch64_linux_android=str(clang),
-               AR_aarch64_linux_android=str(tools / "llvm-ar"),
-               CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=str(clang),
-               BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=(
-                   f'--target={TARGET}33 --sysroot="{tools.parent / "sysroot"}"'),
-               OPTICS_BUILD_DIR=str(root / "optics-ui"),
-               PORTICO_BUILD_DIR=str(root / "ui"),
-               OPTICS_STATIC="1", OPTICS_DYNAMIC="0", PKG_CONFIG_ALLOW_CROSS="1")
-    subprocess.run(["cargo", "rustc", "--locked", "--target", TARGET, "--target-dir", target,
-                    "-p", "portico-android", "--example", "portico_mobile", "--",
-                    "-C", "link-arg=-Wl,-soname," + LIBRARY],
+    if args.platform_only:
+        features = ["--features", "gamepad"]
+    else:
+        env.update(OPTICS_STATIC="1", OPTICS_DYNAMIC="0")
+        features = ["--features", "static"]
+    subprocess.run(["cargo", "rustc", "--manifest-path", manifest, "--locked", "--target", TARGET,
+                    "--target-dir", target, "-p", package, *features, "--example", example.module, "--",
+                    "-C", "link-arg=-Wl,--no-undefined,-soname," + library],
                    cwd=ROOT, env=env, check=True, timeout=900)
-    lib = target / TARGET / "debug/examples" / LIBRARY
+    lib = target / TARGET / "debug/examples" / library
     report = output(tools / "llvm-readelf", "-h", "-lW", "-d", "-n", lib)
-    deps = verify_elf(report, LIBRARY, api33_libdir(tools))
-    require("libvulkan.so" in deps and "libandroid.so" in deps, "missing native Portico bindings")
-    verify_imports(tools, lib.parent, {LIBRARY: deps})
+    deps = verify_elf(report, library, api33_libdir(tools))
+    require("libandroid.so" in deps, "missing Android bindings")
+    if args.platform_only:
+        require("libaaudio.so" in deps and "libvulkan.so" not in deps, "invalid platform-only dependencies")
+    else:
+        require("libvulkan.so" in deps, "missing graphics adapter")
+    verify_imports(tools, lib.parent, {library: deps})
     symbols = output(tools / "llvm-nm", "-D", "--defined-only", lib)
     verify_exports(symbols, checks=False)
     print(f"Verified Rust NativeActivity in {lib}")
+    if args.aar:
+        apk = target / (example.module + "-unsigned.apk")
+        package_apk(apk, lib, args.sdk.resolve() / "build-tools/36.0.0", tools, jar,
+                        app=example, aar=args.aar)
+        print(f"Verified {example.package} using {args.aar} in {apk}")
 
 
 if __name__ == "__main__":

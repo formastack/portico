@@ -10,12 +10,20 @@ repository.workspace = true
 rust-version.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-portico-app = { path = "../portico-app", features = ["static"] }
-portico-platform = { path = "../portico-platform" }
+portico-window = { workspace = true, features = ["static"] }
+portico-platform = { workspace = true }
+portico-gamepad = { path = "../portico-gamepad", version = "0.0.138", features = ["static"], optional = true }
+
+[features]
+gamepad = ["dep:portico-gamepad"]
 
 [build-dependencies]
 cc = "1"
 
+[target.'cfg(target_os = "android")'.dev-dependencies]
+portico-audio = { path = "../portico-audio", version = "0.0.138", features = ["static"] }
+
 [[example]]
-name = "portico_mobile"
+name = "platform_probe"
 crate-type = ["cdylib"]
+required-features = ["gamepad"]

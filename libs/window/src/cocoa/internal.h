@@ -8,8 +8,8 @@
 
 #include "a11y/a11y_prefs_internal.h"
 #include "frame/display_pacer.h"
-#include "frame/frame_capture.h"
-#include "frame/frame_mailbox.h"
+
+#include "frame/output.h"
 #include "input/cursor_internal.h"
 #include "input/platform_input.h"
 #include "input/platform_keymap.h"
@@ -25,8 +25,6 @@
 #include <portico/window/dnd.h>
 #include <portico/window/state.h>
 #include <portico/window/theme.h>
-
-#include <optics/gfx.h>
 
 #include <dispatch/dispatch.h>
 #include <float.h>
@@ -82,7 +80,7 @@
     bool drag_active;
 
     /* Decoupled Presentation Engine (ADR-0124) */
-    portico_window_frame_mailbox mailbox;
+    _Atomic(portico_window_result) presenter_result;
     pthread_t present_thread;
     dispatch_semaphore_t present_sem;
     _Atomic(bool) presenter_running;
@@ -115,8 +113,6 @@
 
 typedef struct cocoa_present_context {
     PorticoWindowPlatform *pl;
-    optics_gfx_surface *surface;
-    optics_gfx_canvas *canvas;
     const portico_window_opts *cfg;
 } cocoa_present_context;
 
@@ -124,6 +120,7 @@ PorticoWindowPlatform *cocoa_active_platform(void);
 void cocoa_cursor_begin(PorticoWindowPlatform *pl);
 void cocoa_apply_cursor(cursor_selection selected);
 int64_t cocoa_query_refresh_ns(NSWindow *window);
+void cocoa_wakeup_kick(void *user);
 void *cocoa_presenter_thread_main(void *arg);
 
 #endif /* PORTICO_WINDOW_COCOA_INTERNAL_H */

@@ -1,12 +1,12 @@
 # Platform support and backend boundaries
 
 Portico owns native windows, event delivery, display pacing and the
-application shell. Optics owns graphics resources, surface presentation,
-text shaping and glyph rendering. The window backend passes native surface
-information through public Optics interfaces. The UI toolkit can run
-headlessly or produce a snapshot for another host.
+application shell. Window, audio and controller services work independently
+of a graphics SDK. When applications use the optional render adapter, it
+passes native handles to Optics for rendering and presentation. The UI
+toolkit uses Optics graphics and text and can run without a native window.
 
-| Target | Portico host | Optics graphics | Important integration checks |
+| Target | Portico host | Optional Optics backend | Important integration checks |
 | --- | --- | --- | --- |
 | Linux | Wayland | Vulkan | Configure order, fractional scaling, pointer and keyboard focus, portal handling |
 | Windows | Win32 | Direct3D 12 | DPI changes, input, swapchain pacing and accessibility |
@@ -17,6 +17,16 @@ The [window build](../../libs/window/meson.build) selects one backend at
 compile time. A Linux build missing Wayland client, cursor or xkbcommon
 dependencies reports `none` from `portico_window_backend_name()`. Headless
 tests remain available. A native window run cannot succeed in that build.
+
+The default native service targets are Linux, Windows and Android.
+Cocoa remains a window backend. The independent audio and gamepad packages
+currently target the three primary systems.
+
+| Service | Linux | Windows | Android |
+| --- | --- | --- | --- |
+| PCM output | PipeWire | WASAPI | AAudio |
+| Controllers | evdev with device access | XInput | Android input forwarded by the glue looper |
+| Private files | XDG directories | Windows application directories | Activity files and cache directories |
 
 ## Android
 
@@ -57,9 +67,9 @@ Translate OS events into the shared
 [event interface](../../libs/window/include/portico/window/event.h) before
 folding them into frame input. Keep native focus bookkeeping, protocol
 serials, cursor objects and surface lifetime inside the backend. Shared
-code handles key mapping, UTF-8 input, frame scheduling and the immutable
-frame mailbox. Widget interaction belongs in UI. The app shell adapts the
-window host to that UI without either library including the other's headers.
+window code handles key mapping, UTF-8 input and frame scheduling. The
+render adapter owns the mailbox for immutable frame packets. UI owns
+widget interaction. The app shell connects UI to the render adapter.
 
 ## Platform requirements
 
@@ -73,8 +83,8 @@ backend requires macOS 26 and the Metal 4 SDK.
 
 - The window thread owns window operations and frame requests. Foreign
   threads use `portico_window_post_to_main_thread` or `Application::post`.
-- The event hook runs before input folding. Close, resize, scale and focus
-  events are observable but carry the undroppable flag.
+- The event hook runs before input folding. Close, resize, scale, focus,
+  resume and pause events carry the undroppable flag.
 - IME composition, caret geometry and surrounding text use the shared
   [host contract](../../libs/window/include/portico/window/host.h).
   Preserve UTF-8 boundaries when limiting text length.

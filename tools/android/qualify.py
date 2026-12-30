@@ -3,19 +3,17 @@
 
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import uuid
 
 from build import sign_debug
 from optics_lab import ROOT, OPTICS, evidence
-from check_sdk import build_sdk, staged_sdk
-from smoke import ADB, pin_device, shell
+from check_sdk import build_sdk, digest, native_suite, staged_sdk
+from device import ADB, pin_device, shell
 from verify import PACKAGE, require
 
 HERE = Path(__file__).resolve().parent
@@ -29,10 +27,6 @@ def script(name, *args, timeout):
     run(sys.executable, "-B", HERE / name, *args, timeout=timeout)
 
 
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def revision():
     def git(tree, *args):
         return subprocess.check_output(["git", *args], text=True, cwd=tree, timeout=15).strip()
@@ -40,39 +34,6 @@ def revision():
     return {"commit": git(OPTICS, "rev-parse", "HEAD"),
             "portico_commit": git(ROOT, "rev-parse", "HEAD"),
             "dirty": any(git(tree, "status", "--porcelain") for tree in (OPTICS, ROOT))}
-
-
-def native_results(plan, results):
-    """Meson can succeed with no tests or with skipped tests. Require every configured test."""
-    names = [test["name"] for test in plan if {"optics:android", "portico:android"}.intersection(test["suite"])]
-    require(names, "no native tests registered")
-    passed = []
-    for test in results:
-        require(test["result"] == "OK" and test["returncode"] == 0, f"failed or skipped {test['name']}")
-        # Meson prefixes the name with the suite and project.
-        passed.append(test["name"].rsplit(":", 1)[-1].rsplit(" / ", 1)[-1])
-    require(sorted(names) == sorted(passed) and len(set(passed)) == len(names),
-            "native test results differ from the Android test plan")
-    return sorted(passed)
-
-
-def native_suite(sdk, lib):
-    base = "android-" + uuid.uuid4().hex
-    # Meson edits DT_RUNPATH during installation. Push the exact libraries
-    # that the independent SDK consumer linked and whose hashes we report.
-    hashes = {p.name: digest(p) for p in sorted(lib.glob("lib*.so"))}
-    env = dict(os.environ, OPTICS_ANDROID_TEST_LIBDIR=str(lib))
-    passed = []
-    for tree in (sdk.parent / "optics-check-sdk", sdk):
-        subprocess.run(["meson", "test", "-C", tree, "--suite", "android", "--no-rebuild",
-                        "--logbase", base, "--print-errorlogs"],
-                       env=env, cwd=ROOT, check=True, timeout=1200)
-        plan = json.loads((tree / "meson-info/intro-tests.json").read_bytes())
-        # Keep raw Meson logs private. They can contain runner environment.
-        with (tree / "meson-logs" / (base + ".json")).open(encoding="utf-8") as records:
-            passed.extend(native_results(plan, map(json.loads, records)))
-    require(len(set(passed)) == len(passed), "duplicate native test names across projects")
-    return {"passed": sorted(passed), "libraries": hashes}
 
 
 def check_run(report, profile, release, apk, args):
@@ -132,6 +93,7 @@ def build_packages(root, layer):
 
 def exercise_device(sdk, lib, packages, args):
     native = native_suite(sdk, lib)
+    evidence.check_native(native)
     runs = {}
     hardware = None
     for (profile, release), (apk, unsigned) in packages.items():

@@ -121,7 +121,7 @@ pkg.generate(
   libraries    : [ui_lib, m_dep],
   name         : 'portico-ui',
   filebase     : 'portico-ui',
-  description  : 'Immediate-mode UI over a retained core, built on gfx',
+  description  : 'Window-independent widgets and layout using Optics graphics and text',
   requires     : [gfx_dep, text_dep],
   version      : meson.project_version(),
   extra_cflags : [devtools_cflag],

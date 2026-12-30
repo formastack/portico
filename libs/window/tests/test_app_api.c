@@ -1,3 +1,4 @@
+#include <portico/window/presentation.h>
 /* test_app_api.c — argument validation on the public entry points.
  *
  * Headless: every call here must fail fast WITHOUT opening a window or
@@ -13,21 +14,6 @@
 #include "input/cursor_image.h"
 #include "optics_test.h"
 #include <portico/window.h>
-
-static bool host_start(optics_gfx_device *device, void *user) {
-    return device != nullptr && user != nullptr;
-}
-
-static void host_stop(optics_gfx_device *device, void *user) {
-    (void)device;
-    (void)user;
-}
-
-static void host_record(optics_gfx_encoder *enc, float scale, void *user) {
-    (void)enc;
-    (void)scale;
-    (void)user;
-}
 
 static void test_cursor_images(void) {
     static const uint8_t pixels[4 * 96 * 96] = {};
@@ -59,20 +45,8 @@ static void test_cursor_images(void) {
 
 int main(void) {
     test_cursor_images();
-    /* Lifecycle callbacks are part of the public, designated-init API.
-     * Do not run this config headlessly; assigning it catches declaration
-     * and function-signature regressions at compile time. */
-    int user = 1;
-    portico_window_opts lifecycle_config = {
-        .start = host_start,
-        .stop = host_stop,
-        .record = host_record,
-        .user = &user,
-    };
-    OT_EXPECT(lifecycle_config.start != nullptr);
-    OT_EXPECT(lifecycle_config.stop != nullptr);
-    OT_EXPECT(lifecycle_config.record != nullptr);
-
+    const portico_window_presenter invalid = {};
+    OT_EXPECT(portico_window_run(&(portico_window_opts){.presenter = &invalid}) != 0);
     /* portico_window_run: NULL config is rejected before any backend work. */
     OT_EXPECT(portico_window_run(nullptr) != 0);
 

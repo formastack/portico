@@ -1,23 +1,25 @@
 # Your first 2D canvas application
 
 You will trim and extend `examples/getting_started/canvas_window.c`: a native
-window that records 2D vector geometry through `portico_window` and
+window that records 2D vector geometry through `portico_render` and
 `optics_gfx_encoder` without pulling in `portico_ui` or `optics_text`. By the end
-you will understand how `portico_window_run`, display-list recording, and the
+you will understand how `portico_render_run`, display-list recording, and the
 encoder transform stack fit together.
 
 ## Step 1 — Start from a Known-good Skeleton
 
 Open [`examples/getting_started/canvas_window.c`](../../examples/getting_started/canvas_window.c).
-The example links only `portico_window` and `optics_gfx`, owns a native window
-via `portico_window_run`, and records each frame inside its `.record` callback:
+The example calls `portico_render_run` to connect the Portico window
+loop to Optics. Your application records each frame in its `.record` callback.
 
 ```c
 static void on_record(optics_gfx_encoder *enc, float scale, void *user)
 ```
 
-`window` manages the Vulkan device, swapchain surface, resize handling, and
-frame pacing; your callback only records vector commands into `enc`.
+`portico-window` dispatches input, schedules frames and reports resizes.
+`portico-render` creates the Optics device and surface, forwards resize
+requests and replays the recorded commands. `optics-gfx` manages the
+swapchain and submits work to the GPU.
 
 ## Step 2 — Minimum Viable Frame
 
@@ -85,7 +87,7 @@ refresh cadence.
 
 ## Step 5 — Handle Input
 
-`portico_window_opts.on_event` receives typed pointer, keyboard, and window
+`portico_render_opts.on_event` receives typed pointer, keyboard, and window
 events before they are folded:
 
 ```c
@@ -104,8 +106,8 @@ static portico_window_event_disposition on_event(portico_window_event *ev, void 
 
 ## What you now know
 
-- How `portico_window_run` owns the window, Vulkan device, swapchain, and resize
-  lifecycle so 2D apps only record display lists.
+- How `portico_render_run` connects window events and frame scheduling
+  to an Optics Canvas.
 - How `optics_gfx_encoder_draw_geometry` pairs `optics_gfx_geometry` with an
   `optics_gfx_brush` via a single options descriptor.
 - How the encoder transform stack (`save` / `restore` / `translate` / `rotate` /

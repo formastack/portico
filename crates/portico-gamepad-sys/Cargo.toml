@@ -1,0 +1,17 @@
+[package]
+workspace = "../.."
+name = "portico-gamepad-sys"
+description = "Native gamepad C ABI bindings for Portico"
+publish = false
+links = "portico_gamepad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+portico-build.workspace = true
+
+[features]
+static = []

@@ -20,7 +20,7 @@ fn version_string_matches_buildtime_macros() {
 fn backend_name_is_a_documented_spelling() {
     let name = backend_name();
     assert!(
-        ["wayland", "win32", "cocoa", "none"].contains(&name),
+        ["wayland", "win32", "android", "cocoa", "none"].contains(&name),
         "unexpected backend name: {name}"
     );
 }
@@ -145,6 +145,7 @@ fn post_to_main_thread_without_a_loop_reports_failure() {
     );
 }
 
+#[cfg(not(target_os = "android"))]
 #[test]
 #[ignore = "spawns interactive host file dialog; run with --ignored in an interactive session"]
 fn pick_save_path_interactive_smoke() {

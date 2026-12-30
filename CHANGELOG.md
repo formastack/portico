@@ -2,9 +2,65 @@
 
 ## Unreleased
 
+- Deliver Android input on the next raw frame, refresh native dimensions
+  on resize and end active gestures before pause and close. Cancel held
+  controller input when Android stops delivering events.
+- Use `portico_android::main!(run, with_activity)` for bounded Activity
+  snapshots and optional controller forwarding. C and Rust omit snapshots
+  above 64 KiB. The existing directories-only entry remains available.
+- Add explicit `AppDirs::create_all()` and reject paths with NUL, parent
+  components or a cache root covering persistent storage. Android directory
+  lookup, input services and controller discovery share JNI attachment rules.
+
+- Build native windows, events, PCM output and controllers independently
+  of Optics. The root Cargo workspace also provides application directories
+  and Android startup. The graphics workspace lives under `crates/`.
+- **Breaking window ABI change in 0.0.138.** Use `portico_window_run` with
+  your own renderer. Optics device callbacks, Canvas recording and pixel
+  readback move to `portico-render`. Observe pause and resume through
+  `on_event`. Rebuild all native and Rust consumers.
+- Rust event callbacks now borrow `&portico_window::Event`. Return
+  `false` to consume droppable events. The native and headless app drivers
+  share callback handling and keep Rust unwinding outside C.
+- Drain accepted main-thread posts before teardown. Reject ambiguous
+  worker posts when multiple headless sessions are running.
+- Report the failing graphics operation during presentation setup. Preserve
+  device failures across Android surface replacement.
+- Start the Wayland frame callback timeout at buffer commit. Report a
+  stalled submission separately so slow startup cannot cancel a pending
+  callback before the first buffer reaches the compositor.
+- Keep Wayland event handling responsive during a threaded buffer commit.
+  Preserve the pending frame through idle periods, recover a missing
+  presentation ticket and drain accepted posts before joining the worker.
+  Pacing reports include submission stalls and the slowest submission gap.
+- Match Wayland presentation feedback to the submitted frame and its
+  geometry. Cancel unused feedback on abandoned frames. The pacing
+  report separates size changes, steady sizes and unknown geometry.
+- Reuse Wayland buffers across nearby window sizes when the compositor
+  supports cropping. Keep the visible pixels and frame captures at the
+  requested size. Plan both buffer axes together during sustained growth
+  or shrinkage and keep rounded axes exact at fractional scales.
+  The isolated `drag` workload and pacing reports link size
+  changes to first submissions and presentation feedback, separating
+  frames that needed a surface resize from frames that reused storage.
+- Keep Win32 wakeups pending across nested message loops, release
+  pending clipboard requests on shutdown and balance OLE initialization.
+  Drain accepted callbacks and service synchronous window messages while
+  joining the presentation worker.
+- Preserve raw frame input across skipped paints on Win32 and Wayland.
+  Apply new Win32 display scales before resizing, track pixel-only changes
+  and honor single-axis size limits. Release mouse capture on cancellation
+  and reset interrupted UTF-16 input on focus and IME transitions.
+- Terminate committed UTF-8 scalars for Windows and Android event callbacks.
+  Validate the initial WASAPI packet before reporting a working output.
+  Keep XInput controller IDs stable across transient sampling errors.
+- Verify the installed Android SDK and run native C and Rust tests on
+  one device without installing an app. Both the independent platform
+  build and the combined SDK exercise AAudio with silent samples.
+- Report loss of a PipeWire output when the server remains alive. Publish
+  Linux controller state at input report boundaries and commit Android
+  device scans only after successful enumeration.
 - Extract the native window hosts, UI toolkit and application shell from
   Optics. Install Portico headers, libraries and pkg-config files separately.
   The [migration guide](README.md#migrate-an-existing-client) covers C,
   Rust and Android entry points.
-- Provide safe and raw Rust bindings, application directory resolution and
-  reusable Android NativeActivity startup.

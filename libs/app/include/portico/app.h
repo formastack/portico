@@ -1,27 +1,19 @@
-/*
- * app/app.h — the application shell: ui running in a native window.
- *
- * window owns the window, the event pump and the frame cadence and depends on
- * gfx only. ui is a headless UI engine and depends on no windowing system.
- * app is the one place the two meet: it implements window's UI-host seam
- * (<portico/window/host.h>) over a ui context, once, for every platform backend.
+/* Application shell joining Portico UI to native windows and headless
+ * sessions through the Optics render adapter. The application chooses
+ * navigation, persistent state and background behavior.
  *
  *     portico_app_run(&(portico_app_opts){
  *         .title = "Hello",
  *         .build = build,          // immediate-mode ui widgets, every frame
  *     });
  *
- * What app does on the application's behalf:
- *   - creates the ui context on window's device and releases it in order;
- *   - folds portico_window_input into portico_ui_input and runs portico_ui_begin / build /
- * portico_ui_end;
- *   - publishes ui snapshots to window's presentation pipeline;
- *   - maps the OS colour scheme and accessibility preferences onto the theme;
- *   - wires the ui clipboard and drag source to the window's;
- *   - exposes the ui semantic tree to the platform accessibility bridge.
+ * The shell creates the UI context, translates portico_window_input into
+ * portico_ui_input and publishes immutable UI snapshots to the render
+ * adapter. It connects the toolkit to the platform's theme, accessibility,
+ * clipboard and drag-and-drop services.
  *
- * Window, cursor, file-dialog and capability APIs are window's and are used
- * directly (<portico/window.h>).
+ * Use <portico/window.h> directly for window control, cursors, file dialogs
+ * and capability queries.
  */
 #ifndef PORTICO_APP_H
 #define PORTICO_APP_H
@@ -30,6 +22,7 @@
 #include <stdint.h>
 
 #include <optics/gfx/core.h>
+#include <portico/render/headless.h>
 #include <portico/ui.h>
 #include <portico/window.h>
 
@@ -51,7 +44,7 @@ extern "C" {
 
 #define PORTICO_APP_VERSION_MAJOR 0
 #define PORTICO_APP_VERSION_MINOR 0
-#define PORTICO_APP_VERSION_PATCH 137
+#define PORTICO_APP_VERSION_PATCH 138
 
 /* Packed integer version, monotonic — identical layout to
  * OPTICS_GFX_VERSION_NUMBER (major in bits 16..23, minor 8..15, patch 0..7). */
@@ -69,13 +62,14 @@ PORTICO_APP_API const char *portico_app_version_string(void);
  * events in `on_event`, before they are folded). */
 typedef void (*portico_app_build_fn)(portico_ui *ui, const portico_ui_input *in, void *user);
 
-/* Application-resource lifecycle. `start` runs once the device and the ui
- * context exist and before the first frame; returning false aborts the run.
- * `stop` runs after the frame loop while both are still alive, and only when
- * `start` was absent or returned true. The ui context is released after
- * `stop`, and that is when per-node state destructors (ADR-0198) run for
- * nodes still alive: anything a destructor reaches must outlive `stop`, so
- * keep it in `user` storage that outlives portico_app_run. */
+/* `start` runs after UI creation and before the first frame. Returning false
+ * aborts setup. The shell calls `stop` before releasing the UI context if
+ * `start` was absent or returned true. A headless CPU session supplies
+ * nullptr for the device. Android device recovery may repeat this pair.
+ * Observe application pause and resume separately through `on_event`.
+ *
+ * Per-node state destructors (ADR-0198) for surviving nodes run when the
+ * context is released. Keep data they use alive through teardown. */
 typedef bool (*portico_app_start_fn)(portico_ui *ui, optics_gfx_device *device, void *user);
 typedef void (*portico_app_stop_fn)(portico_ui *ui, optics_gfx_device *device, void *user);
 
@@ -110,8 +104,8 @@ typedef struct portico_app_opts {
     portico_app_start_fn start;        /* resource setup (optional)             */
     portico_app_stop_fn stop;          /* resource teardown (optional)          */
     portico_app_build_fn build;        /* per-frame UI build (optional)         */
-    portico_window_record_fn record;   /* host canvas content under the UI (optional) */
-    portico_window_prepare_fn prepare; /* pre-canvas GPU pass (optional)        */
+    portico_render_record_fn record;   /* host canvas content under the UI (optional) */
+    portico_render_prepare_fn prepare; /* pre-canvas GPU pass (optional)        */
     void *user;                        /* passed to every callback              */
     /* Runtime in-process DevTools (ADR-0195). Off by default. The toggle is
      * Ctrl+Shift+I under the PC key convention and Cmd+Option+I under MAC. */
@@ -150,7 +144,8 @@ PORTICO_APP_API void portico_app_quit(void);
 PORTICO_APP_API void portico_app_request_frame(void);
 
 /* Thread-safe: post `fn(user)` to run on the application main thread.
- * Returns 0 if queued, -1 if no application loop is active. */
+ * Same ownership as portico_window_post_to_main_thread. Returns 0 for
+ * exactly one invocation, including at shutdown, or -1 on rejection. */
 [[nodiscard]] PORTICO_APP_API int portico_app_post(portico_app_main_fn fn, void *user);
 
 /* Query the active application window's logical size. Returns false outside
@@ -195,7 +190,7 @@ portico_app_headless_step(portico_app_headless *session, float dt_seconds);
 
 /* Borrow the underlying headless window session for event injection, pixel
  * readback, close/frame queries, and semantic accessibility tree walks. */
-[[nodiscard]] PORTICO_APP_API portico_window_headless *
+[[nodiscard]] PORTICO_APP_API portico_render_headless *
 portico_app_headless_window(portico_app_headless *session);
 
 #ifdef __cplusplus

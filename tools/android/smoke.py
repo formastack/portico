@@ -6,7 +6,6 @@ from dataclasses import dataclass
 import hashlib
 import json
 from io import BytesIO
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -14,19 +13,14 @@ import time
 from typing import NamedTuple
 import uuid
 
+from device import ADB, device_info, pin_device, shell
 from optics_lab import evidence
 from verify import ACTIVITY, CHECKS, NATIVE_ACTIVITY, PACKAGE
 
-SDK = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-ADB = Path(SDK) / "platform-tools/adb" if SDK else "adb"
 ANIMATION_POLL_SECONDS = 5
 FRAME_WINDOW_SECONDS = evidence.FRAME_WINDOW_SECONDS
 SOAK_TIMEOUT_MARGIN_SECONDS = evidence.SOAK_TIMEOUT_MARGIN_SECONDS
 presentation_window_count = evidence.presentation_window_count
-
-
-def shell(*args):
-    return subprocess.check_output([ADB, "shell", *args], timeout=15, text=True).strip()
 
 
 def launch(component):
@@ -41,7 +35,7 @@ def focused():
         if PACKAGE + "/" in shell("dumpsys window | grep mCurrentFocus || true"):
             return
         time.sleep(0.15)
-    raise SystemExit("Optics lost focus, stopping input")
+    raise SystemExit("Portico lost focus, stopping input")
 
 
 def check_pixels(scale):
@@ -69,25 +63,17 @@ def log(pid, *, injected=False, since=None):
         raise SystemExit("App process changed")
     start = ("-T", since) if since else ()
     output = shell("logcat", "-d", *start, "--pid=" + pid, "-v", "brief",
-                   "Optics:V", "vulkan:E", "Vulkan:E", "VulkanValidationLayer:E", "'*:S'")
+                   "Portico:V", "Optics:V", "vulkan:E", "Vulkan:E", "VulkanValidationLayer:E", "'*:S'")
     errors = [line for line in output.splitlines() if line.startswith(("E/", "F/"))]
     if injected:
-        expected = [line for line in errors if line.startswith("E/Optics ")
-                    and "present failed (OPTICS_GFX_ERROR_DEVICE_LOST)" in line]
+        expected = [line for line in errors if line.startswith("E/Portico ")
+                    and "present failed (PORTICO_WINDOW_DEVICE_LOST)" in line]
         if len(expected) != 1 or output.count("device created:") != 2:
             raise SystemExit("Expected exactly one synthetic device loss and a fresh device")
         errors.remove(expected[0])
     if errors:
         raise SystemExit("\n".join(errors[:8]))
     return output
-
-
-def pin_device():
-    # Never redirect later input to another phone after a USB disconnect.
-    serial = subprocess.check_output([ADB, "get-serialno"], text=True, timeout=10).strip()
-    if not serial or serial == "unknown" or len(serial.split()) != 1:
-        raise SystemExit("Select one Android device")
-    os.environ["ANDROID_SERIAL"] = serial
 
 
 def installed_digest():
@@ -162,7 +148,7 @@ def home(pid):
     raise SystemExit("Home did not detach the live window")
 
 
-def device_info(output, require_validation):
+def gpu_info(output, require_validation):
     devices = re.findall(r"device created: (.+)", output)
     if len(devices) != 1 or "headless=no" not in devices[0]:
         raise SystemExit("Expected one presenting device across all generations")
@@ -205,7 +191,7 @@ def restart(component, pid, args, device):
     saved = re.findall(r"demo state restored rotations=(\d+)", output)
     if saved != [str(args.cycles)]:
         raise SystemExit(f"Incorrect restored state after {args.cycles} rotations: {saved}")
-    if device_info(output, args.require_validation) != device:
+    if gpu_info(output, args.require_validation) != device:
         raise SystemExit("Device configuration changed after process restart")
     if args.pixels:
         check_pixels(surface.scale)
@@ -381,7 +367,7 @@ def main():
     resolved = shell("cmd", "package", "resolve-activity", "--brief", PACKAGE)
     component = resolved.rsplit("\n", 1)[-1]
     if component not in (PACKAGE + "/" + ACTIVITY, PACKAGE + "/" + NATIVE_ACTIVITY):
-        raise SystemExit("Install an Portico demo APK first")
+        raise SystemExit("Install a Portico demo APK first")
     if args.services:
         if not component.endswith("/" + ACTIVITY):
             parser.error("--services requires the debug UI APK")
@@ -390,7 +376,7 @@ def main():
     launch(component)
     pid = shell("pidof", PACKAGE)
     surface = wait_present(pid)
-    device = device_info(log(pid), args.require_validation)
+    device = gpu_info(log(pid), args.require_validation)
     print(device, flush=True)
     if args.pixels:
         check_pixels(surface.scale)
@@ -419,7 +405,7 @@ def main():
               f"resumed generation {surface.generation}", flush=True)
     focused()
     final = log(pid)
-    if device_info(final, args.require_validation) != device or not presented_surface(final):
+    if gpu_info(final, args.require_validation) != device or not presented_surface(final):
         raise SystemExit("Lost presentation after resume")
     configurations = final.count("surface attached generation=")
     detachments = final.count("surface detached generation=")
@@ -449,9 +435,7 @@ def main():
     if args.report:
         report = {
             "apk_sha256": digest,
-            "model": shell("getprop", "ro.product.model"),
-            "sdk": int(shell("getprop", "ro.build.version.sdk")),
-            "page_size": int(shell("getconf", "PAGE_SIZE")),
+            **device_info(shell),
             "component": component, "gpu": device, "services_and_injected_loss": args.services,
             "pixels": args.pixels, "keyboard": args.keyboard, "process_restart": args.process_restart,
             "transitions": transitions, "configurations": configurations,

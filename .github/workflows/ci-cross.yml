@@ -83,7 +83,7 @@ jobs:
           export PATH="/c/slang/bin:$PATH"
           meson setup ../optics/build ../optics --buildtype=debugoptimized
           meson compile -C ../optics/build
-          meson setup build -Dtests=true --buildtype=debugoptimized \
+          meson setup build -Drender=enabled -Dtests=true --buildtype=debugoptimized \
             -Dpkg_config_path="$(cygpath -m "$PWD/../optics/build/meson-uninstalled")"
           echo "$(cygpath -w "$PWD/../optics/build/libs/gfx")" >> "$GITHUB_PATH"
           echo "$(cygpath -w "$PWD/../optics/build/libs/text")" >> "$GITHUB_PATH"

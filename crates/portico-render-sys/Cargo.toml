@@ -1,0 +1,21 @@
+[package]
+workspace = ".."
+name = "portico-render-sys"
+description = "FFI for the optional Optics presentation adapter and offscreen driver"
+publish = false
+links = "portico_render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+optics-gfx-sys.workspace = true
+portico-window-sys.workspace = true
+
+[build-dependencies]
+optics-build.workspace = true
+
+[features]
+static = ["optics-gfx-sys/static", "portico-window-sys/static"]

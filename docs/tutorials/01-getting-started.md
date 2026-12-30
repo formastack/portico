@@ -1,6 +1,8 @@
 # Getting Started
 
-Build and launch a native Portico application on Linux.
+Build and launch a Portico widget application on Wayland. This tutorial
+uses the optional Optics integration. To use only native services or your
+own renderer, follow the [standalone build](../how-to/build-and-run.md#1-configure-and-build).
 
 ## Step 1 — Prepare the Environment
 
@@ -41,7 +43,7 @@ Start from Portico with a matching Optics checkout in `../optics`.
 ```sh
 meson setup ../optics/build ../optics
 meson compile -C ../optics/build
-meson setup build -Dtests=true -Dexamples=true -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)"
+meson setup build -Drender=enabled -Dtests=true -Dexamples=true -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)"
 meson compile -C build
 meson test -C build
 ```

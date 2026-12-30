@@ -1,8 +1,15 @@
 # Portico documentation
 
+**A cross-platform framework for native applications.**
+
 ## Using Portico
 
-- [Tutorials](tutorials/index.md) build a first window and draw on its canvas.
+Choose [an entry point](explanation/application-architecture.md#choose-an-entry-point)
+for your host. Native services work with your own renderer or with no
+renderer. The optional graphics packages use
+[Optics](https://github.com/ming2k/optics) for drawing and text.
+
+- [Tutorials](tutorials/index.md) build a widget application and draw directly on a Canvas.
 - [How-to guides](how-to/index.md) cover native integrations and Rust usage.
 - [Reference](reference/index.md) describes ownership, ABI and threading.
 - [Explanation](explanation/index.md) covers the framework design.

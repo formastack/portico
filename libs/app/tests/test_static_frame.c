@@ -1,3 +1,4 @@
+#include <portico/render.h>
 /* A static host skips recording and presentation until the next input event. */
 #include "optics_test.h"
 
@@ -48,22 +49,22 @@ int main(void) {
     };
     portico_app_headless *app = nullptr;
     OT_REQUIRE(portico_app_headless_create(&opts, &app) == OPTICS_GFX_OK);
-    portico_window_headless *win = portico_app_headless_window(app);
+    portico_render_headless *win = portico_app_headless_window(app);
 
     /* First frame always presents */
     OT_REQUIRE(portico_app_headless_step(app, 1.0f / 60.0f) == OPTICS_GFX_OK);
-    OT_EXPECT(portico_window_headless_last_presented(win));
+    OT_EXPECT(portico_render_headless_last_presented(win));
     OT_EXPECT(ctx.record_calls == 1);
 
     /* Second frame still not static -> presents */
     OT_REQUIRE(portico_app_headless_step(app, 1.0f / 60.0f) == OPTICS_GFX_OK);
-    OT_EXPECT(portico_window_headless_last_presented(win));
+    OT_EXPECT(portico_render_headless_last_presented(win));
     OT_EXPECT(ctx.record_calls == 2);
 
     /* Declare host static with zero UI damage -> presentation and record must skip */
     ctx.mark_static = true;
     OT_REQUIRE(portico_app_headless_step(app, 1.0f / 60.0f) == OPTICS_GFX_OK);
-    OT_EXPECT(!portico_window_headless_last_presented(win));
+    OT_EXPECT(!portico_render_headless_last_presented(win));
     OT_EXPECT(ctx.record_calls == 2);
 
     /* Any user input overrides static skip on the next frame */
@@ -71,9 +72,9 @@ int main(void) {
         .type = PORTICO_WINDOW_EVENT_POINTER_MOVE,
         .pointer = {.x = 50.0f, .y = 50.0f},
     };
-    OT_EXPECT(portico_window_headless_push_event(win, &ev));
+    OT_EXPECT(portico_render_headless_push_event(win, &ev));
     OT_REQUIRE(portico_app_headless_step(app, 1.0f / 60.0f) == OPTICS_GFX_OK);
-    OT_EXPECT(portico_window_headless_last_presented(win));
+    OT_EXPECT(portico_render_headless_last_presented(win));
     OT_EXPECT(ctx.record_calls == 3);
 
     portico_app_headless_destroy(app);

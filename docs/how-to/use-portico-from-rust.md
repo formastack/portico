@@ -1,8 +1,21 @@
 # Use Portico from a Rust Project
 
-Keep the two source trees as siblings. Portico's Cargo workspace resolves
-its Optics dependencies by path. The application in this example lives
-alongside both trees.
+For directories, native windows, audio, gamepads or the Android host,
+use a single Portico checkout. The root workspace has no graphics
+dependencies. For example, a client can use the window and audio crates
+with its own renderer.
+
+```toml
+[dependencies]
+portico-window = { path = "../portico/crates/portico-window" }
+portico-audio = { path = "../portico/crates/portico-audio" }
+```
+
+Implement `portico_window::Handler` and pass it to `Window::run`.
+[The platform example](../../crates/portico-android/examples/platform_probe.rs)
+shows NativeActivity, audio lifecycle and controller forwarding.
+
+For the following UI application, put the two source trees side by side.
 
 ```text
 projects/
@@ -16,7 +29,7 @@ projects/
 Install Rust 1.85 or newer, libclang for bindgen, pkg-config and the
 [native build dependencies](../tutorials/01-getting-started.md). Set
 `LIBCLANG_PATH` to libclang's directory if the build script cannot find it.
-Use the Optics version pinned in [Cargo.toml](../../Cargo.toml).
+Use the Optics version pinned in [crates/Cargo.toml](../../crates/Cargo.toml).
 
 ## 2. Build the native libraries
 
@@ -85,8 +98,9 @@ Keep all headers and libraries from the same revision of their project.
 For installed packages, add both pkg-config directories to
 `PKG_CONFIG_PATH`. The installed C packages still require the sibling Rust
 sources for Cargo path resolution. To disable Meson auto-build for both
-projects, set `OPTICS_NO_AUTO_BUILD=1`. Set `OPTICS_CACHE_DIR` to relocate
-the build caches. For Cargo and Rust Analyzer to use the same builds,
+projects, set `OPTICS_NO_AUTO_BUILD=1` and `PORTICO_NO_AUTO_BUILD=1`.
+Standalone native packages build under Cargo's output directory.
+For Cargo and Rust Analyzer to use the same builds,
 set the variables in `hello/.cargo/config.toml` under `[env]`.
 
 ## 5. Make the shared libraries loadable
@@ -119,7 +133,7 @@ From `hello/`, run `cargo run` in a graphical session. Click **Count** and
 check that the number increments.
 
 For a display-free smoke test, run
-`cargo test --locked -p portico-app --test headless_e2e headless_app_e2e_cpu`
+`cargo test --manifest-path crates/Cargo.toml --locked -p portico-app --test headless_e2e headless_app_e2e_cpu`
 from `portico/`. For a mobile entry point, see the
 [Android guide](run-on-android.md) and the
-[Rust NativeActivity example](../../crates/portico-android/examples/portico_mobile.rs).
+[Rust NativeActivity example](../../crates/portico-app/examples/portico_mobile.rs).

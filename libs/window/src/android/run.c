@@ -4,6 +4,7 @@
 #include "a11y/a11y_prefs_internal.h"
 #include "android/a11y_prefs.h"
 #include "android/accessibility.h"
+#include "android/back.h"
 #include "android/clipboard.h"
 #include "android/ime.h"
 #include "android/keyboard.h"
@@ -38,32 +39,23 @@ typedef struct android_window {
     AChoreographer *clock;
     portico_window_pacer pacer;
     portico_window_accum input;
-    optics_gfx_point size;
+    portico_window_point size;
     float scale;
     android_contacts contacts;
     android_keyboard keyboard;
     android_clipboard clipboard;
     ARect content;
     bool ui_started, started, closing, failed;
-    bool resumed, focused, drawable, resize, repaint, input_changed;
+    bool resumed, focused, drawable, check_extent, resize, repaint, input_changed;
     bool animate, skip, unchanged, pulse_pending;
     int64_t pulse_ns, last_ns, wake_ns;
 } android_window;
 
 static thread_local portico_window_android_opts bound;
-static atomic_flag running = ATOMIC_FLAG_INIT;
 static thread_local android_window *active;
 
-/* The wakeup queue invokes kicks outside its lock. A delayed kick must
- * never dereference a looper after its android_main has returned. */
-static pthread_mutex_t wake_lock = PTHREAD_MUTEX_INITIALIZER;
-static ALooper *wake_looper;
-
 static void kick(void *user) {
-    pthread_mutex_lock(&wake_lock);
-    if (wake_looper)
-        ALooper_wake(wake_looper);
-    pthread_mutex_unlock(&wake_lock);
+    ALooper_wake(user);
 }
 
 bool android_services_wake(void) {
@@ -78,8 +70,8 @@ void portico_window_android_bind(const portico_window_android_opts *opts) {
     bound = opts ? *opts : (portico_window_android_opts){};
 }
 
-bool portico_window_android_content_rect(optics_gfx_rect *out) {
-    if (!out || !active || !active->drawable || !active->presenter.surface || active->scale <= 0)
+bool portico_window_android_content_rect(portico_window_rect *out) {
+    if (!out || !active || !active->drawable || !active->presenter.attached || active->scale <= 0)
         return false;
     const ARect rect = active->content;
     const float x = fmaxf(0.0f, (float)rect.left / active->scale);
@@ -88,7 +80,7 @@ bool portico_window_android_content_rect(optics_gfx_rect *out) {
     const float bottom = fminf(active->size.y, (float)rect.bottom / active->scale);
     if (right <= x || bottom <= y)
         return false;
-    *out = (optics_gfx_rect){x, y, right - x, bottom - y};
+    *out = (portico_window_rect){x, y, right - x, bottom - y};
     return true;
 }
 
@@ -125,7 +117,7 @@ void portico_window_close(void) {
 bool portico_window_get_geometry(int32_t *width, int32_t *height) {
     if (portico_window_headless__active())
         return portico_window_headless__get_geometry(width, height);
-    if (!active || !active->presenter.surface)
+    if (!active || !active->presenter.attached)
         return false;
     if (width)
         *width = (int32_t)ceilf(active->size.x);
@@ -173,27 +165,14 @@ size_t portico_window_query_system_locale(char *out, size_t capacity) {
     return 2;
 }
 
-static void log_message(optics_gfx_log_level level, const char *file, int line, const char *fmt,
-                        const char *msg, void *user) {
-    const int priority = level == OPTICS_GFX_LOG_ERROR  ? ANDROID_LOG_ERROR
-                         : level == OPTICS_GFX_LOG_WARN ? ANDROID_LOG_WARN
-                         : level == OPTICS_GFX_LOG_INFO ? ANDROID_LOG_INFO
-                                                        : ANDROID_LOG_DEBUG;
-    __android_log_print(priority, "Optics", "%s:%d %s", file ? file : "gfx", line, msg ? msg : "");
-}
-
-void android_log_failure(const char *stage, optics_gfx_result r) {
-    if (r == OPTICS_GFX_ERROR_SURFACE_LOST) {
-        __android_log_print(ANDROID_LOG_DEBUG, "Optics", "%s requested swapchain resize", stage);
+void android_log_failure(const char *stage, portico_window_result result) {
+    if (result == PORTICO_WINDOW_DEVICE_LOST) {
+        __android_log_print(ANDROID_LOG_ERROR, "Portico", "%s failed (PORTICO_WINDOW_DEVICE_LOST)",
+                            stage);
         return;
     }
-    optics_gfx_error_info error = {};
-    optics_gfx_get_last_error(&error);
-    const bool retry = r == OPTICS_GFX_ERROR_NATIVE_SURFACE_LOST || r == OPTICS_GFX_ERROR_TIMEOUT;
-    __android_log_print(retry ? ANDROID_LOG_WARN : ANDROID_LOG_ERROR, "Optics",
-                        "%s failed (%s) %s %s backend=%d", stage, optics_gfx_result_string(r),
-                        error.function ? error.function : "", error.message ? error.message : "",
-                        error.backend_code);
+    __android_log_print(result == PORTICO_WINDOW_FAILED ? ANDROID_LOG_ERROR : ANDROID_LOG_WARN,
+                        "Portico", "%s returned %u", stage, (unsigned)result);
 }
 
 static float density(const android_window *w) {
@@ -204,49 +183,36 @@ static float density(const android_window *w) {
 
 static void detach(android_window *w) {
     android_presenter *p = &w->presenter;
-    if (!p->surface)
+    if (!p->attached)
         return;
     android_presenter_stop(p);
-    const optics_gfx_result idle = optics_gfx_device_wait_idle(p->device);
-    optics_gfx_canvas_release(p->canvas);
-    p->canvas = nullptr;
-    optics_gfx_surface_release(p->surface);
-    p->surface = nullptr;
-    if (idle == OPTICS_GFX_ERROR_DEVICE_LOST ||
-        atomic_load(&p->error) == OPTICS_GFX_ERROR_DEVICE_LOST)
-        atomic_store(&p->error, OPTICS_GFX_ERROR_DEVICE_LOST);
-    else
-        atomic_store(&p->error, OPTICS_GFX_OK);
-    __android_log_print(ANDROID_LOG_INFO, "Optics", "surface detached generation=%u",
+
+    const portico_window_result idle = output_detach(p->opts);
+    p->attached = false;
+    const portico_window_result result = android_detach_result(atomic_load(&p->error), idle);
+    atomic_store(&p->error, result);
+    __android_log_print(ANDROID_LOG_INFO, "Portico", "surface detached generation=%u",
                         p->generation);
 }
 
-static void shutdown_device(android_window *w) {
+static portico_window_result shutdown_device(android_window *w) {
     android_presenter *p = &w->presenter;
     const portico_window_opts *cfg = p->opts;
     detach(w);
-    if (w->started && cfg->stop)
-        cfg->stop(p->device, cfg->user);
-    if (w->ui_started) {
-        portico_window__ui_stop(cfg->ui);
-        (void)optics_gfx_device_wait_idle(p->device);
-        portico_window__ui_destroy(cfg->ui);
-    }
+
+    output_shutdown(cfg);
     w->started = w->ui_started = false;
-    if (p->device)
-        optics_gfx_device_release(p->device);
-    p->device = nullptr;
-    atomic_store(&p->error, OPTICS_GFX_OK);
+    return atomic_exchange(&p->error, PORTICO_WINDOW_OK);
 }
 
 static void update_geometry(android_window *w) {
     const android_presenter *p = &w->presenter;
     const portico_window_opts *cfg = p->opts;
-    const bool swapped = p->info.rotation == OPTICS_GFX_SURFACE_ROTATION_90 ||
-                         p->info.rotation == OPTICS_GFX_SURFACE_ROTATION_270;
+
     const float scale = density(w);
-    w->size.x = (float)(swapped ? p->info.height : p->info.width) / scale;
-    w->size.y = (float)(swapped ? p->info.width : p->info.height) / scale;
+    const bool swapped = (p->buffer.quarter_turns & 1u) != 0;
+    w->size.x = (float)(swapped ? p->buffer.height : p->buffer.width) / scale;
+    w->size.y = (float)(swapped ? p->buffer.width : p->buffer.height) / scale;
     if (w->scale != scale) {
         w->scale = scale;
         portico_window_emit_scale(scale);
@@ -256,61 +222,45 @@ static void update_geometry(android_window *w) {
     portico_window_emit_resize((uint32_t)ceilf(w->size.x), (uint32_t)ceilf(w->size.y));
 }
 
-static optics_gfx_result configure(android_window *w, uint32_t width, uint32_t height) {
+static portico_window_result configure(android_window *w, uint32_t width, uint32_t height) {
     android_presenter *p = &w->presenter;
     const portico_window_opts *cfg = p->opts;
-    if (!p->device) {
-        optics_gfx_device_desc desc = OPTICS_GFX_DEVICE_DESC_INIT;
-        desc.presentation = OPTICS_GFX_NATIVE_SURFACE_ANDROID;
-        desc.log = log_message;
-        desc.validation = OPTICS_GFX_VALIDATION_AUTO;
-        const optics_gfx_result r = optics_gfx_device_create(&desc, &p->device);
-        if (r != OPTICS_GFX_OK)
-            return r;
-    }
-    if (!p->surface) {
-        optics_gfx_surface_native_desc native = OPTICS_GFX_SURFACE_NATIVE_DESC_INIT;
-        native.kind = OPTICS_GFX_NATIVE_SURFACE_ANDROID;
-        native.handle_a = w->app->window;
-        optics_gfx_surface_desc surface = OPTICS_GFX_SURFACE_DESC_INIT;
-        surface.next = &native;
-        surface.width = width;
-        surface.height = height;
-        surface.vsync = true;
-        const optics_gfx_result r = optics_gfx_surface_create(p->device, &surface, &p->surface);
-        if (r != OPTICS_GFX_OK)
-            return r;
-        optics_gfx_canvas_desc canvas = OPTICS_GFX_CANVAS_DESC_INIT;
-        canvas.surface = p->surface;
-        const optics_gfx_result cr = optics_gfx_canvas_create(&canvas, &p->canvas);
-        if (cr != OPTICS_GFX_OK) {
-            detach(w);
-            return cr;
-        }
-    } else {
-        android_presenter_stop(p);
-        const optics_gfx_result r = optics_gfx_surface_resize(p->surface, width, height);
-        if (r != OPTICS_GFX_OK)
-            return r;
-    }
 
+    if (p->attached) {
+        android_presenter_stop(p);
+        /* A draw may have completed after wait_ms checked the worker.
+         * Handle its result before restarting the presentation thread. */
+        const portico_window_result result = atomic_load(&p->error);
+        if (result != PORTICO_WINDOW_OK)
+            return result;
+    }
+    p->native = (portico_window_surface){.kind = PORTICO_WINDOW_SURFACE_ANDROID,
+                                         .window = w->app->window,
+                                         .width = width,
+                                         .height = height,
+                                         .scale = density(w)};
+    const portico_window_ui_services services =
+        android_clipboard_services(&w->clipboard, w->app->activity);
+    if (!p->attached || cfg->presenter) {
+        portico_window_result r = output_attach(cfg, &p->native, &services,
+                                                cfg->dark || portico_window_system_prefers_dark());
+        if (r != PORTICO_WINDOW_OK)
+            return r;
+    }
+    p->attached = true;
+    if (w->closing)
+        return PORTICO_WINDOW_OK;
+    p->buffer = cfg->presenter && cfg->presenter->buffer_info
+                    ? cfg->presenter->buffer_info(cfg->presenter->user)
+                    : (portico_window_buffer_info){width, height, 0};
     ++p->generation;
-    optics_gfx_surface_get_info(p->surface, &p->info);
     update_geometry(w);
-    __android_log_print(ANDROID_LOG_INFO, "Optics",
+    __android_log_print(ANDROID_LOG_INFO, "Portico",
                         "surface attached generation=%u extent=%ux%u rotation=%u scale=%.3f",
-                        p->generation, p->info.width, p->info.height, 90u * p->info.rotation,
-                        w->scale);
+                        p->generation, p->buffer.width, p->buffer.height,
+                        90u * p->buffer.quarter_turns, w->scale);
     if (!w->started) {
-        const portico_window_ui_start_info info = {
-            .device = p->device,
-            .scale = w->scale,
-            .dark = cfg->dark || portico_window_system_prefers_dark(),
-            .services = android_clipboard_services(&w->clipboard, w->app->activity),
-        };
-        w->ui_started = portico_window__ui_start(cfg->ui, &info);
-        if (!w->ui_started || (cfg->start && !cfg->start(p->device, cfg->user)))
-            return OPTICS_GFX_ERROR_BACKEND_FAILURE;
+        w->ui_started = true;
         const portico_window_a11y_prefs prefs = portico_window_a11y_prefs_query();
         portico_window__ui_set_a11y_prefs(cfg->ui, &prefs);
         w->started = true;
@@ -318,7 +268,7 @@ static optics_gfx_result configure(android_window *w, uint32_t width, uint32_t h
     android_presenter_start(p);
     w->resize = false;
     w->repaint = true;
-    return OPTICS_GFX_OK;
+    return PORTICO_WINDOW_OK;
 }
 
 static void cancel_touch(android_window *w) {
@@ -329,11 +279,24 @@ static void cancel_touch(android_window *w) {
 }
 
 static void cancel_input(android_window *w) {
+    if (w->binding.on_input_cancel)
+        w->binding.on_input_cancel(w->binding.user);
     cancel_touch(w);
+    android_back_focus(false);
     android_ime_cancel();
     portico_window_android_keyboard_reset(&w->keyboard);
     android_discard_input(&w->input);
     w->clipboard.allow = w->clipboard.pending = false;
+}
+
+static void pause_activity(android_window *w) {
+    const bool resumed = w->resumed;
+    w->resumed = false;
+    w->last_ns = 0;
+    /* End captured gestures before the host suspends its input handlers. */
+    cancel_input(w);
+    if (resumed)
+        portico_window_emit_lifecycle(PORTICO_WINDOW_EVENT_PAUSED);
 }
 
 static portico_window_pointer_kind android_motion_pointer_kind(const AInputEvent *event,
@@ -353,6 +316,11 @@ static int32_t input(struct android_app *app, AInputEvent *event) {
     android_window *w = active;
     if (!w->focused || !w->resumed || !w->drawable || w->closing)
         return 0;
+
+    if (w->binding.on_input && w->binding.on_input(w->binding.user, event)) {
+        w->input_changed = true;
+        return 1;
+    }
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
         const bool handled =
             portico_window_android_key(&w->keyboard, &w->input, app->activity, event);
@@ -363,7 +331,8 @@ static int32_t input(struct android_app *app, AInputEvent *event) {
         return 0;
     const int action = AMotionEvent_getAction(event);
     const int kind = action & AMOTION_EVENT_ACTION_MASK;
-    const float scale = w->scale > 0.0f ? w->scale : density(w);
+    /* A density change and this event can be in the same looper batch. */
+    const float scale = density(w);
     if (kind == AMOTION_EVENT_ACTION_HOVER_MOVE || kind == AMOTION_EVENT_ACTION_HOVER_ENTER) {
         if (AMotionEvent_getPointerCount(event) > 0) {
             const portico_window_pointer_kind pkind = android_motion_pointer_kind(event, 0);
@@ -440,10 +409,18 @@ static void command(struct android_app *app, int32_t cmd) {
             const void *bytes = w->binding.save_state(&size, w->binding.user);
             /* Glue frees the old state before this command, and owns the
              * copy until handing it to NativeActivity. */
-            if (bytes && size && size <= INT32_MAX && (app->savedState = malloc(size))) {
+            if (bytes && size && size <= PORTICO_WINDOW_ANDROID_MAX_STATE_SIZE &&
+                (app->savedState = malloc(size))) {
                 memcpy(app->savedState, bytes, size);
                 app->savedStateSize = size;
             }
+        }
+        break;
+    case APP_CMD_INPUT_CHANGED:
+        /* The old queue can disappear without a final UP or focus loss. */
+        if (!app->inputQueue) {
+            cancel_input(w);
+            w->repaint = true;
         }
         break;
     case APP_CMD_INIT_WINDOW:
@@ -458,15 +435,18 @@ static void command(struct android_app *app, int32_t cmd) {
         detach(w);
         break;
     case APP_CMD_RESUME:
-        w->resumed = true;
+        if (w->closing)
+            break;
+        if (!w->resumed) {
+            w->resumed = true;
+            portico_window_emit_lifecycle(PORTICO_WINDOW_EVENT_RESUMED);
+        }
         android_a11y_prefs_sync(app->activity, true);
-        w->repaint = true;
+        w->check_extent = w->repaint = true;
         break;
     case APP_CMD_PAUSE:
     case APP_CMD_STOP:
-        w->resumed = false;
-        w->last_ns = 0;
-        cancel_input(w);
+        pause_activity(w);
         break;
     case APP_CMD_GAINED_FOCUS:
     case APP_CMD_LOST_FOCUS:
@@ -485,11 +465,7 @@ static void command(struct android_app *app, int32_t cmd) {
         [[fallthrough]];
     case APP_CMD_WINDOW_RESIZED:
         cancel_touch(w);
-        /* The producer's buffer size may lag the display by a frame. Ask
-         * the presenter to check WSI by painting, even for a static host. */
-        if (w->presenter.surface && density(w) != w->scale)
-            update_geometry(w);
-        w->repaint = true;
+        w->check_extent = w->repaint = true;
         break;
     case APP_CMD_CONTENT_RECT_CHANGED:
         /* native_app_glue updates the rectangle on the Activity thread. */
@@ -498,7 +474,7 @@ static void command(struct android_app *app, int32_t cmd) {
         pthread_mutex_unlock(&app->mutex);
         [[fallthrough]];
     case APP_CMD_WINDOW_REDRAW_NEEDED:
-        w->repaint = true;
+        w->check_extent = w->repaint = true;
         break;
     case APP_CMD_LOW_MEMORY:
         if (!w->resumed) {
@@ -510,43 +486,24 @@ static void command(struct android_app *app, int32_t cmd) {
         break;
     case APP_CMD_DESTROY:
         w->closing = true;
+        pause_activity(w);
         portico_window_emit_close();
         break;
     }
 }
 
-static optics_gfx_result publish(android_window *w, optics_gfx_color clear_color) {
+static portico_window_result publish(android_window *w, uint32_t clear_color,
+                                     const portico_window_input *input) {
     android_presenter *p = &w->presenter;
-    const portico_window_opts *cfg = p->opts;
-    optics_gfx_display_list *host = portico_window_record_host_canvas(cfg, w->scale);
-    if (cfg->record && !host)
-        return OPTICS_GFX_ERROR_BACKEND_FAILURE;
-
-    portico_window_ui_snapshot *snapshot = nullptr;
-    optics_gfx_result r = OPTICS_GFX_OK;
-    if (cfg->ui && cfg->ui->snapshot_create)
-        r = portico_window__ui_snapshot_create(cfg->ui, &snapshot);
-    if (r == OPTICS_GFX_OK) {
-        const portico_window_frame_packet_desc packet = {
-            .snapshot = snapshot,
-            .host_list = host,
-            .width = (int32_t)ceilf(w->size.x),
-            .height = (int32_t)ceilf(w->size.y),
-            .scale = w->scale,
-            .clear_color = clear_color,
-            .has_clear = !cfg->no_clear,
-            .surface_forced = w->repaint,
-            .has_host_content = cfg->record || cfg->prepare,
-        };
-        r = android_presenter_publish(p, &packet);
-        if (r == OPTICS_GFX_OK && snapshot && cfg->ui->snapshot_activate)
-            r = portico_window__ui_snapshot_activate(cfg->ui, snapshot);
-        if (r == OPTICS_GFX_OK && cfg->ui)
-            android_accessibility_update(cfg->ui, w->scale);
-    }
-    portico_window__ui_snapshot_release(cfg->ui, snapshot);
-    if (host)
-        optics_gfx_display_list_release(host);
+    p->native.scale = w->scale;
+    const portico_window_ticket ticket = {.surface = p->native,
+                                          .width = (int32_t)ceilf(w->size.x),
+                                          .height = (int32_t)ceilf(w->size.y),
+                                          .clear_color = clear_color,
+                                          .forced = w->repaint};
+    portico_window_result r = android_presenter_publish(p, &ticket, input);
+    if (r == PORTICO_WINDOW_OK && p->opts->ui)
+        android_accessibility_update(p->opts->ui, w->scale);
     return r;
 }
 
@@ -565,26 +522,35 @@ static void request_pulse(android_window *w) {
     }
 }
 
-static optics_gfx_result tick(android_window *w, int64_t *wait_ns) {
+static portico_window_result tick(android_window *w, int64_t *wait_ns) {
     const portico_window_opts *cfg = w->presenter.opts;
+    android_back_focus(w->focused);
     const int64_t now = portico_window_now_ns();
     const int64_t sim = w->pulse_ns ? w->pulse_ns : now;
     float dt = w->last_ns && sim > w->last_ns ? (float)(sim - w->last_ns) * 1e-9f : 0.0f;
     if (dt > 0.25f)
         dt = 0.25f;
-    w->last_ns = sim;
     (void)portico_window_wake_take_due(&w->wake_ns, now);
+    const bool frame_only = output_frame_only(cfg);
     portico_window_input in;
-    portico_window_input_drain(&w->input, &in, w->size, dt);
-    /* IME edits can synthesize keys. Only direct input opens clipboard access. */
-    const bool gesture = android_input_gesture(&in);
-    const bool ime_pending = android_ime_drain(&w->input, &in);
-    portico_window_ui_frame report;
-    w->clipboard.allow = w->focused && w->resumed && w->drawable && !w->closing && gesture;
-    portico_window__ui_frame(cfg->ui, &in, &report);
-    if (w->focused && cfg->ui)
-        android_ime_update(&report.text, w->scale);
-    const bool pasted = android_clipboard_deliver(&w->clipboard, cfg->ui);
+    portico_window_ui_frame report = {};
+    bool more_input = false;
+    if (!frame_only) {
+        w->last_ns = sim;
+        portico_window_input_drain(&w->input, &in, w->size, dt);
+        /* IME edits can synthesize keys. Only direct input opens clipboard access. */
+        const bool gesture = android_input_gesture(&in);
+        more_input = android_ime_drain(&w->input, &in);
+        w->clipboard.allow = w->focused && w->resumed && w->drawable && !w->closing && gesture;
+        portico_window__ui_frame(cfg->ui, &in, &report);
+        if (w->closing) {
+            w->clipboard.allow = w->clipboard.pending = false;
+            return PORTICO_WINDOW_OK;
+        }
+        if (w->focused && cfg->ui)
+            android_ime_update(&report.text, w->scale);
+        more_input |= android_clipboard_deliver(&w->clipboard, cfg->ui);
+    }
     const portico_window_pace_inputs inputs = {
         .now_ns = now,
         .pulse_time_ns = w->pulse_ns,
@@ -596,7 +562,7 @@ static optics_gfx_result tick(android_window *w, int64_t *wait_ns) {
         .host_animating = w->animate,
         .host_skip_render = w->skip,
         .host_static = w->unchanged,
-        .has_host_content = cfg->record || cfg->prepare,
+        .has_host_content = output_content(cfg),
         .ui_animating = report.animating,
         .chrome_damaged = report.damaged,
         .caret_ticking = report.caret_ticking,
@@ -605,8 +571,12 @@ static optics_gfx_result tick(android_window *w, int64_t *wait_ns) {
     w->animate = w->skip = w->unchanged = w->input_changed = false;
     const portico_window_pace_decision d = portico_window_pacer_tick(&w->pacer, &inputs);
     if (d.action == PORTICO_WINDOW_PACE_PAINT) {
-        const optics_gfx_result r = publish(w, report.clear_color);
-        if (r != OPTICS_GFX_OK)
+        if (frame_only) {
+            w->last_ns = sim;
+            portico_window_input_drain(&w->input, &in, w->size, dt);
+        }
+        const portico_window_result r = publish(w, report.clear_color, &in);
+        if (r != PORTICO_WINDOW_OK)
             return r;
         w->repaint = false;
     } else if (d.paint_deferred) {
@@ -619,27 +589,27 @@ static optics_gfx_result tick(android_window *w, int64_t *wait_ns) {
     else
         *wait_ns = d.wait_timeout_ns;
     *wait_ns = portico_window_wake_clamp(w->wake_ns, now, *wait_ns);
-    if (pasted || ime_pending) {
+    if (more_input) {
         w->input_changed = true;
         *wait_ns = 0;
     }
-    return OPTICS_GFX_OK;
+    return PORTICO_WINDOW_OK;
 }
 
 static int wait_ms(android_window *w) {
     if (!w->resumed || !w->drawable || w->closing)
         return -1;
     android_presenter *p = &w->presenter;
-    optics_gfx_result r = atomic_load(&p->error);
+    portico_window_result r = atomic_load(&p->error);
     if (atomic_exchange(&p->presented, false))
         android_reset_wsi_budget(&w->recovery);
     if (atomic_exchange(&p->retry, false))
         w->repaint = true;
-    if (w->resize && r == OPTICS_GFX_OK) {
+    if ((w->resize || w->check_extent) && r == PORTICO_WINDOW_OK) {
         /* Display rotation can change the native dimensions before WSI
          * publishes its transform. Coalesce notifications until the next
          * display tick, including out-of-date feedback from the worker. */
-        if (p->surface && w->clock && !w->pulse_ns) {
+        if (p->attached && w->clock && !w->pulse_ns) {
             request_pulse(w);
             return -1;
         }
@@ -647,24 +617,41 @@ static int wait_ms(android_window *w) {
         const int32_t height = ANativeWindow_getHeight(w->app->window);
         if (width <= 0 || height <= 0)
             return -1;
-        r = configure(w, (uint32_t)width, (uint32_t)height);
-        if (r == OPTICS_GFX_ERROR_TIMEOUT)
-            return -1; /* Zero-size WSI target. Wait for a window event. */
+        /* A raw frame host has no WSI error to signal a resize. Refresh its
+         * dimensions without detaching the still-live native handle. */
+        w->check_extent = false;
+        if (w->resize || (uint32_t)width != p->native.width ||
+            (uint32_t)height != p->native.height) {
+            w->resize = true;
+            r = configure(w, (uint32_t)width, (uint32_t)height);
+            if (r == PORTICO_WINDOW_RETRY)
+                return -1; /* Zero-size WSI target. Wait for a window event. */
+        } else if (density(w) != w->scale) {
+            update_geometry(w);
+        }
     }
     int64_t wait = -1;
-    if (r == OPTICS_GFX_OK)
+    if (r == PORTICO_WINDOW_OK && !w->closing)
         r = tick(w, &wait);
-    if (r == OPTICS_GFX_OK) {
+    if (r == PORTICO_WINDOW_OK) {
         const int64_t ms = portico_window_wake_ns_to_ms_ceil(wait);
         return ms > INT_MAX ? INT_MAX : (int)ms;
     }
-    if (atomic_load(&p->error) == OPTICS_GFX_OK && r != OPTICS_GFX_ERROR_TIMEOUT)
+    if (atomic_load(&p->error) == PORTICO_WINDOW_OK && r != PORTICO_WINDOW_RETRY)
         android_log_failure("draw", r);
     switch (android_recover(&w->recovery, r)) {
     case ANDROID_RESTART_DEVICE:
         android_accessibility_update(nullptr, 1);
         cancel_input(w);
-        shutdown_device(w);
+        /* Device callbacks can own queued work. Retire this generation
+         * before reopening the queue for the replacement device. */
+        portico_window_platform_wakeup_close();
+        if (shutdown_device(w) == PORTICO_WINDOW_FAILED) {
+            w->failed = true;
+            portico_window_close();
+            return -1;
+        }
+        portico_window_platform_wakeup_set_kick(kick, w->app->looper);
         w->last_ns = 0;
         w->resize = true;
         break;
@@ -673,7 +660,7 @@ static int wait_ms(android_window *w) {
         w->resize = true;
         break;
     case ANDROID_REBUILD_SWAPCHAIN:
-        atomic_store(&p->error, OPTICS_GFX_OK);
+        atomic_store(&p->error, PORTICO_WINDOW_OK);
         w->resize = true;
         break;
     case ANDROID_RETRY_FRAME:
@@ -712,7 +699,7 @@ static void android_on_a11y_prefs(const portico_window_a11y_prefs *prefs, void *
     w->repaint = true;
 }
 
-int portico_window_run_android(const portico_window_opts *cfg) {
+int portico_window_run_android(const portico_window_opts *cfg, bool admitted) {
     struct android_app *app = bound.app;
     if (!app || active || app->looper != ALooper_forThread())
         return 1;
@@ -724,19 +711,17 @@ int portico_window_run_android(const portico_window_opts *cfg) {
         .clock = AChoreographer_getInstance(),
     };
     bound = (portico_window_android_opts){};
-    if (atomic_flag_test_and_set(&running))
+    if (!admitted)
         return reject_activity(app);
     portico_window__event_seam_configure(cfg->on_event, cfg->user);
     active = &w;
     portico_window_pacer_init(&w.pacer);
     app->onAppCmd = command;
     app->onInputEvent = input;
-    pthread_mutex_lock(&wake_lock);
-    wake_looper = app->looper;
-    pthread_mutex_unlock(&wake_lock);
-    portico_window_platform_wakeup_set_kick(kick, nullptr);
+    portico_window_platform_wakeup_set_kick(kick, app->looper);
     android_a11y_prefs_sync(app->activity, false);
     (void)portico_window_a11y_prefs__watch_backend(android_on_a11y_prefs, &w);
+    android_back_init(app->activity, &w.input);
     if (cfg->ui) {
         android_ime_init(app->activity);
         android_accessibility_init(app->activity);
@@ -760,25 +745,23 @@ int portico_window_run_android(const portico_window_opts *cfg) {
             source->process(app, source);
             delay = 0;
         }
-        portico_window_platform_wakeup_drain();
+        if (!app->destroyRequested)
+            portico_window_platform_wakeup_drain();
     }
-    cancel_input(&w);
+
+    portico_window_platform_wakeup_close();
     portico_window_a11y_prefs__unwatch_backend();
     android_a11y_prefs_reset();
+    android_back_shutdown();
     if (cfg->ui) {
         android_ime_shutdown();
         portico_window_a11y_shutdown();
     }
-    portico_window_platform_wakeup_set_kick(nullptr, nullptr);
-    pthread_mutex_lock(&wake_lock);
-    wake_looper = nullptr;
-    pthread_mutex_unlock(&wake_lock);
-    portico_window_platform_wakeup_drain();
-    shutdown_device(&w);
+    if (shutdown_device(&w) != PORTICO_WINDOW_OK)
+        w.failed = true;
     app->onAppCmd = nullptr;
     app->onInputEvent = nullptr;
     active = nullptr;
     portico_window__event_seam_clear();
-    atomic_flag_clear(&running);
     return w.failed ? 1 : 0;
 }

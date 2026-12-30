@@ -24,8 +24,10 @@ static inline void android_discard_input(portico_window_accum *acc) {
 }
 
 static inline bool android_input_gesture(const portico_window_input *in) {
+    /* Back navigation can synthesize Escape. Never open clipboard access for it. */
     for (uint32_t i = 0; i < in->key_count; ++i)
-        if (in->keys[i].pressed && !in->keys[i].repeat)
+        if (in->keys[i].pressed && !in->keys[i].repeat &&
+            in->keys[i].key != PORTICO_WINDOW_KEY_ESCAPE)
             return true;
     return in->cursor.x >= 0 && in->cursor.x < in->display_size.x && in->cursor.y >= 0 &&
            in->cursor.y < in->display_size.y &&

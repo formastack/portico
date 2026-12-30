@@ -1,3 +1,4 @@
+#include <portico/render.h>
 /*
  * test_app_driver.c — public-API semantic automation E2E over portico_app_headless.
  *
@@ -217,19 +218,19 @@ static void test_create_failure_and_nonfinite_resilience(void) {
         .scale = INFINITY,
     };
     OT_REQUIRE(portico_app_headless_create(&inf_opts, &app) == OPTICS_GFX_OK);
-    portico_window_headless *win = portico_app_headless_window(app);
+    portico_render_headless *win = portico_app_headless_window(app);
     uint32_t pw = 0u, ph = 0u;
-    OT_REQUIRE(portico_window_headless_pixel_size(win, &pw, &ph));
+    OT_REQUIRE(portico_render_headless_pixel_size(win, &pw, &ph));
     OT_EXPECT(pw == 200u && ph == 100u);
 
     portico_window_event bad_scale = {
         .type = PORTICO_WINDOW_EVENT_SCALE,
         .scale = {.scale = NAN},
     };
-    OT_EXPECT(portico_window_headless_push_event(win, &bad_scale));
+    OT_EXPECT(portico_render_headless_push_event(win, &bad_scale));
     OT_REQUIRE(portico_app_headless_step(app, INFINITY) == OPTICS_GFX_OK);
     OT_REQUIRE(portico_app_headless_step(app, NAN) == OPTICS_GFX_OK);
-    OT_REQUIRE(portico_window_headless_pixel_size(win, &pw, &ph));
+    OT_REQUIRE(portico_render_headless_pixel_size(win, &pw, &ph));
     OT_EXPECT(pw == 200u && ph == 100u);
     portico_app_headless_destroy(app);
 }
@@ -306,13 +307,13 @@ static void test_keyboard_levels(void) {
     portico_app_headless_opts opts = {
         .app = {.width = 160, .height = 120, .build = capture_keys, .user = &seen}};
     OT_REQUIRE(portico_app_headless_create(&opts, &app) == OPTICS_GFX_OK);
-    portico_window_headless *win = portico_app_headless_window(app);
+    portico_render_headless *win = portico_app_headless_window(app);
     for (int pass = 0; pass < 2; ++pass) {
         for (int key = 'a'; key <= 'z'; ++key) {
             portico_window_event ev = {
                 .type = PORTICO_WINDOW_EVENT_KEY,
                 .keyboard = {.key = key, .pressed = pass == 0, .mods = PORTICO_WINDOW_MOD_SUPER}};
-            OT_REQUIRE(portico_window_headless_push_event(win, &ev));
+            OT_REQUIRE(portico_render_headless_push_event(win, &ev));
         }
         OT_REQUIRE(portico_app_headless_step(app, 0.016f) == OPTICS_GFX_OK);
         OT_EXPECT(seen.key_count == PORTICO_UI_INPUT_MAX_KEYS && seen.key_state.overflowed);
@@ -325,8 +326,8 @@ static void test_keyboard_levels(void) {
     portico_window_event down = {
         .type = PORTICO_WINDOW_EVENT_KEY,
         .keyboard = {.key = 'x', .pressed = true, .mods = PORTICO_WINDOW_MOD_CTRL}};
-    OT_REQUIRE(portico_window_headless_push_event(win, &down));
-    OT_REQUIRE(portico_window_headless_push_event(
+    OT_REQUIRE(portico_render_headless_push_event(win, &down));
+    OT_REQUIRE(portico_render_headless_push_event(
         win,
         &(portico_window_event){.type = PORTICO_WINDOW_EVENT_FOCUS, .focus = {.focused = false}}));
     OT_REQUIRE(portico_app_headless_step(app, 0.016f) == OPTICS_GFX_OK);
@@ -413,13 +414,13 @@ int main(void) {
     OT_REQUIRE(portico_driver_resize(&drv, 640u, 400u) == OPTICS_GFX_OK);
     OT_REQUIRE(portico_driver_set_scale(&drv, 2.0f) == OPTICS_GFX_OK);
     OT_EXPECT(st.observed_w == 640 && st.observed_h == 400);
-    OT_EXPECT(portico_window_headless_pixel_size(drv.win, &w, &h));
+    OT_EXPECT(portico_render_headless_pixel_size(drv.win, &w, &h));
     OT_EXPECT(w == 1280u && h == 800u);
 
     /* 8. Quit button invokes portico_app_quit() */
-    OT_EXPECT(!portico_window_headless_is_closed(drv.win));
+    OT_EXPECT(!portico_render_headless_is_closed(drv.win));
     OT_REQUIRE(portico_driver_click(&drv, PORTICO_WINDOW_ROLE_BUTTON, "Quit") == OPTICS_GFX_OK);
-    OT_EXPECT(portico_window_headless_is_closed(drv.win));
+    OT_EXPECT(portico_render_headless_is_closed(drv.win));
 
     portico_driver_close(&drv);
     OT_EXPECT(st.stopped);

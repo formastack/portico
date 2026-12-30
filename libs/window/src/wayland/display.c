@@ -432,7 +432,7 @@ bool wp_create_window(wp_platform *pl, const portico_window_opts *cfg) {
     pl->surface = wl_compositor_create_surface(pl->compositor);
     if (!pl->surface)
         return false;
-    portico_window_process_acquire("wl_surface");
+    portico_window_process_acquire(WINDOW_WL_SURFACE);
     if (wl_surface_add_listener(pl->surface, &surface_listener, pl) < 0)
         return false;
     pl->xdg_surface = xdg_wm_base_get_xdg_surface(pl->wm_base, pl->surface);
@@ -501,13 +501,13 @@ void wp_disconnect(wp_platform *pl) {
      * An unanswered wl_surface.frame is simply never answered. */
     wp_cancel_pulse(pl);
     for (size_t i = 0; i < WP_MAX_PENDING_PRESENTATION_FEEDBACK; ++i)
-        if (pl->pending_feedback[i])
-            wp_presentation_feedback_destroy(pl->pending_feedback[i]);
+        if (pl->pending_feedback[i].object)
+            wp_presentation_feedback_destroy(pl->pending_feedback[i].object);
     if (pl->presentation)
         wp_presentation_destroy(pl->presentation);
     if (pl->surface) {
         wl_surface_destroy(pl->surface);
-        portico_window_process_release("wl_surface");
+        portico_window_process_release(WINDOW_WL_SURFACE);
     }
     for (int i = 0; i < pl->n_outputs; i++)
         if (pl->outputs[i].wl)
@@ -536,7 +536,7 @@ void wp_disconnect(wp_platform *pl) {
         (void)wl_display_flush(pl->display);
         /* wl_display_disconnect closes the fd it owns; record the release
          * first so the row balances rather than leaking a permanent +1. */
-        portico_window_fd_release_record("fd_display"); /* wl_display_disconnect owns the fd */
+        portico_window_fd_release_record(WINDOW_FD_DISPLAY); /* wl_display_disconnect owns the fd */
         wl_display_disconnect(pl->display);
     }
 }

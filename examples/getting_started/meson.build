@@ -10,7 +10,7 @@ endif
 
 executable('canvas_window',
   'canvas_window.c',
-  dependencies : [window_dep, gfx_dep, m_dep],
+  dependencies : [render_dep, gfx_dep, m_dep],
   install : false,
 )
 
@@ -21,6 +21,6 @@ endif
 executable('shader_window',
   ['shader_window.c', sw_shaders],
   c_args       : ['--embed-dir=' + gs_shader_dir],
-  dependencies : [window_dep, gfx_dep, vulkan_dep, m_dep],
+  dependencies : [render_dep, gfx_dep, vulkan_dep, m_dep],
   install      : false,
 )

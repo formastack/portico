@@ -1,15 +1,4 @@
-# libportico_window: the platform shell — native window, event pump, frame
-# cadence, clipboard, IME, dialogs and the accessibility bridge.
-#
-# window depends on gfx and nothing above it. portico_window_run drives a
-# windowed event loop and presents host canvas content plus an optional UI
-# layer that plugs in through <portico/window/host.h>; `app` binds ui to that
-# seam (ADR-0166). Native accessibility uses UI Automation, NSAccessibility or
-# AT-SPI. Linux builds without libsystemd link the stub bridge.
-#
-# Select one dispatcher at configure time (ADR-0044). Linux also supports
-# a linkable headless shell when Wayland dependencies are missing.
-
+# Native window, event dispatch and frame cadence.
 window_inc = include_directories('include')
 
 # Cross-platform sources (compiled on every platform).
@@ -35,12 +24,7 @@ window_sources = files(
   # budget plus the paint/skip/quiesce decision. Keeping it out of the
   # backend files is what makes the no-spin guarantee testable headlessly.
   'src/frame/display_pacer.c',
-  # The lockless triple-buffered snapshot exchange mailbox (ADR-0124).
-  # Decouples the UI thread from the compositor presentation thread.
-  'src/frame/frame_mailbox.c',
-  # Developer frame capture (PORTICO_WINDOW_CAPTURE): presented-frame
-  # readback to a PPM for compositors without a screen-capture protocol.
-  'src/frame/frame_capture.c',
+  'src/fd_observe.c',
 )
 
 window_c_args = ['-DPORTICO_WINDOW_BUILDING=1']
@@ -152,6 +136,7 @@ elif host_system == 'android'
     'src/android/run.c',
     'src/android/presenter.c',
     'src/android/keyboard.c',
+    'src/android/back.c',
     'src/android/clipboard.c',
     'src/android/ime.c',
     'src/android/accessibility.c',
@@ -184,7 +169,7 @@ elif host_system == 'windows'
   # System libraries: windowing (user32/gdi32), IME (imm32), COM file
   # dialogs (ole32/shell32/uuid), registry theme query (advapi32).
   cc = meson.get_compiler('c')
-  foreach winlib : ['user32', 'gdi32', 'imm32', 'ole32', 'shell32', 'uuid', 'advapi32', 'dwmapi',
+  foreach winlib : ['user32', 'gdi32', 'imm32', 'ole32', 'oleaut32', 'shell32', 'uuid', 'advapi32', 'dwmapi',
                     'uiautomationcore']
 
     window_extra_deps += cc.find_library(winlib, required : true)
@@ -193,8 +178,7 @@ elif host_system == 'windows'
 elif host_system == 'darwin'
   window_backend = 'cocoa'
   # ---- macOS: Cocoa backend ----------------------------------------------
-  # The presentation surface is a CAMetalLayer handed to gfx via
-  # OPTICS_GFX_NATIVE_SURFACE_COCOA (ADR-0212).
+  # The host borrows the CAMetalLayer owned by the view.
   # a11y is an NSAccessibility element graph (src/cocoa/a11y.m).
   # Objective-C and its deployment-target flags are enabled in the root
   # meson.build.
@@ -231,7 +215,7 @@ window_lib = library('portico_window',
   c_static_args         : portico_static_args,
   c_args                : window_c_args,
   objc_args             : window_objc_args,
-  dependencies          : [gfx_dep, m_dep] + window_extra_deps,
+  dependencies          : [m_dep] + window_extra_deps,
   gnu_symbol_visibility : 'hidden',
   soversion             : portico_soname,
   version               : meson.project_version(),
@@ -240,6 +224,7 @@ window_lib = library('portico_window',
 install_headers('include/portico/window.h', subdir : 'portico')
 install_headers(
   'include/portico/window/loop.h',
+  'include/portico/window/presentation.h',
   'include/portico/window/capability.h',
   'include/portico/window/cursor.h',
   'include/portico/window/dnd.h',
@@ -257,14 +242,12 @@ install_headers(
 window_dep = declare_dependency(
   link_with           : window_lib,
   include_directories : window_inc,
-  dependencies        : [gfx_dep],
 )
 
 pkg.generate(
   libraries   : window_lib,
   name        : 'portico-window',
   filebase    : 'portico-window',
-  description : 'Platform shell: native window, event pump and frame cadence over gfx',
-  requires    : [gfx_dep],
+  description : 'Native windows, input events, lifecycle and frame pacing for any renderer',
   version     : meson.project_version(),
 )

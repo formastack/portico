@@ -1,10 +1,5 @@
 # The compiler checks the C header versions. Runtime accessors are also
 # exercised for each enabled link mode.
-version_args = [
-  '-DPORTICO_PROJECT_VERSION_MAJOR=' + portico_version_parts[0],
-  '-DPORTICO_PROJECT_VERSION_MINOR=' + portico_version_parts[1],
-  '-DPORTICO_PROJECT_VERSION_PATCH=' + portico_version_parts[2],
-]
 # A shared test alone leaves stale archives in incremental 'both' builds.
 if get_option('default_library') == 'both'
   version_deps = {

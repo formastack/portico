@@ -1,18 +1,4 @@
-/*
- * window/headless.h — portable, deterministic headless window session.
- *
- * Drives the exact same portico_window_ui_host, pre-fold event seam (ADR-0107),
- * host display-list recording (ADR-0127), damage ledger (ADR-0205), and
- * presentation pipeline as a native backend, without requiring a display
- * server, compositor, or OS window.
- *
- * Compiles identically on Linux, macOS, Windows, and backend-less builds.
- * Supports two rendering modes:
- *   - CPU canvas (gpu = false, default): zero Vulkan dependency, deterministic
- *     in-memory RGBA8 pixel readback.
- *   - Vulkan offscreen surface (gpu = true): real headless Vulkan device and
- *     offscreen surface with damage-tracked frames and RGBA8 readback.
- */
+/* Deterministic event injection and frame stepping without an OS window. */
 #ifndef PORTICO_WINDOW_HEADLESS_H
 #define PORTICO_WINDOW_HEADLESS_H
 
@@ -20,7 +6,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <optics/gfx/core.h>
 #include <portico/window/a11y.h>
 #include <portico/window/event.h>
 #include <portico/window/host.h>
@@ -32,31 +17,31 @@ extern "C" {
 
 typedef struct portico_window_headless portico_window_headless;
 
+/* Sizes are physical pixels. Input is in logical coordinates. All pointers
+ * in this report are borrowed only for the duration of the callback. */
+typedef struct portico_window_headless_frame {
+    uint32_t width, height, clear_color;
+    float scale;
+    bool full_damage;
+    const portico_window_input *input;
+} portico_window_headless_frame;
 typedef struct portico_window_headless_desc {
-    int32_t width;                     /* initial logical width (0 = 800)                */
-    int32_t height;                    /* initial logical height (0 = 600)               */
-    float scale;                       /* device-pixel ratio (<= 0 = 1.0)                */
-    bool dark;                         /* initial colour scheme                          */
-    bool gpu;                          /* false = CPU canvas; true = Vulkan offscreen    */
-    bool no_clear;                     /* skip canvas clear (preserves prepare pass)     */
-    const portico_window_ui_host *ui;  /* optional UI layer (window/host.h)              */
-    portico_window_event_fn on_event;  /* optional pre-fold event seam (ADR-0107)        */
-    portico_window_start_fn start;     /* optional resource setup before first frame     */
-    portico_window_stop_fn stop;       /* optional resource teardown before GPU teardown */
-    portico_window_record_fn record;   /* optional host canvas recorder                  */
-    portico_window_prepare_fn prepare; /* optional pre-canvas GPU pass (gpu = true)     */
-    void *user;                        /* opaque pointer forwarded to callbacks          */
+    int32_t width, height;
+    float scale;
+    const portico_window_ui_host *ui;
+    portico_window_event_fn on_event;
+    void *user;
+    bool (*start)(void *user, const portico_window_headless_frame *frame,
+                  const portico_window_ui_services *services);
+    void (*stop)(void *user);
+    bool (*frame)(void *user, const portico_window_headless_frame *frame);
+    bool allow_skip; /* Honour per-frame skip hints when input and geometry are unchanged. */
 } portico_window_headless_desc;
-
-/* Create and start a headless window session.
- * Runs ui->start (if any) and desc->start (if any) before returning.
- * Returns OPTICS_GFX_OK on success. */
-[[nodiscard]] PORTICO_WINDOW_API optics_gfx_result portico_window_headless_create(
-    const portico_window_headless_desc *desc, portico_window_headless **out);
-
-/* Stop and destroy a headless window session in strict dependency order
- * (desc->stop -> ui->stop -> GPU idle -> ui->destroy -> gfx teardown).
- * Safe to call with nullptr. */
+/* Calls start synchronously. On failure the output is null and stop is
+ * omitted. A successful session owns a private event and post queue. */
+[[nodiscard]] PORTICO_WINDOW_API bool
+portico_window_headless_create(const portico_window_headless_desc *desc,
+                               portico_window_headless **out);
 PORTICO_WINDOW_API void portico_window_headless_destroy(portico_window_headless *session);
 
 /* Inject one platform-neutral event through the pre-fold event seam (ADR-0107)
@@ -65,22 +50,15 @@ PORTICO_WINDOW_API void portico_window_headless_destroy(portico_window_headless 
 PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headless *session,
                                                            const portico_window_event *ev);
 
-/* Advance the session by one deterministic frame of `dt_seconds` (<= 0 uses
- * 1/60 s): folds queued input, builds the UI frame, records host content,
- * submits onto the CPU or Vulkan offscreen canvas, and activates the snapshot.
- * Returns OPTICS_GFX_OK on success. */
-[[nodiscard]] PORTICO_WINDOW_API optics_gfx_result
-portico_window_headless_step(portico_window_headless *session, float dt_seconds);
+/* Drain posted work and fold pending input for one frame. A nonpositive
+ * time step selects 1/60 s. Returns false when the frame callback fails. */
+[[nodiscard]] PORTICO_WINDOW_API bool portico_window_headless_step(portico_window_headless *session,
+                                                                   float dt_seconds);
 
 /* Query the current physical pixel dimensions of the backing canvas/surface. */
 PORTICO_WINDOW_API bool portico_window_headless_pixel_size(const portico_window_headless *session,
                                                            uint32_t *out_width,
                                                            uint32_t *out_height);
-
-/* Copy the most recently presented frame as tightly-packed RGBA8 bytes
- * (width * height * 4 bytes) into `out_rgba`. */
-[[nodiscard]] PORTICO_WINDOW_API optics_gfx_result portico_window_headless_read_pixels(
-    const portico_window_headless *session, uint8_t *out_rgba, size_t byte_cap);
 
 /* True once CLOSE was delivered or portico_window_close() / portico_app_quit()
  * was called during a step. */

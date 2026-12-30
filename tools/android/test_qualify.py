@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import check_sdk
 import qualify
 from verify import ACTIVITY, PACKAGE
 
@@ -66,19 +67,32 @@ class NativeRunner(unittest.TestCase):
 
 
 class Qualification(unittest.TestCase):
+    @patch("qualify.exercise")
+    @patch("qualify.native_suite")
+    def test_incomplete_native_coverage_stops_before_activity_install(self, suite, exercise):
+        evidence = qualify.evidence
+        names = sorted(evidence.CORE_TESTS | evidence.UPPER_TESTS)
+        libraries = dict.fromkeys(evidence.SDK_LIBRARIES, "a" * 64)
+        for passed, hashes in ((names[:-1], libraries), (names + names, libraries),
+                               (names, {}), (names, dict.fromkeys(libraries, "invalid"))):
+            suite.return_value = {"passed": passed, "libraries": hashes}
+            with self.assertRaises(SystemExit):
+                qualify.exercise_device(None, None, {("canvas", False): (None, None)}, None)
+        exercise.assert_not_called()
+
     def test_every_planned_native_test_must_pass_once(self):
         plan = [{"name": name, "suite": ["optics:android"]} for name in ("wsi", "canvas_render")]
         results = [{"name": "android - optics:" + t["name"], "returncode": 0, "result": "OK",
                     "env": {"private": "must not be included"}} for t in plan]
-        self.assertEqual(qualify.native_results(plan, reversed(results)), ["canvas_render", "wsi"])
+        self.assertEqual(check_sdk.native_results(plan, reversed(results)), ["canvas_render", "wsi"])
         failures = [([], []), (plan, []), (plan, results[:1]), (plan, results + results),
                     (plan, results[:1] * 2), (plan, [results[0], dict(results[1], result="SKIP")]),
                     (plan, [results[0], dict(results[1], returncode=77)])]
         for declared, observed in failures:
             with self.subTest(results=observed), self.assertRaises(SystemExit):
-                qualify.native_results(declared, observed)
+                check_sdk.native_results(declared, observed)
 
-    @patch("qualify.subprocess.run")
+    @patch("check_sdk.subprocess.run")
     def test_both_projects_contribute_unique_qualified_tests(self, run):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -97,7 +111,7 @@ class Qualification(unittest.TestCase):
                     {"name": "android - " + project + ":" + name, "returncode": 0, "result": "OK"}))
 
             run.side_effect = write_results
-            result = qualify.native_suite(root / "check-sdk", root)
+            result = check_sdk.native_suite(root / "check-sdk", root)
             self.assertEqual(result["passed"], ["device", "textedit"])
             self.assertEqual(run.call_count, 2)
 

@@ -18,8 +18,6 @@
 #include <portico/window/state.h>
 #include <portico/window/theme.h>
 
-#include <optics/gfx.h>
-
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "tablet-unstable-v2-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
@@ -34,17 +32,19 @@
 #include "fd_observe.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "frame/display_pacer.h"
-#include "frame/frame_mailbox.h"
+#include "frame/output.h"
 #include "frame/surface_geometry.h"
 #include "input/cursor_internal.h"
 #include "presentation-time-client-protocol.h"
 #include "ui_host.h"
 #include "viewporter-client-protocol.h"
 #include "wayland/pace_trace.h"
+#include "wayland/pulse.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include <linux/input-event-codes.h> /* BTN_LEFT / BTN_RIGHT / BTN_MIDDLE — Linux-only, this file only */
 #include <sched.h>
 #include <semaphore.h>
+#include <stdatomic.h>
 #include <sys/resource.h>
 
 #include <ctype.h>
@@ -72,7 +72,7 @@
  * reassigned to another tool, even after proximity_out. */
 typedef struct wp_cursor_target {
     struct wl_surface *cursor_surface;
-    optics_gfx_point position; /* last coordinates from this device */
+    portico_window_point position; /* last coordinates from this device */
     struct wp_cursor_shape_device_v1 *device;
     struct zwp_tablet_tool_v2 *tool;
     uint32_t serial;
@@ -82,7 +82,6 @@ typedef struct wp_cursor_target {
 
 /* One wl_output binding so we can read its scale. */
 #define WP_MAX_OUTPUTS 8
-enum : uint32_t { WP_MAX_PENDING_PRESENTATION_FEEDBACK = 16 };
 typedef struct wp_output {
     struct wl_output *wl;
     uint32_t name; /* registry global name (for global_remove) */
@@ -180,10 +179,10 @@ typedef struct wp_platform {
     char *copy_buf;                        /* text we currently advertise for copy     */
     size_t copy_len;
     uint32_t menu_serial;
-    bool menu_press;          /* scoped to synchronous secondary button dispatch */
-    uint32_t last_serial;     /* most recent input serial (set_selection) */
-    bool dnd_inside;          /* drag currently over our surface           */
-    optics_gfx_point dnd_pos; /* last reported drag position (surface px)  */
+    bool menu_press;              /* scoped to synchronous secondary button dispatch */
+    uint32_t last_serial;         /* most recent input serial (set_selection) */
+    bool dnd_inside;              /* drag currently over our surface           */
+    portico_window_point dnd_pos; /* last reported drag position (surface px)  */
 
     /* Drag-and-drop source state (ADR-0086) */
     struct wl_data_source *drag_source;
@@ -288,7 +287,7 @@ typedef struct wp_platform {
     _Atomic(uint64_t) resize_generation;      /* obsolete packets before GPU acquisition */
     /* Present thread (or inline equivalent), under surface_mutex if threaded. */
     uint64_t acked_generation;
-    uint64_t required_paint_generation; /* highest configure needing a new buffer */
+    uint64_t required_paint_generation; /* event thread: highest configure needing a new buffer */
     bool ack_pending_commit;
     int normal_w, normal_h; /* floating size for a compositor-delegated restore */
     bool running;
@@ -331,29 +330,31 @@ typedef struct wp_platform {
      * the pacer then falls back to its "refresh rate not learned yet" period
      * rather than a hardcoded 60 Hz target. */
     struct wp_presentation *presentation;
-    struct wp_presentation_feedback *pending_feedback[WP_MAX_PENDING_PRESENTATION_FEEDBACK];
-    uint32_t next_feedback_slot;
+    wp_feedback_slot pending_feedback[WP_MAX_PENDING_PRESENTATION_FEEDBACK];
+    /* Protected by surface_mutex. A single paint ticket owns this request
+     * until any commit begins or another ticket shares its pulse. */
+    uint64_t abortable_feedback;
     int64_t presentation_clock_id;
     wp_pace_trace *pace_trace;    /* main-thread writes */
     struct wl_callback *frame_cb; /* outstanding wl_surface.frame, or NULL  */
     bool frame_cb_pending;        /* requested, not yet fired              */
-    int64_t frame_cb_deadline_ns; /* main-thread watchdog on the request */
-    uint64_t pulse_token;         /* main thread: token of the newest frame_cb (monotonic) */
-    _Atomic(uint64_t) pulse_committed_token; /* presenter: newest token committed */
-    _Atomic(uint64_t) pulse_aborted_token;   /* presenter: token a failed present stranded */
-    bool frame_cb_fired;                     /* fired this iteration                  */
-    int64_t frame_cb_time_ns;                /* compositor timestamp of that callback */
-    int64_t refresh_ns;                      /* learned display period; 0 = unknown   */
+    wp_pulse_watchdog watchdog;
+    uint64_t pulse_token;            /* main thread: token of the newest frame_cb (monotonic) */
+    _Atomic(uint64_t) claim_recheck; /* grant to verify after a submission stall */
+    _Atomic(uint64_t) pulse_aborted_token; /* presenter: token a failed present stranded */
+    bool frame_cb_fired;                   /* fired this iteration                  */
+    int64_t frame_cb_time_ns;              /* compositor timestamp of that callback */
+    int64_t refresh_ns;                    /* learned display period; 0 = unknown   */
 
     /* Decoupled dual-thread presentation engine (ADR-0124) */
-    portico_window_frame_mailbox mailbox;
     pthread_t present_thread;
     pthread_mutex_t surface_mutex;
+    _Atomic(bool) surface_waiter;
     bool has_surface_mutex;
     sem_t present_sem;
     _Atomic(bool) presenter_running;
     _Atomic(bool) presenter_retry;
-    _Atomic(optics_gfx_result) presenter_error;
+    _Atomic(portico_window_result) presenter_error;
     bool has_presenter_thread;
 
     portico_window_accum acc;
@@ -363,6 +364,19 @@ typedef struct wp_platform {
  * window/cursor.h, window/dnd.h); null outside portico_window_run. Defined in
  * wayland/run.c. */
 extern thread_local wp_platform *g_active_pl;
+
+/* The event thread must keep dispatching even while a native commit blocks.
+ * Register before retrying so an unlock racing the first probe cannot lose
+ * our wakeup. Only this thread waits, and only the presenter can block it. */
+[[nodiscard]] static inline bool wp_try_surface(wp_platform *pl) {
+    if (!pl->has_surface_mutex || pthread_mutex_trylock(&pl->surface_mutex) == 0)
+        return true;
+    atomic_exchange_explicit(&pl->surface_waiter, true, memory_order_acq_rel);
+    if (pthread_mutex_trylock(&pl->surface_mutex) != 0)
+        return false;
+    atomic_store_explicit(&pl->surface_waiter, false, memory_order_relaxed);
+    return true;
+}
 
 [[nodiscard]] bool wp_toplevel_init(wp_platform *pl, bool client_side_decorations);
 void wp_toplevel_destroy(wp_platform *pl);
@@ -395,30 +409,23 @@ void wp_ime_update(wp_platform *pl);
 void wp_ime_detach(wp_platform *pl);
 
 /* Frame grants, presentation and worker lifetime */
-enum : uint32_t { WP_FRAME_CALLBACK_TIMEOUT_MS = 200 };
 
 typedef struct wp_present_context {
     wp_platform *pl;
-    optics_gfx_device *device;
-    optics_gfx_surface *surface;
-    optics_gfx_canvas *canvas;
     const portico_window_opts *cfg;
     wp_pace_trace *trace;
 } wp_present_context;
 
 void wp_presenter_start(wp_present_context *ctx);
 [[nodiscard]] bool wp_presenter_stop(wp_platform *pl);
-optics_gfx_result wp_present_frame(wp_platform *pl, optics_gfx_surface *surface,
-                                   optics_gfx_frame *frame, portico_window_surface_geometry want,
-                                   portico_window_frame_configure configure,
-                                   wp_present_times *times);
+
+portico_window_result wp_draw(wp_present_context *ctx, const portico_window_ticket *ticket,
+                              const portico_window_input *input, wp_pace_trace *trace);
 void wp_commit_without_buffer(wp_platform *pl);
 void wp_request_pulse(wp_platform *pl);
 void wp_cancel_pulse(wp_platform *pl);
+void wp_abort_paint(wp_platform *pl, uint64_t token);
 void wp_arm_paint_pulse(wp_platform *pl, bool *pulse_from_paint);
-void wp_trace_present(wp_pace_trace *trace, uint64_t token, int64_t start, int64_t acquired,
-                      int64_t recorded, int64_t submitted, optics_gfx_result result,
-                      int64_t host_record_ns, wp_present_times times);
 void wp_presenter_on_present_aborted(wp_platform *pl);
 
 /* ---- wayland/cursor.c --------------------------------------------- */

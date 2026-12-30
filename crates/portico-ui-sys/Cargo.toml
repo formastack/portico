@@ -1,5 +1,5 @@
 [package]
-workspace = "../.."
+workspace = ".."
 name = "portico-ui-sys"
 description = "Raw FFI bindings to ui (libportico_ui), generated from <portico/ui.h>"
 publish = false

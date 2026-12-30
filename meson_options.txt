@@ -3,3 +3,7 @@ option('devtools', type : 'feature', value : 'auto', description : 'Enable in-pr
 option('examples', type : 'boolean', value : false, description : 'Build native application examples')
 option('tests', type : 'boolean', value : false, description : 'Build Portico tests')
 option('fuzz', type : 'boolean', value : false, description : 'Build native fuzzing harnesses')
+
+option('render', type : 'feature', value : 'auto', description : 'Build the Optics presentation adapter')
+option('audio', type : 'feature', value : 'auto', description : 'Native PCM output')
+option('gamepad', type : 'feature', value : 'auto', description : 'Native gamepad input')

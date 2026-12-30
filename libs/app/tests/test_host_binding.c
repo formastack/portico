@@ -1,6 +1,7 @@
-/* test_host_binding.c — the ui ↔ portico_window_ui_host seam, driven without a window.
+#include <portico/render.h>
+/* test_host_binding.c — the ui ↔ portico_render_host seam, driven without a window.
  *
- * portico_app_run is `portico_app__bind` handed to portico_window_run. Everything a
+ * portico_app_run is `portico_app__bind` handed to portico_render_run. Everything a
  * platform backend ever does to the UI layer goes through the returned table,
  * so calling that table here in the order a backend does covers the whole
  * shell on every platform — including the two whose backends CI cannot run.
@@ -68,7 +69,7 @@ static int start_drag(const char *text, size_t len, uint32_t actions, void *user
     return 0;
 }
 
-static void a11y_visit(const portico_window_semantics *s, optics_gfx_rect bounds,
+static void a11y_visit(const portico_window_semantics *s, portico_window_rect bounds,
                        portico_window_node_id id, portico_window_node_id parent, void *user) {
     fixture *fx = user;
     (void)parent;
@@ -85,17 +86,17 @@ static portico_window_input input_at(float x, float y) {
 }
 
 /* One frame the way a backend runs it: build, snapshot, "present", activate. */
-static portico_window_ui_frame run_frame(const portico_window_ui_host *host,
+static portico_window_ui_frame run_frame(const portico_render_host *host,
                                          const portico_window_input *in) {
     portico_window_ui_frame report = {};
-    host->frame(host->user, in, &report);
+    host->window.frame(host->window.user, in, &report);
 
-    portico_window_ui_snapshot *snapshot = nullptr;
-    OT_EXPECT(host->snapshot_create(host->user, &snapshot) == OPTICS_GFX_OK);
+    portico_render_snapshot *snapshot = nullptr;
+    OT_EXPECT(host->snapshot_create(host->window.user, &snapshot) == OPTICS_GFX_OK);
     OT_EXPECT(snapshot != nullptr);
     /* The presentation thread holds its own reference while it draws. */
     OT_EXPECT(host->snapshot_retain(snapshot) == snapshot);
-    OT_EXPECT(host->snapshot_activate(host->user, snapshot) == OPTICS_GFX_OK);
+    OT_EXPECT(host->snapshot_activate(host->window.user, snapshot) == OPTICS_GFX_OK);
     host->snapshot_release(snapshot);
     host->snapshot_release(snapshot);
     return report;
@@ -106,17 +107,17 @@ static void test_lifecycle_input_and_presentation(void) {
     ap_app app;
     const portico_app_opts opts = {
         .start = on_start, .stop = on_stop, .build = on_build, .user = &fx};
-    const portico_window_ui_host host = portico_app__bind(&app, &opts);
+    const portico_render_host host = portico_app__bind(&app, &opts);
 
     /* Headless: no device. ui falls back to libc for persistent storage. */
-    OT_REQUIRE(host.start(host.user, &(portico_window_ui_start_info){
-                                         .scale = 1.0f,
-                                         .dark = true,
-                                         .services = {.clipboard_set_text = clip_set,
-                                                      .clipboard_request_text = clip_request,
-                                                      .start_drag = start_drag,
-                                                      .user = &fx},
-                                     }));
+    OT_REQUIRE(host.start(host.window.user, &(portico_render_start_info){
+                                                .scale = 1.0f,
+                                                .dark = true,
+                                                .services = {.clipboard_set_text = clip_set,
+                                                             .clipboard_request_text = clip_request,
+                                                             .start_drag = start_drag,
+                                                             .user = &fx},
+                                            }));
     OT_EXPECT(fx.started == 1);
 
     /* First frame lays the button out; the surface has never been painted. */
@@ -151,23 +152,23 @@ static void test_lifecycle_input_and_presentation(void) {
     OT_EXPECT(fx.clicks == 1);
 
     /* Damage is reported in the frame's own units and never overruns. */
-    optics_gfx_rect rects[PORTICO_WINDOW_DAMAGE_RECTS_CAPACITY];
-    OT_EXPECT(host.damage_rects(host.user, rects, PORTICO_WINDOW_DAMAGE_RECTS_CAPACITY) <=
-              PORTICO_WINDOW_DAMAGE_RECTS_CAPACITY);
+    optics_gfx_rect rects[PORTICO_RENDER_DAMAGE_RECTS_CAPACITY];
+    OT_EXPECT(host.damage_rects(host.window.user, rects, PORTICO_RENDER_DAMAGE_RECTS_CAPACITY) <=
+              PORTICO_RENDER_DAMAGE_RECTS_CAPACITY);
 
     /* Accessibility: the tree crosses the seam with window roles, and an
      * activation from an assistive client lands as a click next frame. */
-    host.a11y_walk(host.user, a11y_visit, &fx);
+    host.window.a11y_walk(host.window.user, a11y_visit, &fx);
     OT_EXPECT(fx.a11y_buttons == 1);
     OT_REQUIRE(fx.a11y_button_id != 0);
-    host.a11y_activate(host.user, fx.a11y_button_id);
+    host.window.a11y_activate(host.window.user, fx.a11y_button_id);
     in = input_at(-100, -100);
     (void)run_frame(&host, &in);
     OT_EXPECT(fx.clicks == 2);
 
-    host.stop(host.user);
+    host.stop(host.window.user);
     OT_EXPECT(fx.stopped == 1);
-    host.destroy(host.user);
+    host.destroy(host.window.user);
     OT_EXPECT(app.ui == nullptr);
 }
 
@@ -175,26 +176,26 @@ static void test_theme_policy(void) {
     fixture fx = {};
     ap_app app;
     const portico_app_opts opts = {.build = on_build, .user = &fx};
-    const portico_window_ui_host host = portico_app__bind(&app, &opts);
+    const portico_render_host host = portico_app__bind(&app, &opts);
     OT_REQUIRE(
-        host.start(host.user, &(portico_window_ui_start_info){.scale = 1.0f, .dark = false}));
+        host.start(host.window.user, &(portico_render_start_info){.scale = 1.0f, .dark = false}));
 
     portico_window_input in = input_at(-100, -100);
     const optics_gfx_color light_bg = run_frame(&host, &in).clear_color;
 
     /* The system scheme flips: the clear colour follows. */
-    host.set_color_scheme(host.user, PORTICO_WINDOW_COLOR_SCHEME_PREFER_DARK);
+    host.window.set_color_scheme(host.window.user, PORTICO_WINDOW_COLOR_SCHEME_PREFER_DARK);
     const optics_gfx_color dark_bg = run_frame(&host, &in).clear_color;
     OT_EXPECT(dark_bg != light_bg);
     OT_EXPECT(dark_bg == portico_ui_theme_dark().color_bg);
 
     /* High contrast is a mutation of the current scheme, and leaving it
      * restores that scheme — not whatever the system default is. */
-    host.set_a11y_prefs(host.user,
-                        &(portico_window_a11y_prefs){.high_contrast = true, .text_scale = 1.0f});
+    host.window.set_a11y_prefs(
+        host.window.user, &(portico_window_a11y_prefs){.high_contrast = true, .text_scale = 1.0f});
     OT_EXPECT(run_frame(&host, &in).clear_color == optics_gfx_color_rgba(0, 0, 0, 0xff));
-    host.set_a11y_prefs(host.user,
-                        &(portico_window_a11y_prefs){.high_contrast = false, .text_scale = 1.0f});
+    host.window.set_a11y_prefs(
+        host.window.user, &(portico_window_a11y_prefs){.high_contrast = false, .text_scale = 1.0f});
     OT_EXPECT(run_frame(&host, &in).clear_color == dark_bg);
 
     /* A preference change that does not touch contrast leaves an application's
@@ -202,29 +203,38 @@ static void test_theme_policy(void) {
     portico_ui_theme custom = portico_ui_get_theme(app.ui);
     custom.color_bg = optics_gfx_color_rgba(1, 2, 3, 0xff);
     portico_ui_set_theme(app.ui, custom);
-    host.set_a11y_prefs(host.user,
-                        &(portico_window_a11y_prefs){.reduced_motion = true, .text_scale = 1.25f});
+    host.window.set_a11y_prefs(host.window.user, &(portico_window_a11y_prefs){
+                                                     .reduced_motion = true, .text_scale = 1.25f});
     OT_EXPECT(run_frame(&host, &in).clear_color == optics_gfx_color_rgba(1, 2, 3, 0xff));
     OT_EXPECT(portico_ui_reduced_motion(app.ui));
 
-    host.stop(host.user);
-    host.destroy(host.user);
+    /* Rotation may report the same effective scheme again. */
+    host.window.set_color_scheme(host.window.user, PORTICO_WINDOW_COLOR_SCHEME_PREFER_DARK);
+    OT_EXPECT(run_frame(&host, &in).clear_color == custom.color_bg);
+    host.window.set_color_scheme(host.window.user, PORTICO_WINDOW_COLOR_SCHEME_NO_PREFERENCE);
+    OT_EXPECT(run_frame(&host, &in).clear_color == custom.color_bg);
+    host.window.set_color_scheme(host.window.user, PORTICO_WINDOW_COLOR_SCHEME_PREFER_LIGHT);
+    OT_EXPECT(run_frame(&host, &in).clear_color == light_bg);
+
+    host.stop(host.window.user);
+    host.destroy(host.window.user);
 }
 
 static void test_forced_dark_ignores_system_scheme(void) {
     fixture fx = {};
     ap_app app;
     const portico_app_opts opts = {.dark = true, .build = on_build, .user = &fx};
-    const portico_window_ui_host host = portico_app__bind(&app, &opts);
-    OT_REQUIRE(host.start(host.user, &(portico_window_ui_start_info){.scale = 1.0f, .dark = true}));
+    const portico_render_host host = portico_app__bind(&app, &opts);
+    OT_REQUIRE(
+        host.start(host.window.user, &(portico_render_start_info){.scale = 1.0f, .dark = true}));
 
     portico_window_input in = input_at(-100, -100);
     const optics_gfx_color before = run_frame(&host, &in).clear_color;
-    host.set_color_scheme(host.user, PORTICO_WINDOW_COLOR_SCHEME_PREFER_LIGHT);
+    host.window.set_color_scheme(host.window.user, PORTICO_WINDOW_COLOR_SCHEME_PREFER_LIGHT);
     OT_EXPECT(run_frame(&host, &in).clear_color == before);
 
-    host.stop(host.user);
-    host.destroy(host.user);
+    host.stop(host.window.user);
+    host.destroy(host.window.user);
 }
 
 static bool failing_start(portico_ui *ui, optics_gfx_device *device, void *user) {
@@ -238,12 +248,12 @@ static void test_failed_start_never_calls_stop(void) {
     fixture fx = {};
     ap_app app;
     const portico_app_opts opts = {.start = failing_start, .stop = on_stop, .user = &fx};
-    const portico_window_ui_host host = portico_app__bind(&app, &opts);
-    OT_EXPECT(!host.start(host.user, &(portico_window_ui_start_info){.scale = 1.0f}));
+    const portico_render_host host = portico_app__bind(&app, &opts);
+    OT_EXPECT(!host.start(host.window.user, &(portico_render_start_info){.scale = 1.0f}));
     OT_EXPECT(app.ui == nullptr); /* Native backends can return immediately on failure. */
-    host.stop(host.user);
+    host.stop(host.window.user);
     OT_EXPECT(fx.stopped == 0);
-    host.destroy(host.user); /* Headless cleanup remains safe. */
+    host.destroy(host.window.user); /* Headless cleanup remains safe. */
     OT_EXPECT(app.ui == nullptr);
 }
 
@@ -293,9 +303,10 @@ static void test_scale_paste_quiesce_and_cpu_submit(void) {
     text_fixture fx = {};
     ap_app app;
     const portico_app_opts opts = {.build = text_build, .user = &fx};
-    const portico_window_ui_host host = portico_app__bind(&app, &opts);
+    const portico_render_host host = portico_app__bind(&app, &opts);
 
-    OT_REQUIRE(host.start(host.user, &(portico_window_ui_start_info){
+    OT_REQUIRE(
+        host.start(host.window.user, &(portico_render_start_info){
                                          .scale = 1.0f,
                                          .dark = true,
                                          .services = {.clipboard_set_text = text_clip_set,
@@ -304,9 +315,9 @@ static void test_scale_paste_quiesce_and_cpu_submit(void) {
                                      }));
 
     /* Scale propagation across the seam. */
-    host.set_scale(host.user, 2.0f);
+    host.window.set_scale(host.window.user, 2.0f);
     OT_EXPECT_NEAR(portico_ui_scale(app.ui), 2.0f, 1e-5);
-    host.set_scale(host.user, 1.0f);
+    host.window.set_scale(host.window.user, 1.0f);
 
     /* Initial layout + focus + text input + asynchronous paste delivery. */
     portico_window_input in = input_at(-100, -100);
@@ -320,7 +331,7 @@ static void test_scale_paste_quiesce_and_cpu_submit(void) {
     OT_EXPECT(rep.text.utf8 != nullptr && rep.text.len == 6u);
 
     /* Deliver async paste and verify it reaches the focused textedit. */
-    host.paste(host.user, "world", 5);
+    host.window.paste(host.window.user, "world", 5);
     in = input_at(-100, -100);
     (void)run_frame(&host, &in);
     OT_EXPECT_STR_EQ(fx.buf, "hello world");
@@ -347,13 +358,13 @@ static void test_scale_paste_quiesce_and_cpu_submit(void) {
     OT_EXPECT(rep.text.selection_anchor == rep.text.cursor && rep.text.cursor == 12);
 
     /* Drop delivery and quiesce must succeed cleanly without crashing. */
-    host.drop(host.user, "dropped", 7, (optics_gfx_point){20.0f, 20.0f});
-    host.quiesce(host.user);
+    host.window.drop(host.window.user, "dropped", 7, (portico_window_point){20.0f, 20.0f});
+    host.window.quiesce(host.window.user);
 
     /* Submit snapshot through the host function table to a real CPU canvas and
      * verify rendered pixels. */
-    portico_window_ui_snapshot *snap = nullptr;
-    OT_REQUIRE(host.snapshot_create(host.user, &snap) == OPTICS_GFX_OK);
+    portico_render_snapshot *snap = nullptr;
+    OT_REQUIRE(host.snapshot_create(host.window.user, &snap) == OPTICS_GFX_OK);
     optics_gfx_canvas *canvas = nullptr;
     optics_gfx_canvas_desc cd = OPTICS_GFX_INIT(
         canvas_desc, .backend = OPTICS_GFX_CANVAS_BACKEND_CPU, .width = 400, .height = 240);
@@ -380,30 +391,30 @@ static void test_scale_paste_quiesce_and_cpu_submit(void) {
 
     optics_gfx_canvas_release(canvas);
     host.snapshot_release(snap);
-    host.stop(host.user);
-    host.destroy(host.user);
+    host.stop(host.window.user);
+    host.destroy(host.window.user);
 
     /* An opted-in device restart reuses the bound host and application
      * model. No focus, snapshots or clipboard services survive the old UI. */
-    OT_REQUIRE(host.start(host.user, &(portico_window_ui_start_info){.scale = 2.0f}));
+    OT_REQUIRE(host.start(host.window.user, &(portico_render_start_info){.scale = 2.0f}));
     in = input_at(-100, -100);
     rep = run_frame(&host, &in);
     OT_EXPECT(!fx.field.focused && rep.text.utf8 == nullptr);
     OT_EXPECT_STR_EQ(fx.buf, "hello 世界");
-    host.stop(host.user);
-    host.destroy(host.user);
+    host.stop(host.window.user);
+    host.destroy(host.window.user);
 }
 
 static void test_empty_callbacks_config(void) {
     ap_app app;
     const portico_app_opts opts = {};
-    const portico_window_ui_host host = portico_app__bind(&app, &opts);
+    const portico_render_host host = portico_app__bind(&app, &opts);
     OT_REQUIRE(
-        host.start(host.user, &(portico_window_ui_start_info){.scale = 1.0f, .dark = false}));
+        host.start(host.window.user, &(portico_render_start_info){.scale = 1.0f, .dark = false}));
     portico_window_input in = input_at(0, 0);
     (void)run_frame(&host, &in);
-    host.stop(host.user);
-    host.destroy(host.user);
+    host.stop(host.window.user);
+    host.destroy(host.window.user);
     OT_EXPECT(app.ui == nullptr);
 }
 
@@ -429,8 +440,8 @@ static void test_devtools_binding(portico_ui_key_convention conv) {
         fixture fx = {};
         ap_app app;
         const portico_app_opts opts = {.build = on_build, .user = &fx, .key_convention = conv};
-        const portico_window_ui_host host = portico_app__bind(&app, &opts);
-        OT_REQUIRE(host.start(host.user, &(portico_window_ui_start_info){.scale = 1.0f}));
+        const portico_render_host host = portico_app__bind(&app, &opts);
+        OT_REQUIRE(host.start(host.window.user, &(portico_render_start_info){.scale = 1.0f}));
         OT_EXPECT(portico_ui_get_key_convention(app.ui) == conv);
         portico_window_input in = input_at(-100, -100);
         in.mods = dt_mods;
@@ -441,8 +452,8 @@ static void test_devtools_binding(portico_ui_key_convention conv) {
         OT_EXPECT(!app.devtools_active);
         OT_EXPECT(!app.devtools.open);
 #endif
-        host.stop(host.user);
-        host.destroy(host.user);
+        host.stop(host.window.user);
+        host.destroy(host.window.user);
     }
 
 #if PORTICO_DEVTOOLS_ENABLED
@@ -454,8 +465,8 @@ static void test_devtools_binding(portico_ui_key_convention conv) {
                                        .user = &fx,
                                        .devtools = PORTICO_APP_DEVTOOLS_ON,
                                        .key_convention = conv};
-        const portico_window_ui_host host = portico_app__bind(&app, &opts);
-        OT_REQUIRE(host.start(host.user, &(portico_window_ui_start_info){.scale = 1.0f}));
+        const portico_render_host host = portico_app__bind(&app, &opts);
+        OT_REQUIRE(host.start(host.window.user, &(portico_render_start_info){.scale = 1.0f}));
         OT_EXPECT(app.devtools_active);
         OT_EXPECT(!app.devtools.open);
         OT_EXPECT(app.devtools_cpu_frame_ms == 0.0f);
@@ -509,8 +520,8 @@ static void test_devtools_binding(portico_ui_key_convention conv) {
         (void)run_frame(&host, &in);
         OT_EXPECT(!app.devtools.open);
 
-        host.stop(host.user);
-        host.destroy(host.user);
+        host.stop(host.window.user);
+        host.destroy(host.window.user);
     }
 
     /* 3. ENV mode: PORTICO_DEVTOOLS=open activates and opens immediately. */
@@ -522,7 +533,7 @@ static void test_devtools_binding(portico_ui_key_convention conv) {
                                        .devtools = PORTICO_APP_DEVTOOLS_ENV,
                                        .key_convention = conv};
         optics_test_setenv("PORTICO_DEVTOOLS", "open");
-        const portico_window_ui_host host = portico_app__bind(&app, &opts);
+        const portico_render_host host = portico_app__bind(&app, &opts);
         optics_test_setenv("PORTICO_DEVTOOLS", nullptr);
         OT_EXPECT(app.devtools_active);
         OT_EXPECT(app.devtools.open);
@@ -560,15 +571,15 @@ static void test_feedback_sink(void) {
             .feedback = feedback_sink_cb,
             .user = &log,
         };
-        const portico_window_ui_host host = portico_app__bind(&app, &opts);
-        OT_REQUIRE(host.start(host.user, &(portico_window_ui_start_info){.scale = 1.0f}));
+        const portico_render_host host = portico_app__bind(&app, &opts);
+        OT_REQUIRE(host.start(host.window.user, &(portico_render_start_info){.scale = 1.0f}));
 
         /* Warm up geometry and activate snapshot so hit-test has prev_rect. */
         portico_window_input in = input_at(-100.0f, -100.0f);
         (void)run_frame(&host, &in);
-        portico_window_ui_snapshot *snap = nullptr;
-        OT_REQUIRE(host.snapshot_create(host.user, &snap) == OPTICS_GFX_OK);
-        OT_REQUIRE(host.snapshot_activate(host.user, snap) == OPTICS_GFX_OK);
+        portico_render_snapshot *snap = nullptr;
+        OT_REQUIRE(host.snapshot_create(host.window.user, &snap) == OPTICS_GFX_OK);
+        OT_REQUIRE(host.snapshot_activate(host.window.user, snap) == OPTICS_GFX_OK);
         host.snapshot_release(snap);
         OT_EXPECT(log.count == 0);
 
@@ -589,22 +600,22 @@ static void test_feedback_sink(void) {
         OT_EXPECT(portico_ui_get_stats(app.ui, &stats));
         OT_EXPECT(stats.pending_feedback == 0);
 
-        host.stop(host.user);
-        host.destroy(host.user);
+        host.stop(host.window.user);
+        host.destroy(host.window.user);
     }
 
     /* 2. Null sink still drains and discards so stale events never accumulate. */
     {
         ap_app app;
         const portico_app_opts opts = {.build = feedback_build};
-        const portico_window_ui_host host = portico_app__bind(&app, &opts);
-        OT_REQUIRE(host.start(host.user, &(portico_window_ui_start_info){.scale = 1.0f}));
+        const portico_render_host host = portico_app__bind(&app, &opts);
+        OT_REQUIRE(host.start(host.window.user, &(portico_render_start_info){.scale = 1.0f}));
 
         portico_window_input in = input_at(-100.0f, -100.0f);
         (void)run_frame(&host, &in);
-        portico_window_ui_snapshot *snap = nullptr;
-        OT_REQUIRE(host.snapshot_create(host.user, &snap) == OPTICS_GFX_OK);
-        OT_REQUIRE(host.snapshot_activate(host.user, snap) == OPTICS_GFX_OK);
+        portico_render_snapshot *snap = nullptr;
+        OT_REQUIRE(host.snapshot_create(host.window.user, &snap) == OPTICS_GFX_OK);
+        OT_REQUIRE(host.snapshot_activate(host.window.user, snap) == OPTICS_GFX_OK);
         host.snapshot_release(snap);
 
         in = input_at(20.0f, 18.0f);
@@ -616,8 +627,8 @@ static void test_feedback_sink(void) {
         OT_EXPECT(portico_ui_get_stats(app.ui, &stats));
         OT_EXPECT(stats.pending_feedback == 0);
 
-        host.stop(host.user);
-        host.destroy(host.user);
+        host.stop(host.window.user);
+        host.destroy(host.window.user);
     }
 }
 

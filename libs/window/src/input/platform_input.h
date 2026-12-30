@@ -70,6 +70,7 @@ void portico_window_emit_button_with_kind(portico_window_accum *acc,
 void portico_window_emit_scroll(portico_window_accum *acc, double dx, double dy, bool continuous);
 void portico_window_emit_key(portico_window_accum *acc, int key, bool pressed, bool repeat);
 void portico_window_emit_modifiers(portico_window_accum *acc, uint32_t mods);
+void portico_window_emit_text_cp(portico_window_accum *acc, uint32_t cp);
 void portico_window_emit_text(portico_window_accum *acc, const char *utf8, size_t len);
 void portico_window_emit_preedit(portico_window_accum *acc, portico_window_event_preedit preedit);
 
@@ -79,7 +80,7 @@ void portico_window_emit_preedit(portico_window_accum *acc, portico_window_event
 [[nodiscard]] bool portico_window_input_active(const portico_window_accum *acc, double *last_x,
                                                double *last_y);
 void portico_window_input_drain(portico_window_accum *acc, portico_window_input *in,
-                                optics_gfx_point display_size, float dt);
+                                portico_window_point display_size, float dt);
 
 /* Focus snapshots update levels without replaying shortcut presses. */
 static inline void portico_window_set_key_level(portico_window_key_state *state, int key,

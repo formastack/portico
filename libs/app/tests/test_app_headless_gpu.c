@@ -2,7 +2,7 @@
  * test_app_headless_gpu.c — GPU-backed headless portico_app integration test.
  *
  * Runs a real portico_app_opts application on a headless Vulkan offscreen
- * surface (via portico_window_frame_begin damage tracking), drives widgets
+ * surface (via portico_render_frame_begin damage tracking), drives widgets
  * semantically through ui_driver, and verifies GPU readback pixels change
  * inside the interacted widget bounds with zero sway/compositor dependencies.
  */

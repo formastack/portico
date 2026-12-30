@@ -64,14 +64,17 @@ static void test_flex_distributes_slack(void) {
     OT_EXPECT(portico_ui_create(&(portico_ui_desc){}, &ui) == OPTICS_GFX_OK);
     portico_ui_input in = {.display_size = {200, 100}, .dt_seconds = 0.016f};
 
+    const float wa = btn_w(ui, "WW"), wb = btn_w(ui, "i");
+    const float share = (in.display_size.x - wa - wb) * 0.5f;
+    OT_REQUIRE(share > 0);
     portico_ui_begin(ui, &in);
     portico_ui_row_begin(ui, &(portico_ui_layout_opts){.gap = 0,
                                                        .padding = portico_ui_insets_all(0),
                                                        .cross = PORTICO_UI_STRETCH});
     portico_ui_flex(ui, 1.0f);
-    (void)portico_ui_button(ui, &(portico_ui_button_opts){.label = "A"});
+    (void)portico_ui_button(ui, &(portico_ui_button_opts){.label = "WW"});
     portico_ui_flex(ui, 1.0f);
-    (void)portico_ui_button(ui, &(portico_ui_button_opts){.label = "B"});
+    (void)portico_ui_button(ui, &(portico_ui_button_opts){.label = "i"});
     portico_ui_close(ui);
     portico_ui_test_end(ui);
 
@@ -82,12 +85,11 @@ static void test_flex_distributes_slack(void) {
     optics_gfx_rect ra = portico_ui_node_bounds(a);
     optics_gfx_rect rb = portico_ui_node_bounds(b);
 
-    /* equal flex with zero gap and zero pad -> 100 each, regardless of
-     * the intrinsic button size. */
+    /* Equal weights divide the space left after measuring both labels. */
     OT_EXPECT_NEAR(ra.x, 0.0f, 0.5f);
-    OT_EXPECT_NEAR(ra.w, 100.0f, 0.5f);
-    OT_EXPECT_NEAR(rb.x, 100.0f, 0.5f);
-    OT_EXPECT_NEAR(rb.w, 100.0f, 0.5f);
+    OT_EXPECT_NEAR(ra.w, wa + share, 0.5f);
+    OT_EXPECT_NEAR(rb.x, wa + share, 0.5f);
+    OT_EXPECT_NEAR(rb.w, wb + share, 0.5f);
 
     portico_ui_release(ui);
 }

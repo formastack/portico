@@ -3,13 +3,15 @@
 ## Scope
 
 Configure with `-Dtests=true` using [setup](setup.md#configure). Portico
-tests native event delivery, UI state, frame composition and the public
-application shell. Run the Optics test suite in its own checkout for
+tests native event delivery, audio queues and controller input with
+`-Drender=disabled`. The graphics profile also tests UI state, frame
+composition and the public application shell. Run the Optics test suite in its own checkout for
 renderer, shader, image, text or device changes.
 
-The Android tooling tests use the device qualification policy in the matching
-Optics checkout. Set `PORTICO_OPTICS_SOURCE` if it lives elsewhere. With only
-the native SDK installed, Meson reports this test as skipped.
+The [Android tooling suite](../../../tools/android/optics_lab.py) runs
+standalone packaging tests when the sibling Optics checkout is absent.
+For the full device qualification suite, use the matching Optics checkout
+or set `PORTICO_OPTICS_SOURCE` to its location.
 
 ## Layer Contract
 
@@ -76,6 +78,13 @@ The default test setup excludes `bench`, `fuzz` and `conformance`. Meson
 rebuilds selected targets automatically. Inspect `build/meson-logs/testlog.txt`
 for the command, environment and any skipped tests.
 
+On Linux, the playback and output-removal tests use private D-Bus,
+PipeWire and WirePlumber sessions with a virtual sink. Install WirePlumber
+0.5 or newer, `wpctl`, `dbus-run-session`, `pipewire`, `pw-cli`, `pw-dump`
+and `timeout` before configuring the build. Check for `audio_pipewire` and
+`audio_sink_removal` in the integration suite. Meson omits these tests when
+the tools are missing. The Ubuntu 26.04 CI jobs require both tests.
+
 ### Documentation checks
 
 ```sh
@@ -110,6 +119,68 @@ coverage without launching a compositor. If the protocol changes, review
 the output of `meson compile -C build update-wayland-listeners` when that
 target is available. The [platform guide](../cross-platform.md#support-tiers)
 distinguishes native build, rendering and conformance evidence.
+
+For a physical Vulkan device, pass the driver's manifest and select a
+compatible renderer for the private compositor. For example, on a system
+with an Intel ICD and a working EGL render node, run
+
+```sh
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.x86_64.json \
+  WLR_RENDERER=gles2 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+  python3 -B tools/ci/wayland.py conformance build
+```
+
+Check the device name in `build/meson-logs/testlog.txt`. The default Pixman
+compositor can pass the shared-memory test while the selected Vulkan driver
+fails to create a presentation surface. Record both the renderer and driver.
+The private compositor has a virtual output. For display timing, follow
+[hardware qualification](release.md#wayland-hardware-qualification).
+
+#### Windows verification
+
+In an MSYS2 CLANG64 or UCRT64 shell, build the two checkouts as in
+[Windows CI](../../../.github/workflows/ci-cross.yml). Put the Optics
+graphics and text DLL directories on `PATH`. Exercise Win32 input and
+pixel capture with the D3D12 software adapter first.
+
+```sh
+bash tools/ci/check-installed-prefix.sh build ../optics/build
+OPTICS_GFX_D3D12_WARP=1 OPTICS_TEST_REQUIRE_GPU=1 OPTICS_TEST_REQUIRE_CONFORMS=1 \
+  meson test -C build --no-rebuild -j 1 --print-errorlogs --suite integration --suite conformance
+```
+
+Run the native services independently with `-Drender=disabled` as well.
+These checks need an interactive Windows session. The synthetic input
+messages target windows created by the tests.
+
+```sh
+OPTICS_TEST_REQUIRE_CONFORMS=1 meson test -C build -j 1 --print-errorlogs \
+  native_win32 win32_input win32_geometry win32_presenter \
+  gamepad_xinput audio_wasapi_stream
+```
+
+The window tests cover nested loops, COM ownership, pointer capture,
+focus loss, UTF-16 input, DPI notifications with and without a size change,
+and shutdown during a synchronous message from the presentation thread.
+The simulated services exercise XInput reconnects and failed samples,
+WASAPI startup failures and device loss during playback.
+
+Repeat `window_conformance` in the graphics build with
+`OPTICS_GFX_D3D12_WARP` unset on the intended GPU. Record adapter, driver
+and display scales. Check composition with a real IME, mixed-DPI monitor
+transitions, minimize and restore, and shutdown during active playback.
+Compatibility layers and synthetic messages provide separate evidence.
+
+For physical device checks, connect an XInput controller and select a
+working default WASAPI endpoint. Require both cases to run.
+
+```sh
+OPTICS_TEST_REQUIRE_ALL=1 meson test -C build -j 1 --print-errorlogs \
+  gamepad_xinput_device audio_wasapi
+```
+
+The controller check matches the actual device list. The audio test opens
+the endpoint twice and checks that queued silent samples drain each time.
 
 #### Android verification
 
@@ -177,12 +248,34 @@ export OPTICS_BUILD_DIR="$(realpath ../optics/build)"
 export PORTICO_BUILD_DIR="$(realpath build)"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
 cargo test --workspace --locked
 OPTICS_STATIC=1 cargo test --workspace --locked
+cargo fmt --manifest-path crates/Cargo.toml --all --check
+cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets --locked -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path crates/Cargo.toml --workspace --locked --no-deps
+cargo test --manifest-path crates/Cargo.toml --workspace --locked
+OPTICS_STATIC=1 cargo test --manifest-path crates/Cargo.toml --workspace --locked
 ```
 
 The final run needs static archives for both projects. For the SDK setup,
 see [the Rust guide](../../how-to/use-portico-from-rust.md).
+
+The normal Cargo run skips tests that need a live desktop or audio device.
+On x86-64 GNU/Linux, reproduce the isolated window and audio checks from
+the standalone CI job with Sway and the private PipeWire tools installed.
+These commands also work with `PORTICO_BUILD_DIR` pointing at a platform-only
+build.
+
+```sh
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 -B $PWD/tools/ci/wayland.py run" \
+  cargo test --locked -p portico-window --test handler -- --include-ignored
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="dbus-run-session -- python3 -B $PWD/libs/audio/tests/pipewire.py --run" \
+  cargo test --locked -p portico-audio --lib -- --include-ignored
+```
+
+Use the runner variable for your target triple on other hosts. The file
+dialog smoke test requires an interactive user session and remains opt-in.
 
 ## Add a Test
 

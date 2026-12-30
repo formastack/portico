@@ -45,8 +45,8 @@ LIBC_ALLOC_RE = re.compile(
 
 # Match whole identifiers, including address-taking and parenthesized calls.
 # Comments and literals have already been stripped when these run.
-WINDOW_BEGIN_FRAME_RE = re.compile(r"\boptics_gfx_surface_begin_frame\b")
-WINDOW_BEGIN_FRAME_OWNER = Path("libs/window/src/frame/frame_mailbox.c")
+RENDER_BEGIN_FRAME_RE = re.compile(r"\boptics_gfx_surface_begin_frame\b")
+RENDER_BEGIN_FRAME_OWNER = Path("libs/render/src/frame/frame_mailbox.c")
 SURFACE_WRITE_RE = re.compile(r"\bwl_surface_(?:attach|damage(?:_buffer)?)\b")
 CURSOR_SURFACE_OWNER = Path("libs/window/src/wayland/cursor.c")
 CURSOR_TARGET_RE = re.compile(r"\s*\(\s*target\s*->\s*cursor_surface\s*,")
@@ -65,12 +65,23 @@ INCLUDE_RE = re.compile(r'^[ \t]*(#)\s*(?:include|import)\s*[<"]([^>"]+)[>"]', r
 GPU_HEADER_RE = re.compile(
     r"vulkan/.*|optics/gfx/vulkan\.h|d3d12\.h|d3dcommon\.h|dxgi(?:1_[0-9])?\.h|Metal/.*|webgpu/webgpu\.h"
 )
-# Both public includes and shared library link inputs use the transitive graph.
-LIBRARY_DEPENDENCIES = {
-    "window": {"gfx"},
+# Public pkg-config requirements in dependency order. The header and shared
+# library checks also account for transitive dependencies of these packages.
+LIBRARY_REQUIREMENTS = {
+    "window": set(),
+    "audio": set(),
+    "gamepad": set(),
+    "render": {"window", "gfx"},
     "ui": {"gfx", "text"},
-    "app": {"gfx", "text", "window", "ui"},
+    "app": {"render", "ui"},
 }
+LIBRARY_DEPENDENCIES: dict[str, set[str]] = {}
+for name, required in LIBRARY_REQUIREMENTS.items():
+    dependencies = required.copy()
+    for component in required - {"gfx", "text"}:
+        dependencies.update(LIBRARY_DEPENDENCIES[component])
+    LIBRARY_DEPENDENCIES[name] = dependencies
+OPTICS_SYMBOL_RE = re.compile(r"\boptics_(?:gfx|text)_\w+", re.IGNORECASE)
 MODULE_HEADER_RE = re.compile(r"(optics|portico)/([a-z]+)(?:\.h$|/)")
 RETIRED_PREFIX_RE = re.compile(r"\boptics_(?:ui|window|app)(?:_|\b)", re.IGNORECASE)
 
@@ -107,9 +118,11 @@ def check_source(rel: Path, raw: str) -> list[str]:
         reject(STDOUT_RE, "shared library writes to stdout")
         if mod == "ui":
             reject(LIBC_ALLOC_RE, "route context storage through the device allocator")
+        if mod == "render" and rel != RENDER_BEGIN_FRAME_OWNER:
+            reject(RENDER_BEGIN_FRAME_RE, "frame_mailbox.c owns Optics frame damage")
+    if mod in LIBRARY_DEPENDENCIES and not LIBRARY_DEPENDENCIES[mod]:
+        reject(OPTICS_SYMBOL_RE, f"{mod} must be usable without Optics")
     if mod == "window" and production:
-        if rel != WINDOW_BEGIN_FRAME_OWNER:
-            reject(WINDOW_BEGIN_FRAME_RE, "use portico_window_frame_begin to record damage")
         if rel == CURSOR_SURFACE_OWNER:
             reject(WINDOW_SURFACE_MEMBER_RE, "keep the window surface out of cursor.c")
         else:
@@ -122,11 +135,8 @@ def check_source(rel: Path, raw: str) -> list[str]:
                 "WSI owns swapchain buffers and damage"
             )
 
-    # Shared private headers may use only the base library.
-    if umbrella:
-        allowed = set(LIBRARY_DEPENDENCIES) | {"gfx", "text"}
-    else:
-        allowed = {"gfx"} if rel.parent == Path("libs") else LIBRARY_DEPENDENCIES.get(mod, ())
+    # Shared private headers cannot assume any optional library is available.
+    allowed = set(LIBRARY_DEPENDENCIES) | {"gfx", "text"} if umbrella else LIBRARY_DEPENDENCIES.get(mod, ())
     # Read quoted paths from raw text, but ignore directives inside comments.
     for match in INCLUDE_RE.finditer(raw):
         if code[match.start(1)] != "#":
@@ -185,9 +195,9 @@ def check_tree() -> list[str]:
     for mod in FORBIDDEN_LIB_DIRS:
         if (ROOT / "libs" / mod).exists():
             errors.append(f"libs/{mod}: module does not belong in Portico")
-    for owner in (CURSOR_SURFACE_OWNER, WINDOW_BEGIN_FRAME_OWNER):
+    for owner in (CURSOR_SURFACE_OWNER, RENDER_BEGIN_FRAME_OWNER):
         if not (ROOT / owner).is_file():
-            errors.append(f"{owner}: expected window backend source does not exist")
+            errors.append(f"{owner}: ownership check refers to a missing source")
     return errors
 
 
@@ -267,10 +277,11 @@ def self_test() -> list[str]:
     cursor = CURSOR_SURFACE_OWNER
     presenter = Path("libs/window/src/wayland/presenter.c")
     begin = "optics_gfx_surface_begin_frame(surface, nullptr, &frame);"
-    errors += check_source(WINDOW_BEGIN_FRAME_OWNER, begin)
+    errors += check_source(RENDER_BEGIN_FRAME_OWNER, begin)
     expect_rejected(presenter, begin)
+    expect_rejected(Path("libs/render/src/render.c"), begin)
     expect_rejected(presenter, "r = optics_gfx_surface_begin_frame (s, &desc, &f);")
-    errors += check_source(presenter, "portico_window_frame_begin(surface, &dmg, &frame);")
+    errors += check_source(presenter, "portico_render_frame_begin(surface, &dmg, &frame);")
     errors += check_source(presenter, "my_optics_gfx_surface_begin_frame(s);")
     errors += check_source(presenter, "wl_surface_commit(pl->surface); wl_surface_damage_count = 0;")
     errors += check_source(presenter, '/* wl_surface_damage */ const char *s = "wl_surface_attach";')
@@ -296,6 +307,14 @@ def self_test() -> list[str]:
         ("ui", '#include "../../../../optics/libs/text/src/platform.h"'),
         ("ui", "void optics_ui_old_name(void);"),
         ("window", "#include <optics/text.h>"),
+        ("window", "#include <optics/gfx.h>"),
+        ("window", "#include <portico/render.h>"),
+        ("audio", "#include <portico/window/event.h>"),
+        ("audio", "optics_gfx_device *device;"),
+        ("gamepad", "#include <optics/gfx/core.h>"),
+        ("gamepad", "#include <portico/audio.h>"),
+        ("render", "#include <portico/ui.h>"),
+        ("render", "#include <optics/text.h>"),
         ("ui", "#include <portico/app.h>"),
         ("app", "#include <vulkan/vulkan_wayland.h>"),
         ("ui", "#include <optics/gfx/vulkan.h>"),
@@ -317,7 +336,11 @@ def self_test() -> list[str]:
         expect_rejected(path, directive)
         errors += check_source(path, f"/*\n{directive}\n*/")
     for mod, directive in (
-        ("window", "#include <optics/gfx/core.h>"),
+        ("render", "#include <optics/gfx/core.h>"),
+        ("render", "#include <portico/window/presentation.h>"),
+        ("window", "#include <portico/window.h>"),
+        ("audio", "#include <portico/audio.h>"),
+        ("gamepad", "#include <portico/gamepad.h>"),
         ("ui", "#include <optics/text.h>"),
         ("ui", '#include "src/text/seam.h"'),
         ("app", "#include <optics/gfx/core.h>"),

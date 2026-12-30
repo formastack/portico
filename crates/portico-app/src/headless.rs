@@ -1,7 +1,7 @@
 //! Portable, deterministic headless application driver for semantic UI
 //! automation and visual verification in Rust.
 //!
-//! Wraps `portico_app_headless_*` and `portico_window_headless_*` so Rust
+//! Wraps `portico_app_headless_*` and `portico_render_headless_*` so Rust
 //! applications and integration tests can drive full `portico_app` lifecycles
 //! (CPU canvas or Vulkan offscreen GPU surface) without an OS display server,
 //! compositor, or `.ppm` file I/O.
@@ -10,10 +10,15 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_void;
 
 use optics_gfx::sys::optics_gfx_result;
+use portico_render_sys as rsys;
 use portico_ui::{A11yNode, A11yRole, Frame, Input, Rect};
 use portico_window::sys as wsys;
 
-use crate::{Config, DevtoolsMode, RecordHost, StartHost, StopHost, key_convention_raw, sys};
+use crate::callbacks::{
+    AnnounceFn, BuildFn, Callbacks, EventFn, FeedbackFn, RecordFn, StartFn, State, StopFn,
+};
+use crate::{Config, RecordHost, StartHost, StopHost, sys};
+use std::rc::Rc;
 
 const DEFAULT_DT: f32 = 1.0 / 60.0;
 
@@ -103,179 +108,6 @@ fn check_gfx(rc: optics_gfx_result) -> Result<(), HeadlessError> {
     }
 }
 
-type BuildFn<'a> = Box<dyn FnMut(&mut Frame<'_>, &Input) + 'a>;
-type StartFn<'a> = Box<dyn FnMut(StartHost<'_>) -> bool + 'a>;
-type StopFn<'a> = Box<dyn FnMut(StopHost<'_>) + 'a>;
-type RecordFn<'a> = Box<dyn FnMut(RecordHost<'_>) + 'a>;
-type EventFn<'a> = Box<dyn FnMut(&mut wsys::portico_window_event) -> bool + 'a>;
-type FeedbackFn<'a> = Box<dyn FnMut(crate::FeedbackEvent) + 'a>;
-type AnnounceFn<'a> = Box<dyn FnMut(&str, crate::AnnouncementPriority) + 'a>;
-
-struct HeadlessState<'a> {
-    build: BuildFn<'a>,
-    start: Option<StartFn<'a>>,
-    stop: Option<StopFn<'a>>,
-    record: Option<RecordFn<'a>>,
-    on_event: Option<EventFn<'a>>,
-    on_feedback: Option<FeedbackFn<'a>>,
-    on_announce: Option<AnnounceFn<'a>>,
-    panic_payload: Option<Box<dyn std::any::Any + Send>>,
-    _title: CString,
-    _app_id: CString,
-}
-
-fn store_panic(state: &mut HeadlessState<'_>, err: Box<dyn std::any::Any + Send>) {
-    if state.panic_payload.is_none() {
-        state.panic_payload = Some(err);
-    }
-}
-
-unsafe extern "C" fn event_trampoline(
-    ev: *mut wsys::portico_window_event,
-    user: *mut c_void,
-) -> wsys::portico_window_event_disposition {
-    if ev.is_null() || user.is_null() {
-        return wsys::portico_window_event_disposition::PORTICO_WINDOW_EVENT_PASS;
-    }
-    let state = unsafe { &mut *(user as *mut HeadlessState<'_>) };
-    if state.panic_payload.is_some() {
-        return wsys::portico_window_event_disposition::PORTICO_WINDOW_EVENT_DROP;
-    }
-    let pass = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        match state.on_event.as_mut() {
-            Some(f) => f(unsafe { &mut *ev }),
-            None => true,
-        }
-    })) {
-        Ok(p) => p,
-        Err(err) => {
-            store_panic(state, err);
-            true
-        }
-    };
-    if pass {
-        wsys::portico_window_event_disposition::PORTICO_WINDOW_EVENT_PASS
-    } else {
-        wsys::portico_window_event_disposition::PORTICO_WINDOW_EVENT_DROP
-    }
-}
-
-unsafe extern "C" fn build_trampoline(
-    ui: *mut sys::portico_ui,
-    in_: *const sys::portico_ui_input,
-    user: *mut c_void,
-) {
-    let state = unsafe { &mut *(user as *mut HeadlessState<'_>) };
-    if state.panic_payload.is_some() {
-        return;
-    }
-    if let Err(err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut frame = unsafe { Frame::from_raw(ui) };
-        let input = unsafe { Input::from_raw_ref(in_) };
-        (state.build)(&mut frame, input);
-    })) {
-        store_panic(state, err);
-    }
-}
-
-unsafe extern "C" fn start_trampoline(
-    ui: *mut sys::portico_ui,
-    device: *mut sys::optics_gfx_device,
-    user: *mut c_void,
-) -> bool {
-    let state = unsafe { &mut *(user as *mut HeadlessState<'_>) };
-    if state.panic_payload.is_some() {
-        return false;
-    }
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        match state.start.as_mut() {
-            Some(f) => f(unsafe { StartHost::from_raw(ui, device) }),
-            None => true,
-        }
-    })) {
-        Ok(ok) => ok,
-        Err(err) => {
-            store_panic(state, err);
-            false
-        }
-    }
-}
-
-unsafe extern "C" fn stop_trampoline(
-    ui: *mut sys::portico_ui,
-    device: *mut sys::optics_gfx_device,
-    user: *mut c_void,
-) {
-    let state = unsafe { &mut *(user as *mut HeadlessState<'_>) };
-    if let Err(err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if let Some(f) = state.stop.as_mut() {
-            f(unsafe { StartHost::from_raw(ui, device) });
-        }
-    })) {
-        store_panic(state, err);
-    }
-}
-
-unsafe extern "C" fn record_trampoline(
-    enc: *mut sys::optics_gfx_encoder,
-    scale: f32,
-    user: *mut c_void,
-) {
-    let state = unsafe { &mut *(user as *mut HeadlessState<'_>) };
-    if state.panic_payload.is_some() {
-        return;
-    }
-    if let Err(err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if let Some(f) = state.record.as_mut() {
-            f(unsafe { RecordHost::from_raw(enc, scale) });
-        }
-    })) {
-        store_panic(state, err);
-    }
-}
-
-unsafe extern "C" fn feedback_trampoline(
-    ev: *const sys::portico_ui_feedback_event,
-    user: *mut c_void,
-) {
-    if ev.is_null() || user.is_null() {
-        return;
-    }
-    let state = unsafe { &mut *(user as *mut HeadlessState<'_>) };
-    if state.panic_payload.is_some() {
-        return;
-    }
-    if let Err(err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if let Some(f) = state.on_feedback.as_mut() {
-            f(crate::FeedbackEvent::from_raw(unsafe { *ev }));
-        }
-    })) {
-        store_panic(state, err);
-    }
-}
-
-unsafe extern "C" fn announce_trampoline(
-    text: *const std::os::raw::c_char,
-    priority: sys::portico_ui_announcement_priority,
-    user: *mut c_void,
-) {
-    if text.is_null() || user.is_null() {
-        return;
-    }
-    let state = unsafe { &mut *(user as *mut HeadlessState<'_>) };
-    if state.panic_payload.is_some() {
-        return;
-    }
-    if let Err(err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if let Some(f) = state.on_announce.as_mut() {
-            let s = unsafe { CStr::from_ptr(text) }.to_string_lossy();
-            f(&s, crate::AnnouncementPriority::from_raw(priority));
-        }
-    })) {
-        store_panic(state, err);
-    }
-}
-
 /// Fluent builder for [`HeadlessApp`] supporting optional `on_start`,
 /// `on_stop`, `on_record`, `on_event`, `on_feedback`, and `on_announce`
 /// lifecycle callbacks.
@@ -309,7 +141,7 @@ impl<'a> HeadlessAppBuilder<'a> {
     /// Install a pre-fold event interception hook (ADR-0107). Return `true` to
     /// pass the event to the UI fold, or `false` to drop it.
     #[must_use]
-    pub fn on_event(mut self, f: impl FnMut(&mut wsys::portico_window_event) -> bool + 'a) -> Self {
+    pub fn on_event(mut self, f: impl FnMut(&portico_window::Event) -> bool + 'a) -> Self {
         self.on_event = Some(Box::new(f));
         self
     }
@@ -363,7 +195,7 @@ impl<'a> HeadlessAppBuilder<'a> {
 /// Playwright-style UI driving and direct RGBA8 pixel readback.
 pub struct HeadlessApp<'a> {
     raw: *mut sys::portico_app_headless,
-    state: *mut HeadlessState<'a>,
+    state: Rc<State<'a>>,
     scale: f32,
 }
 
@@ -398,82 +230,24 @@ impl<'a> HeadlessApp<'a> {
             on_feedback,
             on_announce,
         } = builder;
-        let has_start = start.is_some();
-        let has_stop = stop.is_some();
-        let has_record = record.is_some();
-        let has_event = on_event.is_some();
-        let has_feedback = on_feedback.is_some();
-        let has_announce = on_announce.is_some();
-        let state = Box::into_raw(Box::new(HeadlessState {
-            build,
-            start,
-            stop,
-            record,
-            on_event,
-            on_feedback,
-            on_announce,
-            panic_payload: None,
-            _title: config.title,
-            _app_id: config.app_id,
-        }));
-
-        let (title_ptr, app_id_ptr) = unsafe {
-            let s = &*state;
-            (s._title.as_ptr(), s._app_id.as_ptr())
-        };
-
-        let app_opts = sys::portico_app_opts {
-            title: title_ptr,
-            app_id: app_id_ptr,
-            width: config.width,
-            height: config.height,
-            dark: config.dark,
-            log_raw: config.log_raw,
-            no_clear: config.no_clear,
-            client_side_decorations: config.client_side_decorations,
-            on_event: if has_event {
-                Some(event_trampoline)
-            } else {
-                None
+        // Rc keeps callback storage at a stable address across moves of the
+        // session. The C host only borrows it until headless_destroy returns.
+        let state = Rc::new(State::new(
+            config,
+            Callbacks {
+                build,
+                start,
+                stop,
+                record,
+                on_event,
+                on_feedback,
+                on_announce,
             },
-            start: if has_start {
-                Some(start_trampoline)
-            } else {
-                None
-            },
-            stop: if has_stop {
-                Some(stop_trampoline)
-            } else {
-                None
-            },
-            build: Some(build_trampoline),
-            record: if has_record {
-                Some(record_trampoline)
-            } else {
-                None
-            },
-            prepare: None,
-            user: state.cast(),
-            devtools: match config.devtools {
-                DevtoolsMode::Off => sys::portico_app_devtools_mode::PORTICO_APP_DEVTOOLS_OFF,
-                DevtoolsMode::Env => sys::portico_app_devtools_mode::PORTICO_APP_DEVTOOLS_ENV,
-                DevtoolsMode::On => sys::portico_app_devtools_mode::PORTICO_APP_DEVTOOLS_ON,
-            },
-            announce: if has_announce {
-                Some(announce_trampoline)
-            } else {
-                None
-            },
-            key_convention: key_convention_raw(config.key_convention),
-            feedback: if has_feedback {
-                Some(feedback_trampoline)
-            } else {
-                None
-            },
-        };
+            None,
+        ));
 
         let hl_opts = sys::portico_app_headless_opts {
-            app: app_opts,
+            app: state.opts(),
             scale: if headless.scale.is_finite() && headless.scale > 0.0 {
                 headless.scale
             } else {
@@ -485,12 +259,7 @@ impl<'a> HeadlessApp<'a> {
         let mut raw: *mut sys::portico_app_headless = std::ptr::null_mut();
         let rc = unsafe { sys::portico_app_headless_create(&hl_opts, &mut raw) };
         if rc != optics_gfx_result::OPTICS_GFX_OK || raw.is_null() {
-            // SAFETY: create failed, so C holds no reference to `state`.
-            let mut boxed = unsafe { Box::from_raw(state) };
-            if let Some(payload) = boxed.panic_payload.take() {
-                drop(boxed);
-                std::panic::resume_unwind(payload);
-            }
+            state.rethrow();
             return Err(HeadlessError::Gfx(rc));
         }
 
@@ -499,27 +268,19 @@ impl<'a> HeadlessApp<'a> {
             state,
             scale: hl_opts.scale,
         };
-        app.rethrow_callback_panic();
+        app.state.rethrow();
         app.step(DEFAULT_DT)?;
         Ok(app)
     }
 
-    fn rethrow_callback_panic(&mut self) {
-        // SAFETY: `self.state` is exclusively owned by `self` outside C callbacks.
-        let payload = unsafe { (*self.state).panic_payload.take() };
-        if let Some(err) = payload {
-            std::panic::resume_unwind(err);
-        }
-    }
-
-    fn window_raw(&self) -> *mut wsys::portico_window_headless {
+    fn window_raw(&self) -> *mut rsys::portico_render_headless {
         unsafe { sys::portico_app_headless_window(self.raw) }
     }
 
     /// Advance the application by one deterministic frame.
     pub fn step(&mut self, dt_seconds: f32) -> Result<(), HeadlessError> {
         let rc = unsafe { sys::portico_app_headless_step(self.raw, dt_seconds) };
-        self.rethrow_callback_panic();
+        self.state.rethrow();
         check_gfx(rc)
     }
 
@@ -542,7 +303,7 @@ impl<'a> HeadlessApp<'a> {
     pub fn accessibility_nodes(&self) -> Vec<A11yNode> {
         unsafe extern "C" fn visit(
             s: *const wsys::portico_window_semantics,
-            bounds: wsys::optics_gfx_rect,
+            bounds: wsys::portico_window_rect,
             id: wsys::portico_window_node_id,
             parent: wsys::portico_window_node_id,
             user: *mut c_void,
@@ -582,7 +343,7 @@ impl<'a> HeadlessApp<'a> {
 
         let mut nodes = Vec::new();
         unsafe {
-            wsys::portico_window_headless_a11y_walk(
+            rsys::portico_render_headless_a11y_walk(
                 self.window_raw(),
                 Some(visit),
                 (&mut nodes as *mut Vec<A11yNode>).cast(),
@@ -609,8 +370,8 @@ impl<'a> HeadlessApp<'a> {
     }
 
     fn push_raw_event(&mut self, ev: &wsys::portico_window_event) -> bool {
-        let ok = unsafe { wsys::portico_window_headless_push_event(self.window_raw(), ev) };
-        self.rethrow_callback_panic();
+        let ok = unsafe { rsys::portico_render_headless_push_event(self.window_raw(), ev) };
+        self.state.rethrow();
         ok
     }
 
@@ -747,7 +508,7 @@ impl<'a> HeadlessApp<'a> {
                 role,
                 name: name.to_owned(),
             })?;
-        unsafe { wsys::portico_window_headless_a11y_activate(self.window_raw(), node.id) };
+        unsafe { rsys::portico_render_headless_a11y_activate(self.window_raw(), node.id) };
         self.step_frames(2, DEFAULT_DT)?;
         Ok(node)
     }
@@ -760,7 +521,7 @@ impl<'a> HeadlessApp<'a> {
                 role,
                 name: name.to_owned(),
             })?;
-        unsafe { wsys::portico_window_headless_a11y_focus(self.window_raw(), node.id) };
+        unsafe { rsys::portico_render_headless_a11y_focus(self.window_raw(), node.id) };
         self.step(DEFAULT_DT)?;
         Ok(node)
     }
@@ -806,7 +567,7 @@ impl<'a> HeadlessApp<'a> {
     pub fn pixel_size(&self) -> (u32, u32) {
         let (mut w, mut h) = (0u32, 0u32);
         let ok =
-            unsafe { wsys::portico_window_headless_pixel_size(self.window_raw(), &mut w, &mut h) };
+            unsafe { rsys::portico_render_headless_pixel_size(self.window_raw(), &mut w, &mut h) };
         if ok { (w, h) } else { (0, 0) }
     }
 
@@ -822,7 +583,7 @@ impl<'a> HeadlessApp<'a> {
             .ok_or(HeadlessError::InvalidGeometry)?;
         let mut buf = vec![0u8; byte_len];
         let rc = unsafe {
-            wsys::portico_window_headless_read_pixels(
+            rsys::portico_render_headless_read_pixels(
                 self.window_raw(),
                 buf.as_mut_ptr(),
                 buf.len(),
@@ -888,35 +649,60 @@ impl<'a> HeadlessApp<'a> {
     /// True once a close event or `Application::quit()` was processed.
     #[must_use]
     pub fn is_closed(&self) -> bool {
-        unsafe { wsys::portico_window_headless_is_closed(self.window_raw()) }
+        unsafe { rsys::portico_render_headless_is_closed(self.window_raw()) }
     }
 
     /// Number of frames stepped so far.
     #[must_use]
     pub fn frame_count(&self) -> u64 {
-        unsafe { wsys::portico_window_headless_frame_count(self.window_raw()) }
+        unsafe { rsys::portico_render_headless_frame_count(self.window_raw()) }
     }
 
     /// True if the most recent step produced a presented frame.
     #[must_use]
     pub fn last_presented(&self) -> bool {
-        unsafe { wsys::portico_window_headless_last_presented(self.window_raw()) }
+        unsafe { rsys::portico_render_headless_last_presented(self.window_raw()) }
     }
 }
 
 impl Drop for HeadlessApp<'_> {
     fn drop(&mut self) {
-        // Destroy the C session first so `stop` callbacks execute while `state`
-        // is still valid, then free the boxed closure table.
-        let panic_payload = unsafe {
-            sys::portico_app_headless_destroy(self.raw);
-            let mut boxed = Box::from_raw(self.state);
-            boxed.panic_payload.take()
-        };
+        // SAFETY: destroy synchronously runs stop while state is still live.
+        unsafe { sys::portico_app_headless_destroy(self.raw) };
         if !std::thread::panicking() {
-            if let Some(err) = panic_payload {
-                std::panic::resume_unwind(err);
-            }
+            self.state.rethrow();
         }
     }
+}
+
+#[test]
+fn app_filter_observes_repeated_pause_and_resume_without_a_new_surface() {
+    use crate::window::{Lifecycle, event};
+    use wsys::portico_window_event_type::*;
+
+    let mut seen = Vec::new();
+    let config = Config::new("Lifecycle").unwrap().size(64, 64);
+    let mut app = HeadlessApp::builder(config, HeadlessConfig::cpu())
+        .on_event(|ev| {
+            if let Some(transition) = event::lifecycle(ev) {
+                seen.push(transition);
+            }
+            false // The native loop must still accept these events.
+        })
+        .start(|_, _| {})
+        .unwrap();
+    for _ in 0..2 {
+        for type_ in [
+            PORTICO_WINDOW_EVENT_RESUMED,
+            PORTICO_WINDOW_EVENT_FOCUS,
+            PORTICO_WINDOW_EVENT_PAUSED,
+        ] {
+            assert!(app.push_raw_event(&wsys::portico_window_event {
+                type_,
+                ..Default::default()
+            }));
+        }
+    }
+    drop(app);
+    assert_eq!(seen, [Lifecycle::Resumed, Lifecycle::Paused].repeat(2));
 }

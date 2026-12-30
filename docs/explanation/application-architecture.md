@@ -1,147 +1,163 @@
-# Application Architecture
+# Application architecture
 
-What goes where, and why? This document explains how an application, the
-Portico host, its Optics dependencies and the native GPU backend fit together.
+Portico is a cross-platform framework for native applications.
+[Optics](https://github.com/ming2k/optics) provides graphics infrastructure
+for interactive software. A game can use Portico for controllers and audio
+while keeping its own renderer. A document editor can use the same platform
+services with Portico's window, widgets and Optics integration.
 
 ## Choose an entry point
 
-A client picks the smallest interface that owns the resources it needs.
-[ADR-0001](../adr/0001-native-application-framework.md) records the dependency
-and lifetime rules for the two projects.
+| What you need | Start with | What your application supplies |
+| --- | --- | --- |
+| A native window with your renderer | [`portico_window_run`](../../libs/window/include/portico/window/loop.h) | Surface attachment, drawing, buffer commits and cleanup |
+| Optics in a native window | [`portico_render_run`](../../libs/render/include/portico/render.h) | Canvas recording, custom passes or both |
+| Widgets in an existing host | [`portico_ui_begin` and `portico_ui_end`](../../libs/ui/include/portico/ui.h) | Input, widget declarations and snapshot presentation |
+| A window with a widget tree | [`portico_app_run`](../../libs/app/include/portico/app.h) | A UI build callback and application state |
+
+The [C libraries](../../libs/meson.build) have these direct dependencies.
+Each arrow points to a library the caller uses.
 
 ```text
-application
-  ├── portico-platform                 private directories, no renderer
-  ├── portico-app                      UI in a native window
-  │     ├── portico-window             events, input and pacing
-  │     │     └── optics-gfx
-  │     └── portico-ui                 widgets, layout, motion and snapshots
-  │           ├── optics-text
-  │           └── optics-gfx
-  └── optics-gfx                       direct rendering under a custom host
+portico-window  → native window system
+portico-audio   → native audio output
+portico-gamepad → native controller APIs
+
+portico-render  → portico-window, optics-gfx
+portico-ui      → optics-text, optics-gfx
+portico-app     → portico-render, portico-ui
 ```
 
-Use `portico_app_run` to combine a window, a UI and optional Canvas content.
-A renderer with its own UI can use `portico_window_run` and supply a host
-through `<portico/window/host.h>`. To build a UI tree without a native
-window, use `portico-ui` directly.
+The first three libraries work independently of Optics and of each other.
+Only the optional graphics packages need Optics. A UI context can run
+without a native window. For tests, choose a [headless session](../reference/api.md#headless-sessions)
+at the level you need. Window handles input and scheduling, render adds
+pixel readback, and app connects the UI.
 
-## Boundary Rules
+## Services have independent lifetimes
 
-### Match each service to its lifetime
+A timer can read settings before opening a window, play a bell without a
+graphics device and save history after Android destroys a surface. Tying
+all three operations to the first frame would make that impossible.
 
-Wayland configuration, input serials and presentation callbacks belong
-to the window loop. An application can still read its settings before
-the first frame or after Android destroys a surface. Those operations
-need no window handle.
+- [`portico-platform`](../how-to/application-directories.md) resolves private
+  directories in Rust. On Android, [`portico-android`](../how-to/run-on-android.md#start-a-rust-application)
+  passes owned paths to the application. The Activity can also carry a
+  small, transient snapshot across recreation. The application chooses a file or
+  database, schema, migration rules and save points. A user-selected document
+  may require a separate, revocable permission.
+- [`portico-audio`](../../libs/audio/include/portico/audio.h) queues PCM samples
+  for the default output. The host decides what to play and when to suspend
+  or reopen the stream.
+- [`portico-gamepad`](../../libs/gamepad/include/portico/gamepad.h) reports
+  connections, buttons and axes. The application maps them to actions and
+  sets dead zones. On Android, the host [forwards controller input](../../crates/portico-android/examples/platform_probe.rs)
+  before dispatching keyboard and touch events.
 
-For Rust, [`portico-platform`](../how-to/application-directories.md)
-resolves directories. The [Android entry point](../how-to/run-on-android.md#start-a-rust-application)
-passes owned paths into application code. The Activity and its JNI objects
-stay in the host. The application chooses a file or database, its schema,
-migration rules and when to save.
+## Native windows and graphics surfaces
 
-When adding a service, identify who owns the handle and how it expires.
-A selected document can carry a revocable grant. A notification can require
-a permission prompt. Each needs a contract that expresses those outcomes
-before it can be shared across applications.
+`portico-window` owns the native handles, event loop and frame pacing. The
+Linux backend speaks Wayland exclusively. Windows uses Win32 and Android
+uses NativeActivity. The existing Cocoa host follows the same interface.
 
-### The Host Owns the Window
+A raw host borrows the native handles until `detach`. Each successful
+`attach` has one matching `detach`. The `frame` callback receives current
+pixel dimensions and commits a buffer on the window thread. For example,
+the [Wayland client](../../libs/window/tests/wayland/test_native_window.c)
+makes its surface visible by committing a shared-memory buffer. The client
+leaves event dispatch and native handle destruction to Portico.
 
-In a `window` application, `window` owns the native OS window (Wayland, Win32,
-Cocoa, or Android), event loop, and OS integration, handing the native handle
-(`wl_display`+`wl_surface`, `HINSTANCE`+`HWND`, `CAMetalLayer*`, or
-`ANativeWindow*`) to `gfx`
-through `optics_gfx_surface_native_desc` ([ADR-0212](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0212-native-platform-gpu-backends-and-cross-native-shader-abi.md))
-without including any graphics-API header. In a direct Vulkan interop
-application, the caller may also supply an external `VkInstance` and
-`VkSurfaceKHR` via `<optics/gfx/vulkan.h>`; `gfx` borrows the surface handle
-and the host destroys it.
+The optional [render adapter](../../libs/render/src/render.c) converts the
+borrowed target into an Optics native surface descriptor. It holds the
+device, graphics surface and Canvas references and asks `optics-gfx` to
+acquire, submit and present frames. Optics manages the swapchain, command
+buffers and GPU synchronization. Android can replace its native window
+while the application and graphics device remain alive.
 
-### ui Is Headless
+An engine that presents asynchronously can implement the
+[presenter interface](../../libs/window/include/portico/window/presentation.h)
+in place of the raw callbacks. The window loop supplies a ticket containing
+the size and configuration that belong together. A newer ticket can replace
+an unclaimed one. On Wayland the window backend brackets the actual
+buffer commit with the matching geometry and configure acknowledgement.
+The window loop joins its presentation worker before detach.
 
-Input reaches `ui` as data. Windowing, portal calls, system theme watching,
-and the accessibility bus remain in `window`, which keeps `ui` deterministic
-and embeddable.
+## From an OS event to a widget
 
-### window Knows No UI Toolkit
+1. `portico-window` translates native input into ordered
+   [`portico_window_event`](../../libs/window/include/portico/window/event.h)
+   values. The optional `on_event` callback can rewrite or consume input
+   before it reaches the frame. Close, resize, scale, focus, resume and
+   pause are observe-only notifications.
+2. Window folds accepted input into `portico_window_input`. The raw
+   renderer can read it directly.
+3. For a widget application, [`portico-app`](../../libs/app/src/app.c)
+   converts that snapshot to `portico_ui_input` and calls the application's
+   `build` function inside a UI frame.
+4. [`portico-ui`](design-philosophy.md) resolves layout, interaction and
+   accessibility semantics. App passes requests such as cursor changes
+   back to window, which talks to the OS. App supplies the
+   [snapshot callbacks](scene-snapshots.md) used by render.
 
-`window` depends on `gfx` only. It folds input into a `portico_window_input`, calls the
-UI host's `frame`, and presents the snapshot the host publishes; what the host
-is made of is not its concern. `app` is the single place where ui and
-window meet, so the binding exists once rather than once per platform backend.
+For example, Wayland can send wheel steps before the matching axis event.
+Window uses those steps once on that axis. Without them it estimates one
+notch per ten surface units. Finger and continuous scrolling use logical
+pixels. The host can change the direction or channel before accumulation.
+UI then decides which scroll area handles the gesture.
 
-### `gfx` Owns the Frame
+[Pause and resume](../reference/api.md#application-activity) describe
+application activity. A resume can precede the first surface. Use surface
+attachment for drawing resources and activity notifications for decisions
+such as suspending playback.
 
-Per frame, `gfx` acquires the swapchain image, manages synchronisation,
-and provides the command buffer. Modules or the application supply an
-`optics_gfx_pass_desc` describing the colour attachments and any depth-stencil view
-they want bound. See [ADR-0001](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0001-project-foundations.md).
+## Combining a custom pass with a HUD
 
-A caller-owned custom pipeline can supply a depth attachment, `optics_gfx_canvas`
-does not need one, and a post-processing pipeline can supply its own colour
-attachments without changing `gfx`'s frame core.
+An application can render a scene through Optics and draw UI over it
+in the same frame. With `portico_app_run`, the ownership split determines
+which callback to use.
 
-### gfx Modules Do Not See Each Other
+| Callback or field | Role |
+| --- | --- |
+| `build` | Declare widgets and their interaction state. |
+| `prepare` | Record custom graphics or compute work on the acquired frame before the Canvas pass. End any pass you open. |
+| `no_clear = true` | Preserve the image drawn by `prepare` when Canvas begins. |
+| `record` | Record a display list that render replays below the UI snapshot. |
 
-The canvas, compute, and effect modules all depend on the gfx core but
-not on each other. They can be used together in a single frame because each
-records into the same `VkCommandBuffer` returned by
-`optics_gfx_frame_vk_command_buffer`. The application is the integration point.
+The [shader example](../../examples/getting_started/shader_window.c)
+draws directly into the frame in `prepare`. The
+[Canvas example](../../examples/getting_started/canvas_window.c) records
+a display list. With `prepare` installed, render runs inline and calls
+`record` after preparation so the recorder can use its results. Otherwise
+the adapter can publish immutable display lists and snapshots to the
+presentation worker.
 
-### Content and Domain Libraries Feed Draw Primitives
+Leave frame submission and presentation to the adapter. Applications
+that own the entire graphics loop can instead follow the Optics guide to
+[recording and presenting a frame](https://github.com/ming2k/optics/blob/main/docs/how-to/record-and-present-a-frame.md),
+including depth attachments and surface recovery.
 
-`text` shapes text and feeds `optics_gfx_canvas_draw_glyph_run`;
-`<portico/ui/motion.h>` provides closed-form non-divergent motion dynamics inside `ui`
-(ADR-0177). `text` links through public `gfx` APIs and remains separately consumable.
+## Ownership of view state
 
-### Events Are Reified, Intercepted, Then Folded
+When a screen disappears, its widgets, model and shared resources can
+have different lifetimes.
 
-`window` reifies each native event — Wayland `wl_pointer`/`wl_touch`, Win32
-`WM_*`, Cocoa `NSEvent`, Android `AInputEvent` — into one platform-neutral
-`portico_window_event`
-(`<portico/window/event.h>`) in arrival order. Before folding the survivors into the
-frame's `portico_window_input`, `window` runs the host's optional
-`portico_window_opts.on_event` callback, which may drop or rewrite each event.
-The UI host receives the folded snapshot in `frame`, and `app` converts it
-to `portico_ui_input` for `build`. See [ADR-0107](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0107-iris-pre-lens-event-seam.md).
-
-On Wayland, the v5 pointer reports optional wheel steps before the matching
-axis event. The backend uses those steps once on that axis. Without them,
-it estimates one notch per ten surface units. Finger and continuous scrolling
-use logical pixels. The host sees one scroll event per axis event and can
-change its direction or channel before accumulation.
-
-### A View's State Has Three Owners
-
-When a view is replaced, what it held falls into three tiers, and each tier
-has exactly one owner. See
-[ADR-0198](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0198-retained-state-destructors-and-reachable-routes.md).
-
-| Tier | Examples | Owner | Dies when |
+| State | Examples | Owner | Release point |
 | --- | --- | --- | --- |
-| Widget state | hover, scroll offset, text-edit buffer, focus | `ui`, per node | the node is unbuilt past the leave grace (8 frames), or the context is released |
-| Screen model | view model, loaded data, in-flight work, per-page images | the host, per route | its route leaves the navigation history |
-| Shared caches | glyph atlas, icon masks, decoded images | budgeted caches | the cache evicts it |
+| Widget state | Hover, scroll offset, text-edit buffer, focus | UI, per node | After eight absent frames of grace, or on context release |
+| Screen model | Loaded data, in-flight work, per-page images | Application, per route | When the route leaves navigation history |
+| Shared resources | Glyph atlas, icon masks, decoded images | Respective caches | On eviction or cache teardown |
 
-**Widget state** needs no host code. A custom widget whose
-`portico_ui_node_state` owns a buffer, a gfx object or a handle passes a
-release function. `ui` calls it exactly once, before freeing the bytes, on
-both death paths: reap and context release.
+A custom widget can attach a release function to `portico_ui_node_state`.
+UI calls it before freeing that state, whether the node expires or the
+context is released. Keep resources the destructor uses alive through
+context teardown.
 
-**Business logic never lives in `ui`.** A navigation scope gives the host two
-signals, and they answer different questions:
-
-- `out_changed` says a route left the *screen*. Cancel its in-flight work and
-  start a transition, but keep its data: `back()` is one keypress away.
-- `out_reachable` lists every route the history can still reach (the current
-  route and each back/forward entry). A model whose route is not listed can
-  never be shown again without being rebuilt, so dispose it.
-
-The second is a level, not an event: the whole set arrives every frame. The
-host reconciles against it rather than reacting to a "route released" edge, so
-no command sequence can slip a model past it. That includes a page that
-redirects away during the very frame it was first built.
+A [navigation scope](../../libs/ui/include/portico/ui/patterns.h) reports
+two different facts. `out_changed` tells the application when to cancel
+work for a screen it just left. That screen may still be in the back
+history. After `portico_ui_nav_end`, `out_reachable` lists the current
+route and all back and forward entries. Checking the full set every frame
+also covers redirects during the frame a model was created.
 
 ```c
 const uint32_t shown = app->route; /* the route on screen last frame */
@@ -170,82 +186,11 @@ if (portico_ui_nav_begin(ui, &(portico_ui_nav_opts){
 }
 ```
 
-`ui` deliberately does not report the death of a whole navigation scope. A host
-that stops building a scope knows it did, and disposes that scope's models
-itself.
+When the application stops building a navigation scope, it releases that
+scope's models itself. There is no later `nav_end` to report them.
 
-## Worked Example: Custom Pipeline Content with a 2D HUD
+## Related decisions
 
-```c
-optics_gfx_frame *frame;
-optics_gfx_surface_begin_frame(surface, nullptr, &frame);
-
-/* caller-defined pipeline content with a depth attachment */
-optics_gfx_pass_attachment att = {
-    .view        = VK_NULL_HANDLE,
-    .load_op     = OPTICS_GFX_LOAD_CLEAR,
-    .store_op    = OPTICS_GFX_STORE_STORE,
-    .clear_color = { 0.04f, 0.04f, 0.06f, 1.0f },
-};
-optics_gfx_pass_depth_attachment depth = {
-    .view        = my_depth_view,
-    .format      = VK_FORMAT_D32_SFLOAT,
-    .load_op     = OPTICS_GFX_LOAD_CLEAR,
-    .store_op    = OPTICS_GFX_STORE_DONT_CARE,
-    .clear_depth = 1.0f,
-};
-optics_gfx_pass_desc pass = {
-    .type                   = OPTICS_GFX_TYPE_PASS_DESC,
-    .color_attachment_count = 1,
-    .color_attachments      = &att,
-    .depth                  = &depth,
-};
-optics_gfx_frame_begin_pass(frame, &pass);
-
-/* Bind a caller-defined optics_gfx_graphics_pipeline and record custom draws. */
-optics_gfx_graphics_pipeline_bind(frame, &(optics_gfx_graphics_pipeline_bind_opts){
-    .pipeline = my_pipeline,
-});
-VkCommandBuffer cmd = optics_gfx_frame_vk_command_buffer(frame);
-vkCmdDraw(cmd, 3, 1, 0, 0);
-
-optics_gfx_frame_end_pass(frame);
-
-/* 2D HUD on top of the rendered content: load instead of clear. */
-optics_gfx_canvas_pass_desc hud_pass = OPTICS_GFX_CANVAS_PASS_DESC_INIT;
-hud_pass.frame = frame;
-optics_gfx_canvas_begin(canvas, &hud_pass);
-optics_gfx_canvas_fill_rect_color(canvas, hud_rect, panel_color);
-optics_gfx_canvas_end(canvas);
-
-optics_gfx_frame_submit(frame);
-optics_gfx_frame_present(frame);
-```
-
-`optics_gfx_canvas_begin` with a non-null `clear_color` clears; with `nullptr` it
-loads the existing framebuffer content, making the overlay pattern work
-naturally.
-
-## The Deliberate Vulkan Interop Seam
-
-`<optics/gfx/core.h>` is graphics-API-agnostic so `text`, `window`, `ui`, and
-`app` remain portable across compile-time native GPU backends
-([ADR-0212](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0212-native-platform-gpu-backends-and-cross-native-shader-abi.md)).
-On Vulkan builds, `<optics/gfx/vulkan.h>` deliberately exposes raw Vulkan
-handles without an abstraction layer: `optics_gfx_frame_vk_command_buffer`
-returns a raw `VkCommandBuffer`, and `optics_gfx_device_vk_device` returns a
-raw `VkDevice`. A module or application can record Vulkan commands between
-`optics_gfx_frame_begin_pass` and `optics_gfx_frame_end_pass`.
-
-The modules are not privileged consumers; they use the same public API that an
-application can use to build a custom renderer on top of `gfx`. See
-[ADR-0001](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0001-project-foundations.md).
-
-## See Also
-
-- [Canvas passes, display lists and caching](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/explanation/rendering-model.md) — the rendering architecture, display lists, and GPU hardware mapping.
-- [Vulkan backend](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/explanation/vulkan-backend.md) — the per-frame lifecycle in detail.
-- [ADR-0001 — project foundations](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0001-project-foundations.md)
-- [ADR-0002 — per-module device state](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0002-per-module-device-state.md)
-- [ADR-0023 — unified monorepo build](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0023-unified-monorepo-build.md)
-- [ADR-0107 — the pre-ui event seam](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0107-iris-pre-lens-event-seam.md)
+- [Portico as a sibling native application framework](../adr/0001-native-application-framework.md)
+- [Renderer-independent native services and presentation](../adr/0002-renderer-independent-platform.md)
+- [Widget state destructors and reachable routes](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/docs/adr/0198-retained-state-destructors-and-reachable-routes.md)

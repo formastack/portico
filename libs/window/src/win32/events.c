@@ -1,20 +1,8 @@
 /* Win32 message dispatch, native input translation and IMM32 composition. */
 #include "win32/internal.h"
 
-/* ------------------------------------------------------------------ */
-/*  UTF-8 / UTF-16 helpers                                              */
-/* ------------------------------------------------------------------ */
-
-static void accum_text_append(w32_platform *pl, const char *utf8, size_t n) {
-    portico_window_emit_text(&pl->acc, utf8, n);
-}
-
-static void accum_text_cp(w32_platform *pl, uint32_t cp) {
-    char buf[4];
-    size_t n = portico_window_encode_text_cp(cp, buf);
-    if (n)
-        accum_text_append(pl, buf, n);
-}
+#include "win32/ime_text.h"
+#include <limits.h>
 
 /* ------------------------------------------------------------------ */
 /*  Input mapping (platform_input.h contract)                         */
@@ -119,7 +107,8 @@ static void on_char(w32_platform *pl, WPARAM wParam) {
         uint32_t hi = pl->pending_high_surrogate;
         pl->pending_high_surrogate = 0;
         if (wc >= 0xDC00 && wc <= 0xDFFF) {
-            accum_text_cp(pl, 0x10000u + ((hi - 0xD800u) << 10) + (wc - 0xDC00u));
+            portico_window_emit_text_cp(&pl->acc,
+                                        0x10000u + ((hi - 0xD800u) << 10) + (wc - 0xDC00u));
             return;
         }
         /* Lone lead surrogate: drop it, fall through with this code unit. */
@@ -130,27 +119,66 @@ static void on_char(w32_platform *pl, WPARAM wParam) {
     }
     if (wc >= 0xDC00 && wc <= 0xDFFF)
         return; /* lone trail surrogate */
-    accum_text_cp(pl, wc);
+    portico_window_emit_text_cp(&pl->acc, wc);
 }
 
-static void on_mouse_button(w32_platform *pl, UINT msg, bool down_edge) {
+/* The host can consume or remap cancellation edges. As on touch cancel,
+ * release any remaining held state outside the window. */
+static void clear_cancelled_buttons(w32_platform *pl) {
+    pl->acc.cx = pl->acc.cy = -100000.0;
+    for (int i = 0; i < PORTICO_WINDOW_BUTTON_COUNT; ++i) {
+        pl->acc.released[i] |= pl->acc.down[i];
+        pl->acc.down[i] = false;
+        pl->acc.pressed[i] = false;
+    }
+}
+
+/* Capture follows the physical chord. A host may consume an edge or remap
+ * its button before it reaches the frame snapshot. */
+static void on_mouse_button(w32_platform *pl, UINT msg, LPARAM lp, bool down_edge) {
     int i = mouse_index(msg);
     if (i < 0)
         return;
-    update_mods(pl);
-    portico_window_emit_button(&pl->acc, (portico_window_event_button){.x = (float)pl->acc.cx,
-                                                                       .y = (float)pl->acc.cy,
-                                                                       .button = i,
-                                                                       .pressed = down_edge});
+    unsigned bit = 1u << i;
     if (down_edge) {
-        /* Implicit grab: keep receiving moves/up outside the client area
-         * while a button is held (what the Wayland seat gives us for free). */
-        SetCapture(pl->hwnd);
-    } else if (!pl->acc.down[PORTICO_WINDOW_BUTTON_LEFT] &&
-               !pl->acc.down[PORTICO_WINDOW_BUTTON_RIGHT] &&
-               !pl->acc.down[PORTICO_WINDOW_BUTTON_MIDDLE]) {
-        ReleaseCapture();
+        pl->captured_buttons |= bit;
+        if (GetCapture() != pl->hwnd)
+            SetCapture(pl->hwnd);
+    } else {
+        if (!(pl->captured_buttons & bit))
+            return;
+        pl->captured_buttons &= ~bit;
     }
+    update_mods(pl);
+    portico_window_emit_button(&pl->acc,
+                               (portico_window_event_button){.x = GET_X_LPARAM(lp) / pl->scale,
+                                                             .y = GET_Y_LPARAM(lp) / pl->scale,
+                                                             .button = i,
+                                                             .pressed = down_edge});
+    /* An on_event callback can synchronously lose capture, e.g. by
+     * starting a window move, before this press has been folded. */
+    if (down_edge && !pl->captured_buttons)
+        clear_cancelled_buttons(pl);
+    if (!pl->captured_buttons && GetCapture() == pl->hwnd)
+        ReleaseCapture();
+}
+
+/* A cancelled drag may never receive its physical up. Release outside the
+ * window so the interruption cannot activate a widget under the cursor. */
+static void cancel_buttons(w32_platform *pl) {
+    unsigned held = pl->captured_buttons;
+    if (!held)
+        return;
+    pl->captured_buttons = 0;
+    if (GetCapture() == pl->hwnd)
+        ReleaseCapture();
+    for (int i = 0; i < PORTICO_WINDOW_BUTTON_COUNT; ++i) {
+        if (held & (1u << i))
+            portico_window_emit_button(
+                &pl->acc,
+                (portico_window_event_button){.x = -100000.0f, .y = -100000.0f, .button = i});
+    }
+    clear_cancelled_buttons(pl);
 }
 
 /* Wheel: WM_MOUSEWHEEL positive = wheel up (away from the user), which is
@@ -182,7 +210,7 @@ static void on_mouse_wheel(w32_platform *pl, WPARAM wParam, bool horizontal) {
 void w32_ime_update_position(w32_platform *pl) {
     if (!pl->ui)
         return;
-    optics_gfx_rect caret = pl->ui_frame.text.caret;
+    portico_window_rect caret = pl->ui_frame.text.caret;
     if (caret.w <= 0.0f)
         return;
     HIMC himc = ImmGetContext(pl->hwnd);
@@ -197,6 +225,36 @@ void w32_ime_update_position(w32_platform *pl) {
     ImmReleaseContext(pl->hwnd, himc);
 }
 
+/* The intercept callback receives the complete, terminated commit even
+ * when the fixed-size frame snapshot can only keep its UTF-8 prefix. */
+static void ime_commit(w32_platform *pl, HIMC himc) {
+    LONG size = ImmGetCompositionStringW(himc, GCS_RESULTSTR, nullptr, 0);
+    if (size <= 0 || size % sizeof(WCHAR))
+        return;
+    int units = (int)(size / sizeof(WCHAR));
+    if (units > INT_MAX / 3)
+        return;
+    WCHAR local[PORTICO_WINDOW_TEXT_MAX];
+    char bytes[3 * PORTICO_WINDOW_TEXT_MAX + 1];
+    WCHAR *text = local;
+    char *utf8 = bytes;
+    if ((size_t)size > sizeof local) {
+        text = malloc((size_t)size + (size_t)units * 3 + 1);
+        if (!text)
+            return;
+        utf8 = (char *)(text + units);
+    }
+    if (ImmGetCompositionStringW(himc, GCS_RESULTSTR, text, (DWORD)size) == size) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, text, units, utf8, 3 * units, nullptr, nullptr);
+        if (n > 0) {
+            utf8[n] = '\0';
+            portico_window_emit_text(&pl->acc, utf8, (size_t)n);
+        }
+    }
+    if (text != local)
+        free(text);
+}
+
 /* WM_IME_COMPOSITION: pull the composition/result strings out of the input
  * context into the accumulator. Composition strings are read as UTF-16 and
  * transcoded; cursor/clause offsets are WCHAR indices, converted to UTF-8
@@ -207,24 +265,16 @@ static void ime_read_composition(w32_platform *pl, LPARAM flags) {
         return;
 
     if (flags & GCS_RESULTSTR) {
-        WCHAR wbuf[256];
-        LONG bytes = ImmGetCompositionStringW(himc, GCS_RESULTSTR, wbuf, sizeof wbuf);
-        if (bytes > 0) {
-            char u8[768]; /* 256 WCHARs fit: BMP is 1 WCHAR -> 3 bytes */
-            int n = WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)(bytes / 2), u8, (int)sizeof u8,
-                                        nullptr, nullptr);
-            if (n > 0)
-                accum_text_append(pl, u8, (size_t)n);
-        }
+        ime_commit(pl, himc);
         /* Result committed: the composition is over, preedit clears. */
         portico_window_emit_preedit(&pl->acc, (portico_window_event_preedit){.utf8 = ""});
     }
 
     if (flags & (GCS_COMPSTR | GCS_CURSORPOS | GCS_COMPATTR)) {
-        WCHAR wbuf[256];
+        WCHAR wbuf[PORTICO_WINDOW_PREEDIT_MAX];
         LONG bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, wbuf, sizeof wbuf);
-        LONG wlen = bytes > 0 ? bytes / 2 : 0;
-        char u8[768];
+        LONG wlen = bytes > 0 && (size_t)bytes <= sizeof wbuf ? (LONG)(bytes / sizeof(WCHAR)) : 0;
+        char u8[3 * PORTICO_WINDOW_PREEDIT_MAX];
         int n = wlen > 0 ? WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)wlen, u8, (int)sizeof u8,
                                                nullptr, nullptr)
                          : 0;
@@ -234,18 +284,13 @@ static void ime_read_composition(w32_platform *pl, LPARAM flags) {
         pre[kept] = '\0';
 
         LONG cur = ImmGetCompositionStringW(himc, GCS_CURSORPOS, nullptr, 0);
-        if (cur < 0 || cur > wlen)
-            cur = wlen;
-        int cb = cur > 0
-                     ? WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)cur, nullptr, 0, nullptr, nullptr)
-                     : 0;
-        uint32_t pcursor = (uint32_t)((size_t)cb <= kept ? (size_t)cb : kept);
+        uint32_t pcursor = w32_preedit_offset(wbuf, wlen, cur, kept);
 
         /* Active clause: the run of ATTR_TARGET_* bytes under conversion.
          * IMM32 reports one attribute byte per WCHAR. */
         uint32_t p_lo = 0, p_hi = 0;
         if (wlen > 0) {
-            BYTE attr[256];
+            BYTE attr[PORTICO_WINDOW_PREEDIT_MAX];
             LONG abytes = ImmGetCompositionStringW(himc, GCS_COMPATTR, attr, sizeof attr);
             if (abytes > wlen)
                 abytes = wlen;
@@ -263,12 +308,8 @@ static void ime_read_composition(w32_platform *pl, LPARAM flags) {
             if (lo >= 0) {
                 if (hi < 0)
                     hi = abytes;
-                int blo =
-                    WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)lo, nullptr, 0, nullptr, nullptr);
-                int bhi =
-                    WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)hi, nullptr, 0, nullptr, nullptr);
-                p_lo = (uint32_t)((size_t)blo <= kept ? (size_t)blo : kept);
-                p_hi = (uint32_t)((size_t)bhi <= kept ? (size_t)bhi : kept);
+                p_lo = w32_preedit_offset(wbuf, wlen, lo, kept);
+                p_hi = w32_preedit_offset(wbuf, wlen, hi, kept);
             }
         }
         portico_window_emit_preedit(
@@ -279,9 +320,44 @@ static void ime_read_composition(w32_platform *pl, LPARAM flags) {
     ImmReleaseContext(pl->hwnd, himc);
 }
 
+/* Native composition can end without WM_IME_ENDCOMPOSITION, for example
+ * when keyboard focus moves to another window. Never pair surrogate halves
+ * from different text sessions. */
+static void ime_end(w32_platform *pl) {
+    pl->pending_high_surrogate = 0;
+    bool active = pl->ime_composing || pl->acc.preedit[0];
+    pl->ime_composing = false;
+    if (active)
+        portico_window_emit_preedit(&pl->acc, (portico_window_event_preedit){.utf8 = ""});
+}
+
 /* ------------------------------------------------------------------ */
 /*  Window procedure                                                   */
 /* ------------------------------------------------------------------ */
+
+/* WM_SIZE packs only the low 16 bits of each dimension. Read both
+ * dimensions together and keep pixel-only changes visible to the presenter.
+ * A restored or unhidden surface needs a paint even at the previous size. */
+void w32_sync_client(w32_platform *pl, HWND hwnd) {
+    RECT r;
+    if (!GetClientRect(hwnd, &r) || r.right <= 0 || r.bottom <= 0 || IsIconic(hwnd)) {
+        pl->minimized = true;
+        return;
+    }
+    uint32_t pw = (uint32_t)r.right, ph = (uint32_t)r.bottom;
+    if (pl->minimized || pl->pixel_width != pw || pl->pixel_height != ph)
+        pl->resized = true;
+    pl->minimized = false;
+    pl->pixel_width = pw;
+    pl->pixel_height = ph;
+    const int w = (int)lround(fmax(1.0, pw / (double)pl->scale));
+    const int h = (int)lround(fmax(1.0, ph / (double)pl->scale));
+    if (pl->width != w || pl->height != h) {
+        pl->width = w;
+        pl->height = h;
+        portico_window_emit_resize((uint32_t)w, (uint32_t)h);
+    }
+}
 
 LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     w32_platform *pl = (w32_platform *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -318,7 +394,7 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         return 0;
     }
     case WM_ERASEBKGND:
-        return 1; /* everything is repainted by gfx */
+        return 1; /* the host repaints the client area */
 
     case WM_GETOBJECT: {
         /* The accessibility transport's entry point: UIA asks the window for its
@@ -330,33 +406,31 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         break;
     }
 
-    case WM_SIZE: {
+    case WM_SIZE:
         if (!pl)
             break;
-        if (wParam == SIZE_MINIMIZED) {
-            pl->minimized = true; /* zero-sized target: the loop sleeps */
-            return 0;
-        }
-        pl->minimized = false;
-        int pw = (int)(short)LOWORD(lParam); /* physical client pixels */
-        int ph = (int)(short)HIWORD(lParam);
-        int lw = (int)lroundf((float)pw / pl->scale);
-        int lh = (int)lroundf((float)ph / pl->scale);
-        if (lw > 0 && lh > 0 && (lw != pl->width || lh != pl->height)) {
-            pl->width = lw;
-            pl->height = lh;
-            pl->resized = true;
-            portico_window_emit_resize((uint32_t)lw, (uint32_t)lh);
-        }
+        if (wParam == SIZE_MINIMIZED)
+            pl->minimized = true;
+        else
+            w32_sync_client(pl, hwnd);
         return 0;
-    }
 
     case WM_SETFOCUS:
-        if (pl)
+        if (pl) {
             portico_window_emit_focus(true);
+            update_mods(pl);
+        }
         break;
     case WM_KILLFOCUS:
         if (pl) {
+            cancel_buttons(pl);
+            ime_end(pl);
+            /* Invalidate an abandoned preedit even if the host filtered
+             * its final update. Already committed text stays queued. */
+            pl->acc.preedit[0] = '\0';
+            pl->acc.preedit_cursor = pl->acc.preedit_sel_lo = pl->acc.preedit_sel_hi = 0;
+            if (pl->acc.mods)
+                portico_window_emit_modifiers(&pl->acc, 0);
             portico_window_clear_held_keys(&pl->acc.key_state, &pl->acc.mods);
             portico_window_emit_focus(false);
         }
@@ -381,17 +455,23 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     }
 
     case WM_DPICHANGED: {
-        if (!pl)
+        if (!pl || !HIWORD(wParam) || !lParam)
             break;
-        /* HIWORD = Y dpi; PerMonitorV2 keeps X == Y. The suggested window
-         * rect (physical) keeps the logical size across the move. WM_SIZE
-         * follows and folds the new client size into the frame loop. */
-        pl->pending_scale = (float)HIWORD(wParam) / 96.0f;
-        pl->refresh_ns = w32_query_refresh_ns(hwnd);
+        /* SetWindowPos can deliver WM_GETMINMAXINFO and WM_SIZE before it
+         * returns. Those messages and subsequent input need the new scale. */
+        const float scale = (float)HIWORD(wParam) / 96.0f;
+        if (pl->scale != scale) {
+            pl->scale = scale;
+            pl->resized = true;
+            portico_window_emit_scale(scale);
+        }
         const RECT *suggested = (const RECT *)lParam;
         SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
                      suggested->right - suggested->left, suggested->bottom - suggested->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
+        /* No WM_SIZE is required when the physical rectangle is unchanged. */
+        w32_sync_client(pl, hwnd);
+        pl->refresh_ns = w32_query_refresh_ns(hwnd);
         return 0;
     }
 
@@ -404,19 +484,23 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         DWORD exstyle = (DWORD)GetWindowLongW(hwnd, GWL_EXSTYLE);
         /* Track sizes are window (not client) sizes: grow the logical
          * client bound by the frame at the current DPI. */
-        if (pl->min_w > 0 && pl->min_h > 0) {
+        if (pl->min_w > 0 || pl->min_h > 0) {
             RECT r = {0, 0, (LONG)lroundf(pl->min_w * pl->scale),
                       (LONG)lroundf(pl->min_h * pl->scale)};
             AdjustWindowRectExForDpi(&r, style, FALSE, exstyle, dpi);
-            mmi->ptMinTrackSize.x = r.right - r.left;
-            mmi->ptMinTrackSize.y = r.bottom - r.top;
+            if (pl->min_w > 0)
+                mmi->ptMinTrackSize.x = r.right - r.left;
+            if (pl->min_h > 0)
+                mmi->ptMinTrackSize.y = r.bottom - r.top;
         }
-        if (pl->max_w > 0 && pl->max_h > 0) {
+        if (pl->max_w > 0 || pl->max_h > 0) {
             RECT r = {0, 0, (LONG)lroundf(pl->max_w * pl->scale),
                       (LONG)lroundf(pl->max_h * pl->scale)};
             AdjustWindowRectExForDpi(&r, style, FALSE, exstyle, dpi);
-            mmi->ptMaxTrackSize.x = r.right - r.left;
-            mmi->ptMaxTrackSize.y = r.bottom - r.top;
+            if (pl->max_w > 0)
+                mmi->ptMaxTrackSize.x = r.right - r.left;
+            if (pl->max_h > 0)
+                mmi->ptMaxTrackSize.y = r.bottom - r.top;
         }
         return 0;
     }
@@ -430,18 +514,22 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
     case WM_MOUSEMOVE:
         if (pl) {
-            portico_window_emit_pointer(&pl->acc, PORTICO_WINDOW_EVENT_POINTER_MOVE,
-                                        (double)GET_X_LPARAM(lParam) / (double)pl->scale,
-                                        (double)GET_Y_LPARAM(lParam) / (double)pl->scale);
+            POINT point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            portico_window_event_type type = PORTICO_WINDOW_EVENT_POINTER_MOVE;
             if (!pl->cursor_inside) {
-                pl->cursor_inside = true;
-                w32_apply_cursor(portico_window_cursor_current());
+                RECT client;
+                if (GetClientRect(hwnd, &client) && PtInRect(&client, point)) {
+                    type = PORTICO_WINDOW_EVENT_POINTER_ENTER;
+                    pl->cursor_inside = true;
+                    w32_apply_cursor(portico_window_cursor_current());
+                }
             }
-            if (!pl->tracking_leave) {
+            if (pl->cursor_inside && !pl->tracking_leave) {
                 TRACKMOUSEEVENT tme = {sizeof tme, TME_LEAVE, hwnd, 0};
-                TrackMouseEvent(&tme);
-                pl->tracking_leave = true;
+                pl->tracking_leave = TrackMouseEvent(&tme) != FALSE;
             }
+            portico_window_emit_pointer(&pl->acc, type, point.x / (double)pl->scale,
+                                        point.y / (double)pl->scale);
         }
         return 0;
     case WM_MOUSELEAVE:
@@ -457,14 +545,19 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_RBUTTONDOWN:
     case WM_MBUTTONDOWN:
         if (pl)
-            on_mouse_button(pl, msg, true);
+            on_mouse_button(pl, msg, lParam, true);
         return 0;
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
     case WM_MBUTTONUP:
         if (pl)
-            on_mouse_button(pl, msg, false);
+            on_mouse_button(pl, msg, lParam, false);
         return 0;
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE:
+        if (pl)
+            cancel_buttons(pl);
+        break;
     case WM_XBUTTONDOWN:
     case WM_XBUTTONUP:
         /* X1/X2 have no ui slot (platform_input.h): dropped by mouse_index;
@@ -495,9 +588,19 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (pl)
             on_char(pl, wParam);
         return 0;
+    case WM_UNICHAR:
+        if (wParam == UNICODE_NOCHAR)
+            return TRUE;
+        if (pl && !pl->ime_composing) {
+            pl->pending_high_surrogate = 0;
+            if (wParam <= 0x10ffff)
+                portico_window_emit_text_cp(&pl->acc, (uint32_t)wParam);
+        }
+        return 0;
 
     case WM_IME_STARTCOMPOSITION:
         if (pl) {
+            pl->pending_high_surrogate = 0;
             pl->ime_composing = true;
             w32_ime_update_position(pl);
         }
@@ -505,14 +608,16 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
          * composition string window (the candidate list still shows). */
         return 0;
     case WM_IME_COMPOSITION:
-        if (pl)
-            ime_read_composition(pl, lParam);
+        if (pl) {
+            if (lParam)
+                ime_read_composition(pl, lParam);
+            else
+                ime_end(pl);
+        }
         return 0;
     case WM_IME_ENDCOMPOSITION:
-        if (pl) {
-            pl->ime_composing = false;
-            portico_window_emit_preedit(&pl->acc, (portico_window_event_preedit){.utf8 = ""});
-        }
+        if (pl)
+            ime_end(pl);
         return 0;
 
     case WM_SETTINGCHANGE:
@@ -526,15 +631,6 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
          * compare). */
         portico_window_a11y_prefs_win32__notify_setting_change();
         break;
-
-    case WM_WINDOW_PASTE_DELIVER: {
-        /* Asynchronous clipboard delivery (clip_request_text contract). */
-        char *utf8 = (char *)lParam;
-        if (pl && pl->ui && utf8)
-            portico_window__ui_paste(pl->ui, utf8, strlen(utf8));
-        free(utf8);
-        return 0;
-    }
 
     default:
         break;

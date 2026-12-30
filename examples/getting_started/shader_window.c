@@ -1,10 +1,10 @@
+#include <portico/render.h>
 /*
  * shader_window — a fragment shader you can edit, running in a real window.
  *
- * Every other starter draws vectors (`canvas_window`) or UI (`hello_app`), or
- * runs headless (`custom_effect`). This one is the missing shape: a full-screen
- * fragment shader whose only inputs are the frame's extent, a clock, and the
- * pointer, composited into the window every frame.
+ * Portico supplies window events and schedules frames. The application uses
+ * the Optics Vulkan API to draw a full-screen triangle with a fragment shader
+ * driven by the frame extent, a clock and the pointer.
  *
  * Structure, in the order the frame loop calls it:
  *
@@ -211,7 +211,7 @@ static portico_window_event_disposition on_event(portico_window_event *ev, void 
 
 int main(void) {
     shader_window_state app = {};
-    return portico_window_run(&(portico_window_opts){
+    return portico_render_run(&(portico_render_opts){
         .title = "Portico — Shader Window",
         .app_id = "org.portico.getting-started.shader-window",
         .width = 960,

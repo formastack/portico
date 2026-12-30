@@ -3,7 +3,7 @@
 ## Evidence
 
 1. **Deterministic work.** Enforce work counts in CI without wall-clock
-   thresholds. Check [headless window lifetime](../../../libs/window/tests/test_window_headless_lifecycle.c),
+   thresholds. Check [headless window lifetime](../../../libs/render/tests/test_window_headless_lifecycle.c),
    [UI damage](../../../libs/ui/tests/render/test_steady_damage.c) and
    [idle frame skipping](../../../libs/app/tests/test_static_frame.c) with
    `meson test -C build --suite e2e`. The [allocator test](../../../libs/ui/tests/test_zero_alloc.c)

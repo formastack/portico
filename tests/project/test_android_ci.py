@@ -21,6 +21,27 @@ JOB = LANE["jobs"]["device"]
 
 
 class AndroidDeviceCI(unittest.TestCase):
+    def test_hosted_android_cross_compiles_both_native_test_profiles_without_adb(self):
+        steps = load(WORKFLOWS / "ci.yml")["jobs"]["android"]["steps"]
+        profiles = set()
+        packages = set()
+        for step in steps:
+            for line in step.get("run", "").splitlines():
+                args = line.split()
+                if "tools/android/check_rust.py" in args:
+                    self.assertNotIn("continue-on-error", step)
+                    self.assertIn("--aar", args)
+                    self.assertEqual(args[args.index("--aar") + 1], "build-android/portico-window.aar")
+                    packages.add("platform" if "--platform-only" in args else "paired")
+                if "tools/android/check_sdk.py" in args:
+                    self.assertNotIn("continue-on-error", step)
+                    self.assertIn("--build", args)
+                    self.assertIn("--rust-tests", args)
+                    self.assertNotIn("--device-report", line)
+                    profiles.add("platform" if "--platform-only" in args else "paired")
+        self.assertEqual(profiles, {"platform", "paired"})
+        self.assertEqual(packages, profiles)
+
     def test_public_workflows_use_only_hosted_runners(self):
         self.assertFalse((WORKFLOWS / "ci-android-device.yml").exists())
         for path in WORKFLOWS.iterdir():

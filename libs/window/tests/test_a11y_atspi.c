@@ -26,9 +26,9 @@ static void walk(void *user, portico_window_a11y_visit_fn visit, void *visit_use
         .role = PORTICO_WINDOW_ROLE_SLIDER, .name = "Volume", .value = "17.5"};
     const portico_window_semantics button = {.role = PORTICO_WINDOW_ROLE_BUTTON};
     const portico_window_semantics field = {.role = PORTICO_WINDOW_ROLE_TEXTFIELD, .value = "a中b"};
-    visit(&slider, (optics_gfx_rect){}, 42, 0, visit_user);
-    visit(&button, (optics_gfx_rect){}, 43, 0, visit_user);
-    visit(&field, (optics_gfx_rect){}, 44, 0, visit_user);
+    visit(&slider, (portico_window_rect){}, 42, 0, visit_user);
+    visit(&button, (portico_window_rect){}, 43, 0, visit_user);
+    visit(&field, (portico_window_rect){}, 44, 0, visit_user);
 }
 
 static void activate(void *user, portico_window_node_id id) {

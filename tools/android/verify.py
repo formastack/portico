@@ -5,18 +5,30 @@ import re
 import struct
 import subprocess
 import tempfile
+from typing import NamedTuple
 import xml.etree.ElementTree as ET
 import zipfile
 
-from optics_lab import evidence
 
-PACKAGE = evidence.PACKAGE
-ACTIVITY = evidence.ACTIVITY
-NATIVE_ACTIVITY = evidence.NATIVE_ACTIVITY
+class NativeApp(NamedTuple):
+    package: str
+    module: str
+    vulkan: bool
+    audio: bool = False
+
+    @property
+    def library(self):
+        return f"lib{self.module}.so"
+
+
+C_EXAMPLE = NativeApp("org.portico.demo", "portico_demo", True)
+PACKAGE = C_EXAMPLE.package
+ACTIVITY = "org.portico.window.PorticoActivity"
+NATIVE_ACTIVITY = "android.app.NativeActivity"
 CHECKS = "org.portico.window.PorticoChecks"
 EDITOR = "org.portico.window.PorticoEditor"
 ACCESSIBILITY = "org.portico.window.PorticoAccessibility"
-DEMO = "libportico_demo.so"
+DEMO = C_EXAMPLE.library
 LAYER = "libVkLayer_khronos_validation.so"
 PAGE = 16 * 1024
 
@@ -25,7 +37,9 @@ def output(*args):
     return subprocess.check_output(args, text=True, timeout=60)
 
 
-require = evidence.require
+def require(condition, message):
+    if not condition:
+        raise SystemExit(f"Android verification failed: {message}")
 
 
 def api33_libdir(ndk_bin):
@@ -71,6 +85,8 @@ def verify_elf(report, name, platform, packaged=()):
                 f"{name} needs unpackaged {dep}")
     if name in (DEMO, "liboptics_gfx.so"):
         require("libvulkan.so" in needed, f"{name} does not link Vulkan")
+    if name in ("libportico_window.so", "libportico_audio.so", "libportico_gamepad.so"):
+        require("libvulkan.so" not in needed, f"{name} unexpectedly links Vulkan")
     return needed
 
 
@@ -118,12 +134,16 @@ def manifest_elements(tree):
     return stack[0][1]
 
 
-def verify_manifest(badging, tree, canvas, release, checks):
+def verify_manifest(badging, tree, canvas, release, checks, example=C_EXAMPLE):
     activity = NATIVE_ACTIVITY if canvas else ACTIVITY
-    for marker in (f"package: name='{PACKAGE}'", "compileSdkVersion='36'", "minSdkVersion:'33'",
-                   "targetSdkVersion:'36'", f"launchable-activity: name='{activity}'",
-                   "uses-feature: name='android.hardware.vulkan.version' version='4206592'"):
+    for marker in (f"package: name='{example.package}'", "compileSdkVersion='36'", "minSdkVersion:'33'",
+                   "targetSdkVersion:'36'", f"launchable-activity: name='{activity}'"):
         require(marker in badging, f"missing {marker}")
+    if example.vulkan:
+        require("uses-feature: name='android.hardware.vulkan.version' version='4206592'" in badging,
+                "missing Vulkan 1.3 requirement")
+    else:
+        require("android.hardware.vulkan" not in badging, "Vulkan feature in platform example")
     require(("application-debuggable" in badging) == (not release), "incorrect debuggable flag")
     doc = manifest_elements(tree)
     app = doc.find("manifest/application")
@@ -139,11 +159,12 @@ def verify_manifest(badging, tree, canvas, release, checks):
             int(launcher.get("configChanges", "0"), 0) & 0x1fb0 == 0x1fb0,
             "incorrect launcher lifecycle configuration")
     metadata = launcher.findall("meta-data[@name='android.app.lib_name']")
-    require(len(metadata) == 1 and metadata[0].get("value") == "portico_demo", "missing demo metadata")
+    require(len(metadata) == 1 and metadata[0].get("value") == example.module,
+            "incorrect native library metadata")
     runners = doc.findall("manifest/instrumentation")
     require(len(runners) == int(checks), "unexpected instrumentation count")
     if checks:
-        require(runners[0].get("name") == CHECKS and runners[0].get("targetPackage") == PACKAGE,
+        require(runners[0].get("name") == CHECKS and runners[0].get("targetPackage") == example.package,
                 "incorrect instrumentation target")
 
 
@@ -175,6 +196,8 @@ def verify_dex(report, checks):
             "missing PorticoAccessibility provider")
     member(ACTIVITY, "porticoEditor", descriptor(EDITOR))
     member(ACTIVITY, "porticoAccessibility", descriptor(ACCESSIBILITY))
+    member(ACTIVITY, "nativeBack", "(J)V", 0x108)
+    member(ACTIVITY, "updateBack", "(J)V")
     member(EDITOR, "nativeEdit", "(JIII[B[BIIII)Z", 0x108)
     member(EDITOR, "update", "(JI[BIIIZZZIII)V")
     member(ACCESSIBILITY, "request", "(JJI)Z", 0x100)
@@ -208,9 +231,11 @@ def verify_layer(report, data):
         require(name in exports, f"validation layer missing {name}")
 
 
-def verify_entries(package, libs, canvas):
+def verify_entries(package, libs, canvas, payload=()):
     stored = ["resources.arsc", *("lib/arm64-v8a/" + name for name in libs)]
-    expected = ["AndroidManifest.xml", *stored]
+    require(all(name.startswith(("res/", "assets/")) and not set(name.split("/")) & {"", ".", ".."}
+                for name in payload) and len(set(payload)) == len(payload), "invalid app payload")
+    expected = ["AndroidManifest.xml", *stored, *payload]
     if not canvas:
         expected.append("classes.dex")
     # Comparing lists also rejects duplicate ZIP names.
@@ -233,20 +258,20 @@ def verify_entries(package, libs, canvas):
     require(package.testzip() is None, "corrupt APK entry")
 
 
-def verify_apk(apk, tools, ndk_bin, *, canvas, release, layer, checks):
+def verify_apk(apk, tools, ndk_bin, *, canvas, release, layer, checks, app=C_EXAMPLE, payload=()):
     require(not release or not layer, "debug payload in release")
-    require(checks == (not canvas and not release), "only debug UI requires instrumentation")
+    require(checks == (app == C_EXAMPLE and not canvas and not release), "only the debug UI demo requires instrumentation")
     subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", apk], check=True, timeout=60)
     if not release:
         subprocess.run([tools / "apksigner", "verify", apk], check=True, timeout=60)
     aapt = tools / "aapt2"
     verify_manifest(output(aapt, "dump", "badging", apk),
                     output(aapt, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"),
-                    canvas, release, checks)
+                    canvas, release, checks, app)
 
-    libs = [DEMO, LAYER] if layer else [DEMO]
+    libs = [app.library, LAYER] if layer else [app.library]
     with zipfile.ZipFile(apk) as package, tempfile.TemporaryDirectory() as scratch:
-        verify_entries(package, libs, canvas)
+        verify_entries(package, libs, canvas, payload)
         if release:
             # v1 signatures require extra META-INF entries. v2+ place a block before the directory.
             with apk.open("rb") as stream:
@@ -261,7 +286,12 @@ def verify_apk(apk, tools, ndk_bin, *, canvas, release, layer, checks):
             report = output(ndk_bin / "llvm-readelf", "-h", "-lW", "-d", "-n", path)
             dependencies[name] = verify_elf(report, name, api33_libdir(ndk_bin))
             symbols = output(ndk_bin / "llvm-nm", "-D", "--defined-only", path)
-            if name == DEMO:
+            if name == app.library:
+                require(("libvulkan.so" in dependencies[name]) == app.vulkan,
+                        "native graphics dependencies disagree with the manifest")
+                require("libandroid.so" in dependencies[name], "missing Android bindings")
+                if app.audio:
+                    require("libaaudio.so" in dependencies[name], "missing audio bindings")
                 verify_exports(symbols, checks)
             else:
                 verify_layer(symbols, package.read(entry))

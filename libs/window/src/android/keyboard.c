@@ -74,20 +74,13 @@ static bool characters(android_keyboard *keyboard, const AInputEvent *event, uin
     return false;
 }
 
-static void emit_scalar(portico_window_accum *input, uint32_t cp) {
-    char bytes[4];
-    const size_t n = portico_window_encode_text_cp(cp, bytes);
-    if (n)
-        portico_window_emit_text(input, bytes, n);
-}
-
 static void commit(android_keyboard *keyboard, portico_window_accum *input, uint32_t cp) {
     /* KeyCharacterMap.COMBINING_ACCENT marks dead keys. Keep a pending
      * accent until the next printable key or focus loss. */
     const uint32_t dead = UINT32_C(0x80000000);
     if (cp & dead) {
         if (keyboard->accent)
-            emit_scalar(input, keyboard->accent);
+            portico_window_emit_text_cp(input, keyboard->accent);
         keyboard->accent = cp & ~dead;
         return;
     }
@@ -104,10 +97,10 @@ static void commit(android_keyboard *keyboard, portico_window_accum *input, uint
         if (combined)
             cp = (uint32_t)combined;
         else
-            emit_scalar(input, keyboard->accent);
+            portico_window_emit_text_cp(input, keyboard->accent);
         keyboard->accent = 0;
     }
-    emit_scalar(input, cp);
+    portico_window_emit_text_cp(input, cp);
 }
 
 bool portico_window_android_key(android_keyboard *keyboard, portico_window_accum *input,

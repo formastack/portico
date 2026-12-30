@@ -101,12 +101,16 @@ jobs:
           bash tools/ci/setup-linux.sh ${{ matrix.compiler }}
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk sway
 
+      - name: Install isolated PipeWire test dependencies
+        if: matrix.runner == 'ubuntu-26.04'
+        run: sudo apt-get install -y --no-install-recommends pipewire-bin wireplumber
+
       - name: Configure (release)
         if: matrix.config == 'release'
         run: |
           meson setup ../optics/build ../optics --buildtype=release
           meson compile -C ../optics/build
-          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Dexamples=true -Dtests=true \
+          meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Dexamples=true -Dtests=true \
             -Dfuzz=${{ startsWith(matrix.compiler, 'gcc-') }}
 
       - name: Configure (asan+ubsan)
@@ -114,7 +118,7 @@ jobs:
         run: |
           meson setup ../optics/build ../optics --buildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false
           meson compile -C ../optics/build
-          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false -Dexamples=true -Dtests=true
+          meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false -Dexamples=true -Dtests=true
 
       - name: Verify Meson selected the requested C and C++ toolchains
         run: |
@@ -129,6 +133,14 @@ jobs:
 
       - name: Compile
         run: meson compile -C build
+
+      - name: Require playback and sink removal in the integration suite
+        if: matrix.runner == 'ubuntu-26.04'
+        run: |
+          tests=$(meson test -C build --list --suite integration)
+          for test in audio_pipewire audio_sink_removal; do
+            grep -E "(^|[ :])${test}$" <<<"$tests"
+          done
 
       - name: "Test (headless: unit + e2e + lint + tooling)"
         run: |
@@ -222,8 +234,44 @@ jobs:
             portico/build/meson-info/intro-machines.json
           if-no-files-found: error
 
+  platform:
+    name: standalone native platform
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      CC: clang-22
+      CXX: clang++-22
+      PORTICO_BUILD_DIR: ${{ github.workspace }}/build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-22 libclang-22-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev libsystemd-dev \
+            libpipewire-0.3-dev pipewire-bin wireplumber dbus-daemon sway ninja-build pkg-config
+          pipx install 'meson>=1.8'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test native C and Rust without Optics
+        run: |
+          meson setup build -Drender=disabled -Daudio=enabled -Dgamepad=enabled -Dtests=true
+          meson compile -C build
+          meson test -C build --print-errorlogs
+          python3 -B tools/ci/wayland.py conformance build --no-rebuild native_wayland
+          bash tools/ci/check-installed-prefix.sh build
+          cargo test --workspace --locked
+      - name: Test Rust window callbacks and audio playback in isolated sessions
+        run: |
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 -B $PWD/tools/ci/wayland.py run" \
+            cargo test --locked -p portico-window --test handler -- --include-ignored
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="dbus-run-session -- python3 -B $PWD/libs/audio/tests/pipewire.py --run" \
+            cargo test --locked -p portico-audio --lib -- --include-ignored
+
   feature-matrix:
-    name: window-only static build
+    name: canvas-only static build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -247,11 +295,11 @@ jobs:
           bash tools/ci/setup-linux.sh clang-19
           sudo apt-get install -y --no-install-recommends sway
 
-      - name: Build the window-only static library
+      - name: Build the canvas-only static libraries
         run: |
           meson setup ../optics/build ../optics --buildtype=release -Ddefault_library=static -Dtext=false
           meson compile -C ../optics/build
-          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Ddefault_library=static -Dui=false -Dtests=true
+          meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Ddefault_library=static -Dui=false -Dtests=true
           meson compile -C build
 
       - name: Test the reduced stack on Lavapipe
@@ -306,7 +354,9 @@ jobs:
           test -s build-android/portico-window.aar
 
       - name: Check the staged Android SDK and native test plans
-        run: python3 -B tools/android/check_sdk.py build-android --build
+        env:
+          LIBCLANG_PATH: /usr/lib/llvm-19/lib
+        run: python3 -B tools/android/check_sdk.py build-android --build --rust-tests
 
       - name: Check unsigned release APKs before creating any debug key
         run: |
@@ -326,7 +376,10 @@ jobs:
       - name: Inspect the Rust NativeActivity example
         env:
           LIBCLANG_PATH: /usr/lib/llvm-19/lib
-        run: python3 -B tools/android/check_rust.py build-android
+        run: |
+          python3 -B tools/android/check_rust.py build-android --aar build-android/portico-window.aar
+          python3 -B tools/android/check_sdk.py build-android --platform-only --build --rust-tests
+          python3 -B tools/android/check_rust.py build-android --aar build-android/portico-window.aar --platform-only
 
   rust-crates:
     name: rust crates (workspace)
@@ -358,7 +411,7 @@ jobs:
         run: |
           meson setup ../optics/build ../optics --buildtype=release
           meson compile -C ../optics/build
-          meson setup build -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release
+          meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release
           meson compile -C build
 
       - name: cargo fmt + clippy + test (dynamic & static)
@@ -372,8 +425,14 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
           cargo test --workspace --locked
           OPTICS_STATIC=1 cargo test --workspace --locked
+          cargo fmt --manifest-path crates/Cargo.toml --all -- --check
+          cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets --locked -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path crates/Cargo.toml --workspace --locked --no-deps
+          cargo test --manifest-path crates/Cargo.toml --workspace --locked
+          OPTICS_STATIC=1 cargo test --manifest-path crates/Cargo.toml --workspace --locked
 
   rust-crates-msrv:
     name: rust crates (MSRV 1.85.0)
@@ -404,7 +463,7 @@ jobs:
         run: |
           meson setup ../optics/build ../optics --buildtype=release --prefix "$RUNNER_TEMP/sdk" --libdir lib
           meson install -C ../optics/build
-          PKG_CONFIG_PATH="$RUNNER_TEMP/sdk/lib/pkgconfig" meson setup build --buildtype=release --prefix "$RUNNER_TEMP/sdk" --libdir lib
+          PKG_CONFIG_PATH="$RUNNER_TEMP/sdk/lib/pkgconfig" meson setup build -Drender=enabled --buildtype=release --prefix "$RUNNER_TEMP/sdk" --libdir lib
           meson install -C build
 
       - name: Check workspace on MSRV
@@ -412,4 +471,6 @@ jobs:
           OPTICS_USE_INSTALLED: 1
           PORTICO_USE_INSTALLED: 1
           PKG_CONFIG_PATH: ${{ runner.temp }}/sdk/lib/pkgconfig
-        run: cargo +1.85.0 check --workspace --all-targets --locked
+        run: |
+          cargo +1.85.0 check --workspace --all-targets --locked
+          cargo +1.85.0 check --manifest-path crates/Cargo.toml --workspace --all-targets --locked

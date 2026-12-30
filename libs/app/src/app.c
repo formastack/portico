@@ -1,3 +1,4 @@
+#include <portico/render.h>
 /* app.c — ui bound to the window UI-host seam (window/host.h).
  *
  * Everything here is portable: no platform header, no backend #ifdef. The
@@ -53,7 +54,7 @@ AP_SAME(PORTICO_WINDOW_MOD_SUPER, PORTICO_UI_MOD_SUPER);
 
 AP_SAME(PORTICO_WINDOW_INPUT_MAX_KEYS, PORTICO_UI_INPUT_MAX_KEYS);
 AP_SAME(PORTICO_WINDOW_PREEDIT_MAX, PORTICO_UI_PREEDIT_MAX);
-AP_SAME(PORTICO_WINDOW_DAMAGE_RECTS_CAPACITY, PORTICO_UI_DAMAGE_RECTS_CAPACITY);
+AP_SAME(PORTICO_RENDER_DAMAGE_RECTS_CAPACITY, PORTICO_UI_DAMAGE_RECTS_CAPACITY);
 static_assert(sizeof((portico_window_input *)nullptr)->text_utf8 ==
                   sizeof((portico_ui_input *)nullptr)->text_utf8,
               "committed-text buffers must match");
@@ -170,7 +171,7 @@ static int ap_start_drag(const char *text, size_t len, uint32_t actions, void *u
 }
 
 /* ------------------------------------------------------------------ */
-/*  portico_window_ui_host implementation                                        */
+/*  portico_render_host implementation                                        */
 /* ------------------------------------------------------------------ */
 
 static void ap_destroy(void *user) {
@@ -180,7 +181,7 @@ static void ap_destroy(void *user) {
     app->ui = nullptr;
 }
 
-static bool ap_start(void *user, const portico_window_ui_start_info *info) {
+static bool ap_start(void *user, const portico_render_start_info *info) {
     ap_app *app = user;
     app->device = info->device;
     app->services = info->services;
@@ -261,7 +262,7 @@ static portico_window_cursor ap_cursor(portico_ui_cursor_hint hint) {
 
 static void ap_fold_input(const portico_window_input *in, portico_ui_input *out) {
     *out = (portico_ui_input){};
-    out->cursor = in->cursor;
+    out->cursor = (optics_gfx_point){in->cursor.x, in->cursor.y};
     out->pointer_kind = (portico_ui_pointer_kind)in->pointer_kind;
     for (int i = 0; i < PORTICO_UI_MOUSE_COUNT; i++) {
         out->mouse_down[i] = in->mouse_down[i];
@@ -282,7 +283,7 @@ static void ap_fold_input(const portico_window_input *in, portico_ui_input *out)
     for (uint32_t i = 0; i < out->key_count; i++)
         out->keys[i] = (portico_ui_key_event){
             .key = in->keys[i].key, .pressed = in->keys[i].pressed, .repeat = in->keys[i].repeat};
-    out->display_size = in->display_size;
+    out->display_size = (optics_gfx_point){in->display_size.x, in->display_size.y};
     out->dt_seconds = in->dt_seconds;
     memcpy(out->preedit_utf8, in->preedit_utf8, sizeof out->preedit_utf8);
     out->preedit_cursor = in->preedit_cursor;
@@ -299,6 +300,9 @@ static void ap_fold_input(const portico_window_input *in, portico_ui_input *out)
     out->pen_eraser = in->pen_eraser;
 }
 
+static portico_window_rect ap_rect(optics_gfx_rect r) {
+    return (portico_window_rect){r.x, r.y, r.w, r.h};
+}
 static void ap_frame(void *user, const portico_window_input *in, portico_window_ui_frame *out) {
     ap_app *app = user;
     portico_ui_input li;
@@ -392,7 +396,7 @@ static void ap_frame(void *user, const portico_window_input *in, portico_window_
                  .password = text.password,
                  .selection_anchor = text.selection_anchor,
                  .multiline = text.multiline,
-                 .caret = portico_ui_caret_rect(app->ui)},
+                 .caret = ap_rect(portico_ui_caret_rect(app->ui))},
         .clear_color = portico_ui_get_theme(app->ui).color_bg,
     };
 }
@@ -404,10 +408,12 @@ static void ap_set_scale(void *user, float scale) {
 
 static void ap_set_color_scheme(void *user, portico_window_color_scheme scheme) {
     ap_app *app = user;
-    /* A forced-dark application does not follow the system. */
-    if (app->opts->dark)
+    /* Configuration updates such as rotation can repeat the current scheme.
+     * Preserve application tokens until the effective preference changes. */
+    const bool dark = scheme != PORTICO_WINDOW_COLOR_SCHEME_PREFER_LIGHT;
+    if (app->opts->dark || app->dark == dark)
         return;
-    app->dark = scheme != PORTICO_WINDOW_COLOR_SCHEME_PREFER_LIGHT;
+    app->dark = dark;
     ap_apply_theme(app);
 }
 
@@ -428,10 +434,10 @@ static void ap_paste(void *user, const char *utf8, size_t len) {
     portico_ui_paste(app->ui, &(portico_ui_paste_opts){.utf8 = utf8, .len = len});
 }
 
-static void ap_drop(void *user, const char *utf8, size_t len, optics_gfx_point pos) {
+static void ap_drop(void *user, const char *utf8, size_t len, portico_window_point pos) {
     ap_app *app = user;
-    portico_ui_deliver_drop(
-        app->ui, &(portico_ui_deliver_drop_opts){.payload = utf8, .len = len, .pos = pos});
+    portico_ui_deliver_drop(app->ui, &(portico_ui_deliver_drop_opts){
+                                         .payload = utf8, .len = len, .pos = {pos.x, pos.y}});
 }
 
 static void ap_quiesce(void *user) {
@@ -460,31 +466,31 @@ static uint32_t ap_damage_rects(void *user, optics_gfx_rect *rects, uint32_t cap
     return n;
 }
 
-/* portico_window_ui_snapshot is portico_ui_scene_snapshot seen from below the seam. */
-static optics_gfx_result ap_snapshot_create(void *user, portico_window_ui_snapshot **out) {
+/* portico_render_snapshot is portico_ui_scene_snapshot seen from below the seam. */
+static optics_gfx_result ap_snapshot_create(void *user, portico_render_snapshot **out) {
     ap_app *app = user;
     portico_ui_scene_snapshot *snapshot = nullptr;
     const optics_gfx_result r = portico_ui_snapshot_create(app->ui, &snapshot);
-    *out = (portico_window_ui_snapshot *)snapshot;
+    *out = (portico_render_snapshot *)snapshot;
     return r;
 }
 
-static optics_gfx_result ap_snapshot_submit(const portico_window_ui_snapshot *snapshot,
+static optics_gfx_result ap_snapshot_submit(const portico_render_snapshot *snapshot,
                                             optics_gfx_canvas *canvas) {
     return portico_ui_snapshot_submit((const portico_ui_scene_snapshot *)snapshot, canvas);
 }
 
-static optics_gfx_result ap_snapshot_activate(void *user, portico_window_ui_snapshot *snapshot) {
+static optics_gfx_result ap_snapshot_activate(void *user, portico_render_snapshot *snapshot) {
     ap_app *app = user;
     return portico_ui_snapshot_activate(app->ui, (portico_ui_scene_snapshot *)snapshot);
 }
 
-static portico_window_ui_snapshot *ap_snapshot_retain(portico_window_ui_snapshot *snapshot) {
-    return (portico_window_ui_snapshot *)portico_ui_snapshot_retain(
+static portico_render_snapshot *ap_snapshot_retain(portico_render_snapshot *snapshot) {
+    return (portico_render_snapshot *)portico_ui_snapshot_retain(
         (portico_ui_scene_snapshot *)snapshot);
 }
 
-static void ap_snapshot_release(portico_window_ui_snapshot *snapshot) {
+static void ap_snapshot_release(portico_render_snapshot *snapshot) {
     portico_ui_snapshot_release((portico_ui_scene_snapshot *)snapshot);
 }
 
@@ -501,7 +507,7 @@ static void ap_a11y_visit(const portico_ui_semantics *s, optics_gfx_rect bounds,
                                           .value = s->value,
                                           .description = s->description,
                                           .flags = s->flags};
-    walk->visit(&sem, bounds, id, parent, walk->user);
+    walk->visit(&sem, ap_rect(bounds), id, parent, walk->user);
 }
 
 static void ap_a11y_walk(void *user, portico_window_a11y_visit_fn visit, void *visit_user) {
@@ -525,7 +531,7 @@ static void ap_a11y_focus(void *user, portico_window_node_id id) {
 /*  Entry point                                                        */
 /* ------------------------------------------------------------------ */
 
-portico_window_ui_host portico_app__bind(ap_app *app, const portico_app_opts *opts) {
+portico_render_host portico_app__bind(ap_app *app, const portico_app_opts *opts) {
     *app = (ap_app){.opts = opts};
 #if PORTICO_DEVTOOLS_ENABLED
     if (opts) {
@@ -551,27 +557,30 @@ portico_window_ui_host portico_app__bind(ap_app *app, const portico_app_opts *op
             app->devtools.overlays = PORTICO_UI_DEVTOOLS_OVERLAY_SELECTION;
     }
 #endif
-    return (portico_window_ui_host){
-        .user = app,
+    return (portico_render_host){
+        .window =
+            {
+                .user = app,
+                .frame = ap_frame,
+                .set_scale = ap_set_scale,
+                .set_color_scheme = ap_set_color_scheme,
+                .set_a11y_prefs = ap_set_a11y_prefs,
+                .paste = ap_paste,
+                .drop = ap_drop,
+                .quiesce = ap_quiesce,
+                .a11y_walk = ap_a11y_walk,
+                .a11y_activate = ap_a11y_activate,
+                .a11y_focus = ap_a11y_focus,
+            },
         .start = ap_start,
         .stop = ap_stop,
         .destroy = ap_destroy,
-        .frame = ap_frame,
-        .set_scale = ap_set_scale,
-        .set_color_scheme = ap_set_color_scheme,
-        .set_a11y_prefs = ap_set_a11y_prefs,
-        .paste = ap_paste,
-        .drop = ap_drop,
-        .quiesce = ap_quiesce,
         .damage_rects = ap_damage_rects,
         .snapshot_create = ap_snapshot_create,
         .snapshot_submit = ap_snapshot_submit,
         .snapshot_activate = ap_snapshot_activate,
         .snapshot_retain = ap_snapshot_retain,
         .snapshot_release = ap_snapshot_release,
-        .a11y_walk = ap_a11y_walk,
-        .a11y_activate = ap_a11y_activate,
-        .a11y_focus = ap_a11y_focus,
     };
 }
 
@@ -580,9 +589,10 @@ PORTICO_APP_API int portico_app_run(const portico_app_opts *opts) {
         return 1;
 
     ap_app app;
-    const portico_window_ui_host host = portico_app__bind(&app, opts);
+    const portico_render_host host = portico_app__bind(&app, opts);
+    ap_app *previous = g_active_app;
     g_active_app = &app;
-    const int rc = portico_window_run(&(portico_window_opts){
+    const int rc = portico_render_run(&(portico_render_opts){
         .title = opts->title,
         .app_id = opts->app_id,
         .width = opts->width,
@@ -597,7 +607,7 @@ PORTICO_APP_API int portico_app_run(const portico_app_opts *opts) {
         .prepare = opts->prepare,
         .user = opts->user,
     });
-    g_active_app = nullptr;
+    g_active_app = previous;
     return rc;
 }
 
@@ -641,8 +651,8 @@ PORTICO_APP_API void portico_app_toggle_devtools(void) {
 struct portico_app_headless {
     portico_app_opts opts;
     ap_app app;
-    portico_window_ui_host host;
-    portico_window_headless *window;
+    portico_render_host host;
+    portico_render_headless *window;
 };
 
 static portico_window_event_disposition ap_headless_on_event(portico_window_event *ev, void *user) {
@@ -690,7 +700,7 @@ PORTICO_APP_API optics_gfx_result portico_app_headless_create(const portico_app_
     s->opts = opts->app;
     s->host = portico_app__bind(&s->app, &s->opts);
 
-    portico_window_headless_desc wdesc = {
+    portico_render_headless_desc wdesc = {
         .width = s->opts.width,
         .height = s->opts.height,
         .scale = opts->scale,
@@ -706,7 +716,7 @@ PORTICO_APP_API optics_gfx_result portico_app_headless_create(const portico_app_
 
     ap_app *prev = g_active_app;
     g_active_app = &s->app;
-    optics_gfx_result res = portico_window_headless_create(&wdesc, &s->window);
+    optics_gfx_result res = portico_render_headless_create(&wdesc, &s->window);
     g_active_app = prev;
     if (res != OPTICS_GFX_OK) {
         free(s);
@@ -722,7 +732,7 @@ PORTICO_APP_API void portico_app_headless_destroy(portico_app_headless *s) {
         return;
     ap_app *prev = g_active_app;
     g_active_app = &s->app;
-    portico_window_headless_destroy(s->window);
+    portico_render_headless_destroy(s->window);
     g_active_app = prev;
     free(s);
 }
@@ -733,11 +743,11 @@ PORTICO_APP_API optics_gfx_result portico_app_headless_step(portico_app_headless
         return OPTICS_GFX_ERROR_INVALID_ARGUMENT;
     ap_app *prev = g_active_app;
     g_active_app = &s->app;
-    optics_gfx_result res = portico_window_headless_step(s->window, dt_seconds);
+    optics_gfx_result res = portico_render_headless_step(s->window, dt_seconds);
     g_active_app = prev;
     return res;
 }
 
-PORTICO_APP_API portico_window_headless *portico_app_headless_window(portico_app_headless *s) {
+PORTICO_APP_API portico_render_headless *portico_app_headless_window(portico_app_headless *s) {
     return s ? s->window : nullptr;
 }

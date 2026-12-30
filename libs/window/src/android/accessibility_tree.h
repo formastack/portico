@@ -39,8 +39,8 @@ static inline uint32_t android_accessible_length(const char *text, size_t cap) {
     return text ? (uint32_t)portico_window_utf8_floor_boundary(text, strlen(text), cap) : 0;
 }
 
-static inline void android_accessibility_visit(const portico_window_semantics *s, optics_gfx_rect b,
-                                               portico_window_node_id id,
+static inline void android_accessibility_visit(const portico_window_semantics *s,
+                                               portico_window_rect b, portico_window_node_id id,
                                                portico_window_node_id parent, void *user) {
     android_accessibility_tree *tree = user;
     if (!id || !s || s->role == PORTICO_WINDOW_ROLE_NONE || tree->failed)

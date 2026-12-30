@@ -2,11 +2,49 @@
 
 **A cross-platform framework for native applications.**
 
-Portico provides a native window loop, a headless UI toolkit and an application
-shell. It uses the public [Optics](https://github.com/ming2k/optics) graphics
-and text SDK. Each project has its own Meson build and Cargo workspace.
+Portico connects applications to the operating system. Use its C23
+libraries and Rust bindings for native windows, events, input, audio and
+controllers. Rust applications can also reuse directory discovery and
+Android startup, transient state and controller forwarding. The primary hosts are Wayland on Linux, Win32 on
+Windows and NativeActivity on Android.
 
-## Build from sibling checkouts
+## Choose an entry point
+
+| Your application needs | Use | Graphics dependency |
+| --- | --- | --- |
+| A window and events for your own renderer | [`portico_window_run`](libs/window/include/portico/window/loop.h) | Your choice |
+| PCM playback or controller polling, even without a window | [portico-audio](libs/audio/include/portico/audio.h) or [portico-gamepad](libs/gamepad/include/portico/gamepad.h) | None |
+| Private storage paths or a Rust NativeActivity entry point | [portico-platform](docs/how-to/application-directories.md) or [portico-android](docs/how-to/run-on-android.md#start-a-rust-application) | None |
+| A Canvas or custom passes in a native window | [`portico_render_run`](libs/render/include/portico/render.h) | optics-gfx |
+| Widgets in an existing host | [portico-ui](libs/ui/include/portico/ui.h) | optics-gfx and optics-text |
+| A window, renderer and widgets together | [`portico_app_run`](libs/app/include/portico/app.h) | portico-render and portico-ui |
+
+[Optics](https://github.com/ming2k/optics) is the sibling graphics SDK.
+Portico owns the native window, event loop and frame schedule. Its optional
+render adapter connects them to Optics, which owns GPU resources,
+swapchains and submission. The application chooses navigation, data
+formats, migrations and background behavior. See the
+[architecture guide](docs/explanation/application-architecture.md).
+
+## Build the platform libraries
+
+Install the [native prerequisites](docs/dev/guides/setup.md). On Linux the
+following profile requires Wayland for live windows and PipeWire for audio.
+
+```sh
+meson setup build-native -Drender=disabled -Daudio=enabled -Dgamepad=enabled -Dtests=true
+meson test -C build-native
+PORTICO_BUILD_DIR="$PWD/build-native" cargo test --workspace --locked
+```
+
+The root Cargo workspace and this Meson configuration work with a single
+Portico checkout. Link individual packages with pkg-config, or use
+`pkg-config --cflags --libs portico` and `<portico/portico.h>` for all
+configured components. Use the
+[Wayland client](libs/window/tests/wayland/test_native_window.c) as a
+small example of submitting a native buffer without a GPU.
+
+## Build with Optics
 
 With the Linux [prerequisites](docs/dev/guides/setup.md) installed, clone
 the two repositories into the same parent directory and build Optics first.
@@ -17,7 +55,7 @@ git clone https://github.com/ming2k/portico.git
 cd portico
 meson setup ../optics/build ../optics
 meson compile -C ../optics/build
-meson setup build -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)" \
+meson setup build -Drender=enabled -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)" \
   -Dtests=true -Dexamples=true
 meson compile -C build
 meson test -C build
@@ -25,30 +63,31 @@ meson test -C build
 ```
 
 A matching installed Optics SDK also works. Omit `-Dpkg_config_path` when
-pkg-config already finds the SDK. Use `-Dui=false` to build just the
-window library. See [Rust integration](docs/how-to/use-portico-from-rust.md)
-and [Android](docs/how-to/run-on-android.md) for other hosts.
-
-## Choose an entry point
-
-| Package | Owns | Dependencies |
-| --- | --- | --- |
-| [portico-window](libs/window/include/portico/window.h) | Wayland, Win32, Cocoa and Android hosts, event delivery, input, pacing and presentation coordination | optics-gfx |
-| [portico-ui](libs/ui/include/portico/ui.h) | Widgets, layout, interaction, semantics and immutable snapshots | optics-gfx, optics-text |
-| [portico-app](libs/app/include/portico/app.h) | Binds a UI context to the window host | portico-window, portico-ui |
-| [portico-platform](crates/portico-platform/src/lib.rs) | Application data, preference and cache locations | Rust standard library |
-| [portico-android](crates/portico-android/src/lib.rs) | Rust NativeActivity entry and private directory handoff | portico-app, portico-platform on Android |
-
-For C use `<portico/portico.h>` with `pkg-config --cflags --libs portico`.
-The three C libraries have safe Rust crates and corresponding `-sys` crates.
-Applications own their data models, persistence formats, navigation and
-background policy. Resolving directories requires no UI or GPU context.
+pkg-config already finds the SDK. Use `-Dui=false` to build the adapter
+without widgets. The [Rust graphics workspace](crates/Cargo.toml) uses
+the sibling Optics checkout. Run
+`cargo test --manifest-path crates/Cargo.toml --workspace --locked` to test it.
+See [Rust integration](docs/how-to/use-portico-from-rust.md) and
+[Android](docs/how-to/run-on-android.md) for detailed setup.
 
 ## Migrate an existing client
 
-Change `optics_{window,ui,app}_*` to `portico_{window,ui,app}_*` and the
-corresponding uppercase macros, header paths, library and Cargo names.
-Keep graphics and text types under `optics`. Replace the Android host class
+Portico 0.0.138 changes the window ABI. Rebuild C and Rust dependents.
+Use `portico_window_opts` for native attach, frame and detach. Observe
+[pause and resume events](docs/reference/api.md#application-activity) in
+`on_event`. Move Optics start, stop, record and prepare callbacks to
+`portico_render_opts` and call `portico_render_run`. Window points and
+rectangles now belong to Portico. Use `portico_render_headless_*` for pixel
+readback. Existing UI applications can keep `portico_app_run`.
+
+Rust Android clients can keep `portico_android::main!(run)` with
+`AppDirs`. Add `portico-app` directly for the optional UI shell. Use
+[`with_activity`](docs/how-to/run-on-android.md#start-a-rust-application)
+to share the entry point's snapshot and controller callbacks.
+
+For clients from before the repository split, move window, UI and app
+headers and symbols to the Portico namespace. Keep graphics and text
+under Optics. Replace the Android host class
 with `org.portico.window.PorticoActivity` and add the matching
 [Android library](docs/how-to/run-on-android.md) to the application. Rebuild from a clean build directory.
 

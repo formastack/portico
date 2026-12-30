@@ -1,4 +1,40 @@
-use super::sys;
+use super::{Lifecycle, sys};
+
+/// A read-only event borrowed for the duration of a native callback.
+///
+/// The host guarantees that the tag selects the initialized union field.
+/// Safe handlers can consume an event by returning `false`. Rewriting a raw
+/// payload requires the C ABI and its pointer and tag invariants.
+///
+/// ```compile_fail
+/// use portico_window::{Event, sys};
+/// fn retag(event: &Event) {
+///     event.type_ = sys::portico_window_event_type::PORTICO_WINDOW_EVENT_TEXT_COMMIT;
+/// }
+/// ```
+#[repr(transparent)]
+pub struct Event(sys::portico_window_event);
+
+impl Event {
+    /// Borrow an event for integration with a native callback.
+    ///
+    /// # Safety
+    /// The discriminant must match the initialized payload. All borrowed
+    /// data must remain valid and immutable for the lifetime of this view.
+    #[must_use]
+    pub unsafe fn from_raw(raw: &sys::portico_window_event) -> &Self {
+        // SAFETY: Event is a transparent wrapper with the same layout.
+        unsafe { &*std::ptr::from_ref(raw).cast::<Self>() }
+    }
+}
+
+impl std::ops::Deref for Event {
+    type Target = sys::portico_window_event;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 /// A decoded key-down edge with the modifier level-state at that edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,9 +58,22 @@ impl KeyPress {
     }
 }
 
+/// Decode a pause or resume in an application's `on_event` callback.
+/// Focus, resize and close events are separate. A raw window handler
+/// receives these transitions directly through [`crate::Handler::lifecycle`].
+#[must_use]
+pub fn lifecycle(ev: &Event) -> Option<Lifecycle> {
+    use sys::portico_window_event_type::*;
+    match ev.type_ {
+        PORTICO_WINDOW_EVENT_RESUMED => Some(Lifecycle::Resumed),
+        PORTICO_WINDOW_EVENT_PAUSED => Some(Lifecycle::Paused),
+        _ => None,
+    }
+}
+
 /// Decode a touch contact in upright logical window coordinates.
 #[must_use]
-pub fn touch(ev: &sys::portico_window_event) -> Option<sys::portico_window_event_touch> {
+pub fn touch(ev: &Event) -> Option<sys::portico_window_event_touch> {
     if ev.type_ != sys::portico_window_event_type::PORTICO_WINDOW_EVENT_TOUCH {
         return None;
     }
@@ -34,20 +83,17 @@ pub fn touch(ev: &sys::portico_window_event) -> Option<sys::portico_window_event
 
 /// Logical position of a primary button press before input folding.
 #[must_use]
-pub fn primary_press(ev: &sys::portico_window_event) -> Option<(f32, f32)> {
+pub fn primary_press(ev: &Event) -> Option<(f32, f32)> {
     button_press(ev, sys::portico_window_button::PORTICO_WINDOW_BUTTON_LEFT)
 }
 
 /// Logical position of a secondary button press before input folding.
 #[must_use]
-pub fn secondary_press(ev: &sys::portico_window_event) -> Option<(f32, f32)> {
+pub fn secondary_press(ev: &Event) -> Option<(f32, f32)> {
     button_press(ev, sys::portico_window_button::PORTICO_WINDOW_BUTTON_RIGHT)
 }
 
-fn button_press(
-    ev: &sys::portico_window_event,
-    button: sys::portico_window_button,
-) -> Option<(f32, f32)> {
+fn button_press(ev: &Event, button: sys::portico_window_button) -> Option<(f32, f32)> {
     if ev.type_ != sys::portico_window_event_type::PORTICO_WINDOW_EVENT_POINTER_BUTTON {
         return None;
     }
@@ -58,7 +104,7 @@ fn button_press(
 
 /// Decode a key-down edge, or `None` when the event is not a pressed key.
 #[must_use]
-pub fn key_press(ev: &sys::portico_window_event) -> Option<KeyPress> {
+pub fn key_press(ev: &Event) -> Option<KeyPress> {
     if ev.type_ != sys::portico_window_event_type::PORTICO_WINDOW_EVENT_KEY {
         return None;
     }
@@ -80,13 +126,13 @@ pub fn key_press(ev: &sys::portico_window_event) -> Option<KeyPress> {
 
 /// Whether this event is a window close request.
 #[must_use]
-pub fn is_close(ev: &sys::portico_window_event) -> bool {
+pub fn is_close(ev: &Event) -> bool {
     ev.type_ == sys::portico_window_event_type::PORTICO_WINDOW_EVENT_CLOSE
 }
 
 /// Whether this event is a resize report.
 #[must_use]
-pub fn resize(ev: &sys::portico_window_event) -> Option<(u32, u32)> {
+pub fn resize(ev: &Event) -> Option<(u32, u32)> {
     if ev.type_ != sys::portico_window_event_type::PORTICO_WINDOW_EVENT_RESIZE {
         return None;
     }
@@ -97,12 +143,31 @@ pub fn resize(ev: &sys::portico_window_event) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod event_accessor_tests {
-    use super::sys;
-    use crate::event;
+    use super::{Event, sys};
+    use crate::{Lifecycle, event};
+
+    #[test]
+    fn lifecycle_is_independent_of_focus_geometry_and_close() {
+        use sys::portico_window_event_type::*;
+        let decode = |type_| {
+            event::lifecycle(&Event(sys::portico_window_event {
+                type_,
+                ..Default::default()
+            }))
+        };
+        assert_eq!(
+            decode(PORTICO_WINDOW_EVENT_RESUMED),
+            Some(Lifecycle::Resumed)
+        );
+        assert_eq!(decode(PORTICO_WINDOW_EVENT_PAUSED), Some(Lifecycle::Paused));
+        assert_eq!(decode(PORTICO_WINDOW_EVENT_FOCUS), None);
+        assert_eq!(decode(PORTICO_WINDOW_EVENT_RESIZE), None);
+        assert_eq!(decode(PORTICO_WINDOW_EVENT_CLOSE), None);
+    }
 
     #[test]
     fn touch_is_distinct_from_pointer_emulation() {
-        let ev = sys::portico_window_event {
+        let ev = Event(sys::portico_window_event {
             type_: sys::portico_window_event_type::PORTICO_WINDOW_EVENT_TOUCH,
             flags: 0,
             sequence: 1,
@@ -116,7 +181,7 @@ mod event_accessor_tests {
                     primary: false,
                 },
             },
-        };
+        });
         let contact = event::touch(&ev).unwrap();
         assert_eq!(contact.id, 3);
         assert_eq!(contact.x, 2.5);
@@ -126,18 +191,20 @@ mod event_accessor_tests {
 
     #[test]
     fn primary_press_filters_releases_and_other_buttons() {
-        let press = |button, pressed| sys::portico_window_event {
-            type_: sys::portico_window_event_type::PORTICO_WINDOW_EVENT_POINTER_BUTTON,
-            flags: 0,
-            sequence: 2,
-            __bindgen_anon_1: sys::portico_window_event__bindgen_ty_1 {
-                button: sys::portico_window_event_button {
-                    x: 7.5,
-                    y: 42.0,
-                    button,
-                    pressed,
+        let press = |button, pressed| {
+            Event(sys::portico_window_event {
+                type_: sys::portico_window_event_type::PORTICO_WINDOW_EVENT_POINTER_BUTTON,
+                flags: 0,
+                sequence: 2,
+                __bindgen_anon_1: sys::portico_window_event__bindgen_ty_1 {
+                    button: sys::portico_window_event_button {
+                        x: 7.5,
+                        y: 42.0,
+                        button,
+                        pressed,
+                    },
                 },
-            },
+            })
         };
         assert_eq!(event::primary_press(&press(0, true)), Some((7.5, 42.0)));
         assert_eq!(event::primary_press(&press(1, true)), None);
@@ -149,7 +216,7 @@ mod event_accessor_tests {
 
     #[test]
     fn key_press_decodes_modifiers_and_ignores_release() {
-        let ev = sys::portico_window_event {
+        let ev = Event(sys::portico_window_event {
             type_: sys::portico_window_event_type::PORTICO_WINDOW_EVENT_KEY,
             flags: 0,
             sequence: 7,
@@ -161,7 +228,7 @@ mod event_accessor_tests {
                     mods: sys::PORTICO_WINDOW_MOD_CTRL | sys::PORTICO_WINDOW_MOD_SHIFT,
                 },
             },
-        };
+        });
         let kp = event::key_press(&ev).expect("key press decoded");
         assert_eq!(kp.key, 'k' as i32);
         assert!(kp.primary());
@@ -172,14 +239,14 @@ mod event_accessor_tests {
 
     #[test]
     fn close_and_resize_are_recognised_by_type() {
-        let ev = sys::portico_window_event {
+        let ev = Event(sys::portico_window_event {
             type_: sys::portico_window_event_type::PORTICO_WINDOW_EVENT_CLOSE,
             flags: 0,
             sequence: 1,
             __bindgen_anon_1: sys::portico_window_event__bindgen_ty_1 {
                 focus: sys::portico_window_event_focus { focused: false },
             },
-        };
+        });
         assert!(event::is_close(&ev));
         assert_eq!(event::key_press(&ev), None);
     }

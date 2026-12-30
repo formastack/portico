@@ -4,13 +4,12 @@
  * Pulls in the cross-platform windowing loop, event/host seams, display
  * pacing, theme query, file dialog, drag-and-drop, and accessibility
  * transport. Per-platform backends are selected at build time (Wayland,
- * Win32, or Cocoa — ADR-0044/0056/0202) behind one public signature.
+ * Win32, Android or Cocoa — ADR-0002) behind one public signature.
  *
  * Architecture and boundary decisions:
- *   - window depends only on gfx and must never include a UI header
- *     (ADR-0166). It drives any consumer through the portico_window_ui_host
- *     seam (<portico/window/host.h>), which libportico_app implements over
- *     libportico_ui (ADR-0172).
+ *   - window is independent of any rendering engine or UI library
+ *     (ADR-0002). Applications can supply frame callbacks directly or
+ *     use a presenter with an optional input and accessibility host.
  *   - Theme query reads and watches the system color scheme (portal /
  *     libsystemd on Wayland, registry + WM_SETTINGCHANGE on Win32, KVO on
  *     Cocoa). File dialogs use xdg-desktop-portal, IFileOpen/SaveDialog,

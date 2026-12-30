@@ -35,14 +35,28 @@ static void live_trace_survives_exit(void) {
                                                               .pending = true,
                                                               .host_animation = true,
                                                               .build_ns = 100}});
-        wp_pace_trace_add(&trace, (wp_pace_trace_sample){.event = WP_PACE_TRACE_PRESENT,
-                                                         .pulse_token = 8,
-                                                         .present = {.record_ns = 17,
-                                                                     .times = {.surface_lock_ns = 3,
-                                                                               .queue_lock_ns = 5,
-                                                                               .wsi_ns = 7,
-                                                                               .thread_cpu_ns = 8},
-                                                                     .host_record_ns = 1234}});
+        wp_pace_trace_add(&trace,
+                          (wp_pace_trace_sample){.event = WP_PACE_TRACE_PRESENT,
+                                                 .pulse_token = 8,
+                                                 .present = {.record_ns = 17,
+                                                             .times = {.surface_lock_ns = 3,
+                                                                       .queue_lock_ns = 5,
+                                                                       .wsi_ns = 7,
+                                                                       .thread_cpu_ns = 8},
+                                                             .host_record_ns = 1234,
+                                                             .generation = UINT64_C(4294967296),
+                                                             .width = 960,
+                                                             .resize_ns = 42,
+                                                             .backing_width = 960,
+                                                             .backing_height = 640,
+                                                             .height = 620}});
+        wp_pace_trace_add(
+            &trace,
+            (wp_pace_trace_sample){
+                .event = WP_PACE_TRACE_RESIZE,
+                .now_ns = 1000,
+                .pulse_token = 8,
+                .resize = {.generation = UINT64_C(4294967297), .width = 880, .height = 560}});
         _exit(17); /* No shutdown dump. */
     }
     if (child > 0) {
@@ -62,7 +76,13 @@ static void live_trace_survives_exit(void) {
         OT_EXPECT(strstr(record, "pulse=8 present acquire_ns=0 record_ns=17 ") != nullptr);
         OT_EXPECT(strstr(record, "surface_lock_ns=3 queue_lock_ns=5 wsi_ns=7 thread_cpu_ns=8") !=
                   nullptr);
-        OT_EXPECT(strstr(record, "host_record_ns=1234 result=0 ordinal=2") != nullptr);
+        OT_EXPECT(strstr(record, "resize_ns=42 backing_width=960 backing_height=640 "
+                                 "generation=4294967296 width=960 height=620 "
+                                 "host_record_ns=1234 result=0 ordinal=2") != nullptr);
+        memset(record, 0, sizeof record);
+        OT_EXPECT(recv(pair[0], record, sizeof record - 1, 0) > 0);
+        OT_EXPECT(strstr(record, "time_ns=1000 pulse=8 resize generation=4294967297 "
+                                 "width=880 height=560 ordinal=3") != nullptr);
     }
     // A stopped or closed reader cannot block the producer or affect the ring.
     const int fd = wp_pace_trace_connect(inherited, 1);
@@ -144,6 +164,7 @@ int main(void) {
     live_trace_survives_exit();
     static wp_pace_trace trace;
     wp_pace_trace_add(&trace, (wp_pace_trace_sample){.event = WP_PACE_TRACE_TIMEOUT});
+    wp_pace_trace_add(&trace, (wp_pace_trace_sample){.event = WP_PACE_TRACE_SUBMISSION_STALL});
     for (uint32_t i = 0; i < WP_PACE_TRACE_CAPACITY; ++i)
         wp_pace_trace_add(&trace, (wp_pace_trace_sample){.event = WP_PACE_TRACE_CALLBACK});
 
@@ -161,7 +182,7 @@ int main(void) {
         unsigned callbacks = 0;
         unsigned timeouts = 0;
         while (fgets(line, sizeof(line), file)) {
-            if (strcmp(line, "# main overwritten=1 callback_timeouts=1\n") == 0)
+            if (strcmp(line, "# main overwritten=2 callback_timeouts=1 submission_stalls=1\n") == 0)
                 found_summary = true;
             if (strstr(line, " callback compositor_ms="))
                 callbacks++;

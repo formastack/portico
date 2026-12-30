@@ -129,7 +129,7 @@ static int key_id(NSEvent *event) {
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     NSPasteboard *pboard = [sender draggingPasteboard];
     NSPoint loc = [self convertPoint:[sender draggingLocation] fromView:nil];
-    optics_gfx_point drop_pos = (optics_gfx_point){(float)loc.x, (float)loc.y};
+    portico_window_point drop_pos = (portico_window_point){(float)loc.x, (float)loc.y};
 
     if ([[pboard types] containsObject:NSPasteboardTypeString]) {
         NSString *str = [pboard stringForType:NSPasteboardTypeString];
@@ -531,7 +531,7 @@ static uint32_t utf8_byte_offset(NSString *s, NSUInteger loc) {
     PorticoWindowPlatform *pl = _platform;
     if (!pl || !pl->ui || ![self window])
         return NSZeroRect;
-    optics_gfx_rect caret = pl->ui_frame.text.caret;
+    portico_window_rect caret = pl->ui_frame.text.caret;
     if (caret.w <= 0.0f)
         return NSZeroRect;
     NSRect r = NSMakeRect(caret.x, caret.y, caret.w, caret.h);

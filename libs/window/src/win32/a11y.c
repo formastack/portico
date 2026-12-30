@@ -586,7 +586,7 @@ static HRESULT root_from_point(IRawElementProviderFragmentRoot *self, double x, 
     const double cx = x - (double)origin.x;
     const double cy = y - (double)origin.y;
     for (uint32_t i = 0; i < g_w32.count; i++) {
-        const optics_gfx_rect b = g_w32.nodes[i].bounds;
+        const portico_window_rect b = g_w32.nodes[i].bounds;
         /* Snapshot order is pre-order, so the deepest hit is the last match. */
         if (cx >= (double)b.x && cx < (double)(b.x + b.w) && cy >= (double)b.y &&
             cy < (double)(b.y + b.h))
@@ -807,7 +807,7 @@ typedef struct w32_walk {
     uint32_t count;
 } w32_walk;
 
-static void w32_visit(const portico_window_semantics *s, optics_gfx_rect bounds,
+static void w32_visit(const portico_window_semantics *s, portico_window_rect bounds,
                       portico_window_node_id id, portico_window_node_id parent, void *user) {
     w32_walk *w = user;
     const uint32_t i = w->count;

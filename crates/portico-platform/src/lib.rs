@@ -5,8 +5,8 @@
 
 #![forbid(unsafe_code)]
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::{fs, io};
 
 /// Absolute application-specific directories. Config and data can coincide.
 /// Files under cache must always be safe to regenerate.
@@ -19,12 +19,26 @@ pub struct AppDirs {
 
 impl AppDirs {
     /// Accept fully scoped paths provided by a sandbox, host or test fixture.
+    /// Each must be absolute and free of NUL and parent components. Neither
+    /// persistent path may equal or sit below the disposable cache directory.
+    /// Checks are lexical. The host must account for symlinks and other aliases.
     /// No component is appended and no filesystem access takes place.
     pub fn from_paths(config: PathBuf, data: PathBuf, cache: PathBuf) -> io::Result<Self> {
-        if !config.is_absolute() || !data.is_absolute() || !cache.is_absolute() {
+        for path in [&config, &data, &cache] {
+            if !path.is_absolute()
+                || path.as_os_str().as_encoded_bytes().contains(&0)
+                || path.components().any(|part| part == Component::ParentDir)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "expected absolute application directories without NUL or parent components",
+                ));
+            }
+        }
+        if config.starts_with(&cache) || data.starts_with(&cache) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "application directories must be absolute",
+                "persistent directories must be outside the disposable cache",
             ));
         }
         Ok(Self {
@@ -43,6 +57,25 @@ impl AppDirs {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub fn discover(name: &str) -> io::Result<Self> {
         desktop(name, |key| std::env::var_os(key).map(PathBuf::from))
+    }
+
+    /// Create the configured directories and missing parents on demand.
+    /// Existing directories keep their permissions. New Unix directories
+    /// request mode 0700, subject to the process umask. Other platforms
+    /// use the system defaults. On error, earlier creations remain in place.
+    pub fn create_all(&self) -> io::Result<()> {
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&self.config)?;
+        if self.data != self.config {
+            builder.create(&self.data)?;
+        }
+        builder.create(&self.cache)
     }
 
     /// Persistent user preferences.
@@ -114,7 +147,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn host_may_share_private_files_but_must_provide_absolute_paths() {
+    fn host_may_share_private_files_but_must_provide_scoped_paths() {
         let base = std::env::temp_dir();
         let files = base.join("files");
         let cache = base.join("cache");
@@ -122,15 +155,88 @@ mod tests {
         assert_eq!(dirs.config(), files);
         assert_eq!(dirs.data(), files);
         assert_eq!(dirs.cache(), cache);
-        for index in 0..3 {
-            let mut paths = [files.clone(), files.clone(), cache.clone()];
-            paths[index] = "relative".into();
-            let [config, data, cache] = paths;
+        for bad in [
+            PathBuf::from("relative"),
+            base.join("bad\0path"),
+            base.join("app/../other"),
+        ] {
+            for index in 0..3 {
+                let mut paths = [files.clone(), files.clone(), cache.clone()];
+                paths[index] = bad.clone();
+                let [config, data, cache] = paths;
+                assert_eq!(
+                    AppDirs::from_paths(config, data, cache).unwrap_err().kind(),
+                    io::ErrorKind::InvalidInput
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn disposable_storage_must_never_cover_a_persistent_root() {
+        let base = std::env::temp_dir();
+        let files = base.join("files");
+        let cache = base.join("cache");
+        for (config, data) in [
+            (files.clone(), cache.clone()),
+            (cache.join("settings"), files.clone()),
+            (files.clone(), cache.join("history")),
+        ] {
             assert_eq!(
-                AppDirs::from_paths(config, data, cache).unwrap_err().kind(),
+                AppDirs::from_paths(config, data, cache.clone())
+                    .unwrap_err()
+                    .kind(),
                 io::ErrorKind::InvalidInput
             );
         }
+        // Windows conventionally places its cache inside the local data root.
+        AppDirs::from_paths(files.clone(), files.clone(), files.join("Cache")).unwrap();
+    }
+
+    #[test]
+    fn private_directories_are_created_explicitly_and_isolated_per_app() -> io::Result<()> {
+        use std::time::SystemTime;
+
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let base = std::env::temp_dir().join(format!(
+            "portico-dirs-{}-{}",
+            std::process::id(),
+            stamp.as_nanos()
+        ));
+        fs::create_dir(&base)?;
+        let files = base.join("first/files");
+        let first = AppDirs::from_paths(files.clone(), files, base.join("first/cache"))?;
+        let second = AppDirs::from_paths(
+            base.join("second/config"),
+            base.join("second/data"),
+            base.join("second/cache"),
+        )?;
+        assert!(!first.data().exists());
+        first.create_all()?;
+        assert!(first.cache().is_dir() && !second.data().exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for path in [first.data(), first.cache()] {
+                assert_eq!(fs::metadata(path)?.permissions().mode() & 0o077, 0);
+            }
+        }
+        fs::write(first.data().join("history"), b"saved")?;
+        fs::remove_dir(first.cache())?;
+        first.create_all()?;
+        assert!(first.cache().is_dir());
+        assert_eq!(fs::read(first.data().join("history"))?, b"saved");
+
+        second.create_all()?;
+        assert!(second.config().is_dir() && second.data().is_dir());
+        assert!(!second.data().join("history").exists());
+        fs::remove_dir(second.cache())?;
+        fs::write(second.cache(), b"conflict")?;
+        assert!(second.create_all().is_err());
+        assert_eq!(fs::read(second.cache())?, b"conflict");
+        fs::remove_dir_all(base)
     }
 
     #[test]
@@ -175,9 +281,14 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn home_is_required_only_for_fallback_and_must_be_absolute() {
-        let dirs = desktop("koi", |key| (key != "HOME").then(|| "/private".into())).unwrap();
+        let dirs = desktop("koi", |key| match key {
+            "HOME" => None,
+            "XDG_CACHE_HOME" => Some("/cache".into()),
+            _ => Some("/private".into()),
+        })
+        .unwrap();
         assert_eq!(dirs.config(), Path::new("/private/koi"));
-        assert_eq!(dirs.cache(), Path::new("/private/koi"));
+        assert_eq!(dirs.cache(), Path::new("/cache/koi"));
         assert_eq!(
             desktop("koi", |_| None).unwrap_err().kind(),
             io::ErrorKind::NotFound

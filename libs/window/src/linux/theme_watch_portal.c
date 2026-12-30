@@ -148,16 +148,13 @@ static int watch_start(void) {
         g_bus = nullptr;
         return -1;
     }
-    /* Process-scope descriptors (ADR-0129). This watcher's stop pipe is
-     * created and destroyed on its own lifecycle, independent of any
-     * optics_gfx_device, so it belongs in the process ledger — which is also the
-     * only ledger that outlives every device. */
-    portico_window_fd_open_record(g_stop_pipe[0], "fd_watch_pipe");
-    portico_window_fd_open_record(g_stop_pipe[1], "fd_watch_pipe");
+    /* Both pipe ends belong to the watcher. */
+    portico_window_fd_open_record(g_stop_pipe[0], WINDOW_FD_WATCH_PIPE);
+    portico_window_fd_open_record(g_stop_pipe[1], WINDOW_FD_WATCH_PIPE);
 
     if (pthread_create(&g_thread, nullptr, watch_thread_main, g_bus) != 0) {
-        portico_window_fd_close_record(g_stop_pipe[0], "fd_watch_pipe");
-        portico_window_fd_close_record(g_stop_pipe[1], "fd_watch_pipe");
+        portico_window_fd_close_record(g_stop_pipe[0], WINDOW_FD_WATCH_PIPE);
+        portico_window_fd_close_record(g_stop_pipe[1], WINDOW_FD_WATCH_PIPE);
         g_stop_pipe[0] = g_stop_pipe[1] = -1;
         sd_bus_unref(g_bus);
         g_bus = nullptr;
@@ -181,8 +178,8 @@ static void stop_if_unused(void) {
     pthread_join(g_thread, nullptr);
     g_thread_running = false;
 
-    portico_window_fd_close_record(g_stop_pipe[0], "fd_watch_pipe");
-    portico_window_fd_close_record(g_stop_pipe[1], "fd_watch_pipe");
+    portico_window_fd_close_record(g_stop_pipe[0], WINDOW_FD_WATCH_PIPE);
+    portico_window_fd_close_record(g_stop_pipe[1], WINDOW_FD_WATCH_PIPE);
     g_stop_pipe[0] = g_stop_pipe[1] = -1;
 
     sd_bus_unref(g_bus);

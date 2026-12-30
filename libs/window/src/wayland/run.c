@@ -1,16 +1,6 @@
-/* wayland/run.c — native Wayland window + gfx + portico_window_input.
- *
- * Replaces the GLFW glue the examples used to share. Pure Wayland:
- * xdg-shell for the toplevel, xdg-decoration for a server-side title bar
- * when available, xkbcommon for the keymap, and optics_gfx_surface_native_desc
- * (OPTICS_GFX_NATIVE_SURFACE_WAYLAND) to hand gfx core the native
- * wl_display/wl_surface (ADR-0212). Pointer and keyboard events are folded
- * into one portico_window_input per frame (ADR-0029).
- */
-
+/* Wayland dispatch, input, frame pacing and native surface lifetime. */
 #include "wayland/internal.h"
 
-#include "frame/frame_capture.h"
 #include <time.h>
 
 /* portico_window_set_cursor is a public, context-free API; it reaches the active
@@ -56,7 +46,7 @@ static portico_window_surface_geometry wp_current_geometry(const wp_platform *pl
 }
 
 /* Diagnostics go to stderr, never stdout: a consumer's stdout may be an
- * IPC wire (see optics_gfx_console_logger). */
+ * IPC wire (see the host logger). */
 static void log_raw(const portico_window_input *in) {
     static const char *names[PORTICO_WINDOW_BUTTON_COUNT] = {"left", "right", "middle"};
     for (int b = 0; b < PORTICO_WINDOW_BUTTON_COUNT; b++) {
@@ -72,6 +62,15 @@ static void log_raw(const portico_window_input *in) {
     for (uint32_t k = 0; k < in->key_count; k++)
         fprintf(stderr, "[raw] key %d %s%s\n", in->keys[k].key,
                 in->keys[k].pressed ? "down" : "up  ", in->keys[k].repeat ? " (repeat)" : "");
+}
+
+static void wp_drain_input(wp_platform *pl, portico_window_input *in, float dt, bool trace) {
+    portico_window_input_drain(&pl->acc, in,
+                               (portico_window_point){(float)pl->width, (float)pl->height}, dt);
+    wp_ime_drain(pl, in);
+    portico_window_wayland__tablet_fill_input(in);
+    if (trace)
+        log_raw(in);
 }
 
 static void wp_trace_decision(wp_pace_trace *trace, uint64_t token,
@@ -98,29 +97,14 @@ static void wp_trace_decision(wp_pace_trace *trace, uint64_t token,
                                                    .build_ns = build_ns}});
 }
 
-static optics_gfx_display_list *wp_record_host(const portico_window_opts *cfg, float scale,
-                                               bool trace, int64_t *elapsed_ns) {
-    const bool measure = trace && cfg->record;
-    const int64_t start = measure ? portico_window_now_ns() : 0;
-    optics_gfx_display_list *list = portico_window_record_host_canvas(cfg, scale);
-    *elapsed_ns = measure ? portico_window_now_ns() - start : 0;
-    return list;
-}
-
 /* ------------------------------------------------------------------ */
 /*  Run                                                                */
 /* ------------------------------------------------------------------ */
 
 int portico_window_run_wayland(const portico_window_opts *cfg) {
-    /* All resources declared up front and NULL/VK_NULL_HANDLE-initialized so
-     * a single `fail:` cleanup block can run on every exit path (error or
-     * success) without referencing out-of-scope or indeterminate pointers. */
-    optics_gfx_device *device = nullptr;
-    optics_gfx_surface *surface = nullptr;
-    optics_gfx_canvas *canvas = nullptr;
-    const portico_window_ui_host *ui = nullptr; /* set once the UI host started */
-    bool ui_started = false;
-    bool host_started = false;
+
+    const portico_window_ui_host *ui = cfg->ui;
+    bool attached = false;
     wp_pace_trace *present_trace = nullptr;
     const char *trace_path = nullptr;
     int trace_fd = -1;
@@ -150,7 +134,7 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
     /* --- Wayland connection + globals ---------------------------- */
     pl.display = wl_display_connect(nullptr);
     if (pl.display)
-        portico_window_fd_open_record(wl_display_get_fd(pl.display), "fd_display");
+        portico_window_fd_open_record(wl_display_get_fd(pl.display), WINDOW_FD_DISPLAY);
     if (!pl.display) {
         fprintf(stderr, "no Wayland display (is a compositor running?)\n");
         /* Unpublish before the stack frame dies: the globals must never
@@ -169,25 +153,12 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
      * registered against stack memory. */
     pl.wakeup_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (pl.wakeup_fd >= 0) {
-        portico_window_fd_open_record(pl.wakeup_fd, "fd_wakeup");
+        portico_window_fd_open_record(pl.wakeup_fd, WINDOW_FD_WAKEUP);
         portico_window_platform_wakeup_set_kick(wp_wakeup_kick, &pl);
     }
 
     if (!wp_init_keyboard(&pl) || !wp_bind_globals(&pl))
         goto fail;
-
-    /* --- Native gfx device (Wayland presentation) ---------------- */
-    optics_gfx_device_desc ddesc = {
-        .type = OPTICS_GFX_TYPE_DEVICE_DESC,
-        .log = optics_gfx_console_logger,
-        .validation = OPTICS_GFX_VALIDATION_AUTO,
-        .frames_in_flight = 2,
-        .presentation = OPTICS_GFX_NATIVE_SURFACE_WAYLAND,
-    };
-    if (optics_gfx_device_create(&ddesc, &device) != OPTICS_GFX_OK) {
-        fprintf(stderr, "optics_gfx_device_create failed\n");
-        goto fail;
-    }
 
     if (!wp_create_window(&pl, cfg))
         goto fail;
@@ -199,69 +170,27 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
         portico_window_emit_scale(pl.scale);
     }
 
-    /* --- Native surface + gfx surface/canvas ------------------- */
-    /* Swapchain is sized in *device* pixels while layout and
-     * portico_window_input stay in logical units. No surface geometry is
-     * staged here: buffer scale, viewport destination and opaque region are
-     * committed with the first buffer that has them (wp_present_frame). */
     const portico_window_surface_geometry init_geometry = wp_current_geometry(&pl);
-    optics_gfx_surface_native_desc native_desc = {
-        .type = OPTICS_GFX_TYPE_SURFACE_NATIVE_DESC,
-        .kind = OPTICS_GFX_NATIVE_SURFACE_WAYLAND,
-        .handle_a = pl.display,
-        .handle_b = pl.surface,
-    };
-    optics_gfx_surface_desc sdesc = {
-        .type = OPTICS_GFX_TYPE_SURFACE_DESC,
-        .next = &native_desc,
-        .width = init_geometry.buffer_w,
-        .height = init_geometry.buffer_h,
-        /* Non-blocking present (MAILBOX, or IMMEDIATE as fallback — see
-         * pick_present_mode in gfx). A FIFO/vsync present blocks the main
-         * thread in acquire until the compositor releases an image,
-         * freezing input handling and time-based UI between frames;
-         * the frame loop paces itself instead (see below). */
-        .vsync = false,
-    };
-    if (optics_gfx_surface_create(device, &sdesc, &surface) != OPTICS_GFX_OK) {
-        fprintf(stderr, "optics_gfx_surface_create failed\n");
+    portico_window_surface surface = {.kind = PORTICO_WINDOW_SURFACE_WAYLAND,
+                                      .display = pl.display,
+                                      .window = pl.surface,
+                                      .width = init_geometry.buffer_w,
+                                      .height = init_geometry.buffer_h,
+                                      .scale = pl.scale};
+    const portico_window_ui_services services = {.clipboard_set_text = wp_clip_set_text,
+                                                 .clipboard_request_text = wp_clip_request_text,
+                                                 .start_drag = wp_start_drag,
+                                                 .user = &pl};
+    if (output_attach(cfg, &surface, &services,
+                      cfg->dark || portico_window_system_prefers_dark()) != PORTICO_WINDOW_OK)
         goto fail;
-    }
-
-    if (optics_gfx_canvas_create(
-            &(optics_gfx_canvas_desc){.type = OPTICS_GFX_TYPE_CANVAS_DESC, .surface = surface},
-            &canvas) != OPTICS_GFX_OK) {
-        fprintf(stderr, "optics_gfx_canvas_create failed\n");
-        goto fail;
-    }
-
-    if (!portico_window__ui_start(cfg->ui,
-                                  &(portico_window_ui_start_info){
-                                      .device = device,
-                                      .scale = pl.scale,
-                                      .dark = cfg->dark || portico_window_system_prefers_dark(),
-                                      .services = {.clipboard_set_text = wp_clip_set_text,
-                                                   .clipboard_request_text = wp_clip_request_text,
-                                                   .start_drag = wp_start_drag,
-                                                   .user = &pl},
-                                  })) {
-        fprintf(stderr, "window UI host start failed\n");
-        goto fail;
-    }
-    ui = cfg->ui;
-    ui_started = true;
-
-    if (cfg->start && !cfg->start(device, cfg->user)) {
-        fprintf(stderr, "window host start callback failed\n");
-        goto fail;
-    }
-    host_started = true;
-
+    attached = true;
+    portico_window_emit_lifecycle(PORTICO_WINDOW_EVENT_RESUMED);
     const char *trace_env = getenv("PORTICO_TRACE_PACE");
     if (trace_env && strcmp(trace_env, "1") == 0) {
         trace_path = getenv("PORTICO_TRACE_PACE_FILE");
         pl.pace_trace = calloc(1, sizeof *pl.pace_trace);
-        if (!cfg->prepare)
+        if (output_threaded(cfg))
             present_trace = calloc(1, sizeof *present_trace);
         trace_fd = wp_pace_trace_connect(getenv("PORTICO_TRACE_PACE_FD"), pl.presentation_clock_id);
         if (pl.pace_trace) {
@@ -275,9 +204,6 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
     }
     wp_present_context pctx = {
         .pl = &pl,
-        .device = device,
-        .surface = surface,
-        .canvas = canvas,
         .cfg = cfg,
         .trace = present_trace,
     };
@@ -287,7 +213,7 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
     /* --- Frame loop --------------------------------------------------
      * Presentation is paced by the display, not by this loop (ADR-0122).
      *
-     * The surface still presents non-blocking (Mailbox, see optics_gfx_surface_desc
+     * The surface still presents non-blocking (Mailbox, see the presentation adapter
      * above) so that acquiring an image can never freeze input handling — but
      * the loop no longer *times* anything itself. It subscribes to the
      * compositor's frame grant (wl_surface.frame, armed in wp_request_pulse
@@ -308,7 +234,7 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
      *     (`sim_ns`), not against the wall clock when the frame was built.
      *
      * A ui-only host reaches full quiescence (no pending frame at all, the
-     * loop blocking in poll()); a host with cfg->record keeps at least the low
+     * loop blocking in poll()); a host with frame callbacks keeps at least the low
      * idle tick so its cfg->build can observe state it owns. */
     portico_window_pacer pacer;
     portico_window_pacer_init(&pacer);
@@ -317,14 +243,13 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
     /* Hosts with a canvas callback own opaque content: only they can say
      * whether it moved, so they never reach full quiescence (the pacer keeps
      * at least the low idle tick running cfg->build). Constant for the run. */
-    const bool has_host_content = (cfg->prepare != nullptr || cfg->record != nullptr);
+    const bool has_host_content = output_content(cfg);
+    const bool frame_only = output_frame_only(cfg);
     /* Sticky until a frame containing the latest ui build is actually
      * presented. Layout/draw hashes compare consecutive builds; without this
      * host-side latch an acquire timeout could let the next identical build
      * look clean and permanently skip content that never reached screen. */
     bool surface_needs_paint = true;
-    bool has_presented_clear = false;
-    optics_gfx_color last_presented_clear = {};
     /* No frame pending: block in poll() until something external happens.
      * Seeded false so the first iteration always runs the build. */
     bool quiesced = false;
@@ -388,16 +313,16 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
          * outstanding grant have independent deadlines. A host timer or an
          * interrupted poll cannot expire a grant early. */
         int64_t budget_ns = quiesced ? pacer.poll_cap_ns : wait_ns;
-        if (pl.frame_cb_deadline_ns > 0 || pl.wake_deadline_ns > 0) {
+        if (pl.watchdog.deadline_ns > 0 || pl.wake_deadline_ns > 0) {
             const int64_t poll_start = portico_window_now_ns();
-            budget_ns = portico_window_wake_clamp(pl.frame_cb_deadline_ns, poll_start, budget_ns);
+            budget_ns = portico_window_wake_clamp(pl.watchdog.deadline_ns, poll_start, budget_ns);
             budget_ns = portico_window_wake_clamp(pl.wake_deadline_ns, poll_start, budget_ns);
         }
         const int timeout_ms = (int)portico_window_wake_ns_to_ms_ceil(budget_ns);
         bool woke_on_event = wp_pump_events(&pl, timeout_ms);
         if (wl_display_get_error(pl.display) != 0 ||
             (pl.has_presenter_thread &&
-             atomic_load_explicit(&pl.presenter_error, memory_order_acquire) != OPTICS_GFX_OK))
+             atomic_load_explicit(&pl.presenter_error, memory_order_acquire) != PORTICO_WINDOW_OK))
             goto fail;
         if (!pl.running)
             break;
@@ -419,19 +344,42 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
         long long now = portico_window_now_ns();
         const bool host_wake_due = portico_window_wake_take_due(&pl.wake_deadline_ns, now);
 
-        /* An unacknowledged request can survive early wakes. Cancel only
-         * when this request's own watchdog expires. */
-        if (portico_window_wake_take_due(&pl.frame_cb_deadline_ns, now)) {
+        const wp_pulse_status pulse_status =
+            wp_pulse_check(&pl.watchdog, pulse_from_paint ? pl.pulse_token : 0, now);
+        if (pulse_status == WP_PULSE_SUBMISSION_TIMEOUT) {
+            fprintf(stderr, "Wayland frame submission stalled for %u ms\n",
+                    (unsigned)WP_FRAME_SUBMISSION_TIMEOUT_MS);
             if (trace_pace)
+                wp_pace_trace_add(pl.pace_trace, (wp_pace_trace_sample){
+                                                     .event = WP_PACE_TRACE_SUBMISSION_STALL,
+                                                     .now_ns = now,
+                                                     .pulse_token = pl.pulse_token,
+                                                     .timeout_ms = WP_FRAME_SUBMISSION_TIMEOUT_MS,
+                                                 });
+            /* Recheck a publication once in case a custom adapter returned
+             * an empty claim. Never replace an outstanding ticket or grant. */
+            if (pl.has_presenter_thread) {
+                atomic_store_explicit(&pl.claim_recheck, pl.pulse_token, memory_order_release);
+                sem_post(&pl.present_sem);
+            }
+        } else if (pulse_status == WP_PULSE_CALLBACK_TIMEOUT) {
+            if (trace_pace) {
                 wp_pace_trace_add(pl.pace_trace, (wp_pace_trace_sample){
                                                      .event = WP_PACE_TRACE_TIMEOUT,
                                                      .now_ns = now,
                                                      .pulse_token = pl.pulse_token,
                                                      .timeout_ms = WP_FRAME_CALLBACK_TIMEOUT_MS,
                                                  });
+            }
             wp_cancel_pulse(&pl);
             pulse_from_paint = false;
         }
+
+        /* A requested frame callback travels with the next commit. Even
+         * a quiet UI must leave it for the worker preparing its buffer. */
+        const bool awaiting_commit = pulse_from_paint && pl.frame_cb_pending &&
+                                     atomic_load_explicit(&pl.watchdog.committed_token,
+                                                          memory_order_acquire) < pl.pulse_token;
 
         /* Coalesce continuous pointer motion (including during drags) while a
          * compositor pulse is already in flight: keep the latest coordinates in
@@ -473,7 +421,7 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
                 wp_trace_decision(pl.pace_trace, pl.pulse_token, &idle_in, &idle_d, 0);
             quiesced = idle_d.action == PORTICO_WINDOW_PACE_QUIESCE;
             wait_ns = idle_d.wait_timeout_ns;
-            if (quiesced)
+            if (quiesced && !awaiting_commit)
                 wp_cancel_pulse(&pl);
             continue;
         }
@@ -504,14 +452,6 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
             pl.resized = true;
         }
         if (pl.resized) {
-            /* In decoupled presenter mode (ADR-0124), swapchain recreation belongs
-             * strictly to the presentation worker thread (INV-THREAD-03). In single-thread
-             * fallback, resize synchronously on the main thread. */
-            if (!pl.has_presenter_thread) {
-                const portico_window_surface_geometry g = wp_current_geometry(&pl);
-                if (optics_gfx_surface_resize(surface, g.buffer_w, g.buffer_h) != OPTICS_GFX_OK)
-                    goto fail;
-            }
             pl.resized = false;
             resized_this_frame = true;
         }
@@ -523,10 +463,15 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
          * during build can request another full paint, even at this size. */
         if (resized_this_frame || pl.configure_needs_paint)
             surface_needs_paint = true;
+        const bool saw_configure = pl.configure_needs_build;
         pl.configure_needs_paint = false;
         pl.configure_needs_build = false;
         const bool surface_forced = surface_needs_paint;
         const portico_window_surface_geometry frame_geometry = wp_current_geometry(&pl);
+        const float frame_scale = pl.scale;
+        const bool crop_to_surface = cfg->presenter && cfg->presenter->crop_to_surface &&
+                                     pl.viewport && !pl.state.fullscreen && !pl.state.maximized &&
+                                     portico_window_surface_geometry_can_crop(&frame_geometry);
         /* --- 5. Simulation clock (INV-PACE-04) -------------------------
          * Time-based UI advances on the compositor's pulse timestamp when a
          * grant was delivered, not on the wall clock at build time. That is
@@ -550,19 +495,16 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
             if (dt > 0.25f)
                 dt = 0.25f;
         }
-        last_sim_ns = sim_ns;
-
         portico_window_input in;
-
-        portico_window_input_drain(&pl.acc, &in,
-                                   (optics_gfx_point){(float)pl.width, (float)pl.height}, dt);
-        wp_ime_drain(&pl, &in);
-        portico_window_wayland__tablet_fill_input(&in);
-        if (cfg->log_raw)
-            log_raw(&in);
+        /* A raw frame callback runs only after a display grant. While
+         * waiting, keep its edges and simulation clock in the accumulator. */
+        if (!frame_only) {
+            last_sim_ns = sim_ns;
+            wp_drain_input(&pl, &in, dt, cfg->log_raw);
+        }
 
         const int64_t build_t0 = trace_pace ? portico_window_now_ns() : 0;
-        portico_window__ui_frame(ui, &in, &pl.ui_frame);
+        portico_window__ui_frame(ui, frame_only ? nullptr : &in, &pl.ui_frame);
         const int64_t build_ns = trace_pace ? (portico_window_now_ns() - build_t0) : 0;
 
         /* Push the live semantic tree to the accessibility bridge only when the
@@ -609,8 +551,8 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
             .time_source = PORTICO_WINDOW_TIME_COMPOSITOR,
             .input_active = input_active,
             .host_animating = host_animating,
-            .host_skip_render = pl.frame_skip_render,
-            .host_static = pl.record_static,
+            .host_skip_render = pl.frame_skip_render && !(frame_only && input_active),
+            .host_static = pl.record_static && !(frame_only && input_active),
             .has_host_content = has_host_content,
             .chrome_damaged = chrome_damaged,
             .caret_ticking = caret_ticking,
@@ -627,8 +569,10 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
          * the initial buffer and honour resizes, but park animation pulses
          * until a resume configure forces a fresh presentation. */
         if (pl.hints.suspended && !surface_forced) {
-            wp_cancel_pulse(&pl);
-            pulse_from_paint = false;
+            if (!awaiting_commit) {
+                wp_cancel_pulse(&pl);
+                pulse_from_paint = false;
+            }
             quiesced = true;
             continue;
         }
@@ -638,8 +582,23 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
         quiesced = d.action == PORTICO_WINDOW_PACE_QUIESCE;
         wait_ns = d.wait_timeout_ns;
 
+        /* A bufferless ack here would consume the worker's callback and
+         * feedback. Retain the configure and any paint due on an idle tick
+         * until its submission completes or the presenter requests retry. */
+        if (awaiting_commit) {
+            pl.configure_needs_build |= saw_configure;
+            surface_needs_paint |= d.action == PORTICO_WINDOW_PACE_PAINT;
+            continue;
+        }
+
         /* --- 7. Act ---------------------------------------------------- */
         if (d.action == PORTICO_WINDOW_PACE_PAINT) {
+            /* A frame callback can precede the return from WSI. Keep the
+             * paint dirty until the worker releases the surface and wakes
+             * us. Rebuild from the latest input and configure then. */
+            surface_needs_paint = true;
+            if (!wp_try_surface(&pl))
+                continue;
             if (trace_pace) {
                 wp_pace_trace_add(pl.pace_trace, (wp_pace_trace_sample){
                                                      .event = WP_PACE_TRACE_PAINT,
@@ -655,237 +614,53 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
                                                  });
                 coalesced_motions = 0;
             }
-            surface_needs_paint = true;
-
-            if (pl.has_presenter_thread) {
-                /* Decoupled Presentation Engine (ADR-0124 & ADR-0127): hand off immutable snapshot
-                 * and optional host recorded display list to dedicated presentation worker thread.
-                 */
-                int64_t host_record_ns;
-                optics_gfx_display_list *host_list =
-                    wp_record_host(cfg, pl.scale, trace_pace, &host_record_ns);
-
-                portico_window_ui_snapshot *snapshot = nullptr;
-                if (portico_window__ui_snapshot_create(ui, &snapshot) == OPTICS_GFX_OK ||
-                    host_list != nullptr) {
-                    const portico_window_frame_packet_desc packet = {
-                        .snapshot = snapshot,
-                        .host_list = host_list,
-                        .width = frame_geometry.logical_w,
-                        .height = frame_geometry.logical_h,
-                        .scale = pl.scale,
-                        .clear_color = pl.ui_frame.clear_color,
-                        .has_clear = !cfg->no_clear,
-                        .surface_forced = surface_forced,
-                        .has_host_content = has_host_content,
-                    };
-                    portico_window_frame_packet *pkt =
-                        portico_window_mailbox_prepare(&pl.mailbox, &packet);
-                    if (pkt) {
-                        pkt->host_record_ns = host_record_ns;
-                        pkt->configure = configure;
-                        pkt->fractional_viewport = frame_geometry.viewport;
-                        /* Arm the next frame callback on the UI thread BEFORE
-                         * waking the presenter so wl_callback_add_listener
-                         * stays strictly on the event-loop thread, and DO NOT
-                         * call wl_surface_commit here: the presenter's
-                         * optics_gfx_frame_present commits buffer + damage +
-                         * frame callback atomically in one compositor commit. */
-                        pthread_mutex_lock(&pl.surface_mutex);
-                        if (configure.generation > pl.required_paint_generation)
-                            pl.required_paint_generation = configure.generation;
-                        if (d.request_pulse)
-                            wp_arm_paint_pulse(&pl, &pulse_from_paint);
-                        /* The commit of this packet delivers whichever grant is
-                         * outstanding, including one an earlier, coalesced or
-                         * failed packet requested. */
-                        pkt->pulse_token = pl.frame_cb_pending ? pl.pulse_token : 0;
-                        pthread_mutex_unlock(&pl.surface_mutex);
-                        portico_window_mailbox_publish(&pl.mailbox, pkt);
-                        sem_post(&pl.present_sem);
-                        /* Without a UI layer there is nothing to activate: the
-                         * published host content is the whole frame. */
-                        if (!ui ||
-                            portico_window__ui_snapshot_activate(ui, snapshot) == OPTICS_GFX_OK) {
-                            surface_needs_paint = false;
-                        }
-                        if (++frame_no == 1) {
-                            const portico_window_surface_geometry g = wp_current_geometry(&pl);
-                            fprintf(
-                                stderr,
-                                "first frame presented: %dx%d logical, %ux%u device (scale=%.2f)\n",
-                                pl.width, pl.height, g.buffer_w, g.buffer_h, pl.scale);
-                        }
-                    }
-                    portico_window__ui_snapshot_release(ui, snapshot);
-                    if (host_list) {
-                        optics_gfx_display_list_release(host_list);
-                    }
-                }
-
-                continue;
-            }
-
-            /* Unified Single Surface Pass: all content (custom canvas & UI) rendered
-             * atomically */
-
-            /* Single Surface Pass (for pure UI applications or fallback) */
-            optics_gfx_surface_info info;
-            optics_gfx_surface_get_info(surface, &info);
-
-            /* Clear to the current theme's body background so empty areas
-             * (e.g. short content in a tall window) don't show a hard-coded
-             * dark color in light mode. */
-            optics_gfx_color clear = pl.ui_frame.clear_color;
-            optics_gfx_color *pass_clear = cfg->no_clear ? nullptr : &clear;
-
-            /* Damage for this frame, recorded in the surface's ledger at begin
-             * (ADR-0205). A host with opaque canvas content (or a forced
-             * repaint) records the full extent, because its own content is not
-             * something ui can localise. */
-            portico_window_frame_damage dmg = {.full = true};
-            const bool clear_changed =
-                !cfg->no_clear && (!has_presented_clear || clear != last_presented_clear);
-            if (!surface_forced && !has_host_content && !clear_changed)
-                dmg = portico_window_frame_ui_damage(ui, pl.scale, (int32_t)info.width,
-                                                     (int32_t)info.height, /*force_full=*/false);
-
-            const int64_t pt0 = trace_pace ? portico_window_now_ns() : 0;
-            if (trace_pace)
-                wp_pace_trace_add(pl.pace_trace,
-                                  (wp_pace_trace_sample){.event = WP_PACE_TRACE_ACQUIRE,
-                                                         .now_ns = pt0,
-                                                         .pulse_token = pl.pulse_token});
-            optics_gfx_frame *frame = nullptr;
-            optics_gfx_result r = portico_window_frame_begin(surface, &dmg, &frame);
-            if (trace_pace && r != OPTICS_GFX_OK) {
-                const int64_t finished = portico_window_now_ns();
-                wp_trace_present(pl.pace_trace, pl.pulse_token, pt0, finished, finished, finished,
-                                 r, 0, (wp_present_times){});
-            }
-            if (r == OPTICS_GFX_ERROR_SURFACE_LOST) {
-                const portico_window_surface_geometry g = wp_current_geometry(&pl);
-                if (optics_gfx_surface_resize(surface, g.buffer_w, g.buffer_h) != OPTICS_GFX_OK)
-                    goto fail;
-                continue;
-            }
-            if (r == OPTICS_GFX_ERROR_INVALID_STATE && (info.width == 0 || info.height == 0))
-                continue;
-            /* Acquire timeout (display asleep or surface occluded): not an
-             * error — no swapchain image was consumed, so skip this frame and
-             * retry on the next deadline instead of exiting the loop. */
-            if (r == OPTICS_GFX_ERROR_TIMEOUT)
-                continue;
-            if (r != OPTICS_GFX_OK)
-                goto fail;
-
-            const int64_t pt_begin = trace_pace ? portico_window_now_ns() : 0;
-            if (cfg->prepare)
-                cfg->prepare(frame, canvas, device, pl.scale, cfg->user);
-
-            /* Recorded host content draws *under* ui's chrome: the display list
-             * is submitted before snapshot publication so the host's document
-             * surface lands first and ui's widget layer composites on top. */
-            bool drew = false;
-            portico_window_ui_snapshot *snapshot = nullptr;
-            int64_t host_record_ns;
-            optics_gfx_display_list *host_list =
-                wp_record_host(cfg, pl.scale, trace_pace, &host_record_ns);
-
-            /* The set travels to the pass as a set (ADR-0149). */
-            const portico_window_pass_scope scope = portico_window_frame_pass_scope(frame);
-            optics_gfx_canvas_pass_desc pass_desc = {
-                .type = OPTICS_GFX_TYPE_CANVAS_PASS_DESC,
-                .frame = frame,
-                .clear_color = pass_clear,
-                .damage = {.rects = scope.rects, .count = scope.count},
-                .clear_extent = scope.full,
-            };
-
-            if (optics_gfx_canvas_begin(canvas, &pass_desc) == OPTICS_GFX_OK) {
-                if (host_list) {
-                    drew = optics_gfx_canvas_submit_display_list(
-                               canvas, &(optics_gfx_canvas_submit_display_list_opts){
-                                           .list = host_list}) == OPTICS_GFX_OK;
-                }
-                if (!ui) {
-                    /* Canvas-only host: the cleared pass plus whatever the host
-                     * recorded is the frame. */
-                    drew = true;
-                } else if (portico_window__ui_snapshot_create(ui, &snapshot) == OPTICS_GFX_OK) {
-                    drew = (portico_window__ui_snapshot_submit(ui, snapshot, canvas) ==
-                            OPTICS_GFX_OK) ||
-                           drew;
-                }
-                if (optics_gfx_canvas_end(canvas) != OPTICS_GFX_OK)
-                    drew = false;
-            }
-            optics_gfx_display_list_release(host_list);
-
-            if (!drew) {
-                portico_window__ui_snapshot_release(ui, snapshot);
-                goto fail;
-            }
-            portico_window__capture_job capture_job = {};
-            portico_window__capture_arm(surface, frame, &capture_job);
-            const int64_t pt_draw = trace_pace ? portico_window_now_ns() : 0;
-            if (optics_gfx_frame_submit(frame) != OPTICS_GFX_OK) {
-                portico_window__ui_snapshot_release(ui, snapshot);
-                goto fail;
-            }
-            /* Arm the grant before the commit it is meant to pace: the
-             * compositor only answers wl_surface.frame once the surface has
-             * been committed, and gfx commits inside optics_gfx_frame_present.
-             * By this point every abort path above is behind us, so a
-             * subscription can never be stranded without its commit. */
+            surface.width = frame_geometry.buffer_w;
+            surface.height = frame_geometry.buffer_h;
+            surface.scale = frame_scale;
+            portico_window_ticket ticket = {.surface = surface,
+                                            .configure = configure,
+                                            .width = frame_geometry.logical_w,
+                                            .height = frame_geometry.logical_h,
+                                            .clear_color = pl.ui_frame.clear_color,
+                                            .fractional_viewport = frame_geometry.viewport,
+                                            .crop_to_surface = crop_to_surface,
+                                            .forced = surface_forced};
+            /* A configure, the frame grant and the matching buffer travel together. */
+            if (configure.generation > pl.required_paint_generation)
+                pl.required_paint_generation = configure.generation;
+            const uint64_t previous = pl.pulse_token;
             if (d.request_pulse)
                 wp_arm_paint_pulse(&pl, &pulse_from_paint);
-            /* Buffer, its surface geometry, and the damage the WSI derives
-             * from the frame's ledger land in one commit. */
-            const int64_t pt_submit = trace_pace ? portico_window_now_ns() : 0;
-            wp_present_times times = {};
-            r = wp_present_frame(&pl, surface, frame, frame_geometry, configure,
-                                 trace_pace ? &times : nullptr);
-            if (trace_pace)
-                wp_trace_present(pl.pace_trace, pl.frame_cb_pending ? pl.pulse_token : 0, pt0,
-                                 pt_begin, pt_draw, pt_submit, r, host_record_ns, times);
-            if (r == OPTICS_GFX_OK)
-                portico_window__capture_write(surface, &capture_job);
-            if (r == OPTICS_GFX_ERROR_SURFACE_LOST) {
-                /* No commit reached the compositor, so the grant armed above
-                 * will never be answered: drop it or the loop would wait for
-                 * a pulse forever. */
-                wp_cancel_pulse(&pl);
-                const optics_gfx_result resized = optics_gfx_surface_resize(
-                    surface, frame_geometry.buffer_w, frame_geometry.buffer_h);
-                if (resized != OPTICS_GFX_OK) {
-                    portico_window__ui_snapshot_release(ui, snapshot);
-                    goto fail;
-                }
-                has_presented_clear = false;
-            } else if (r != OPTICS_GFX_OK) {
-                portico_window__ui_snapshot_release(ui, snapshot);
+            ticket.pulse_token = pl.frame_cb_pending ? pl.pulse_token : 0;
+            pl.abortable_feedback = ticket.pulse_token != previous ? ticket.pulse_token : 0;
+            if (pl.has_surface_mutex)
+                pthread_mutex_unlock(&pl.surface_mutex);
+            if (!output_publish(cfg, &ticket))
                 goto fail;
-            } else if (drew) {
-                if (ui && portico_window__ui_snapshot_activate(ui, snapshot) != OPTICS_GFX_OK) {
-                    portico_window__ui_snapshot_release(ui, snapshot);
+            if (pl.has_presenter_thread) {
+                sem_post(&pl.present_sem);
+            } else {
+                if (frame_only) {
+                    last_sim_ns = sim_ns;
+                    wp_drain_input(&pl, &in, dt, cfg->log_raw);
+                }
+                const portico_window_ticket *claimed = output_claim(cfg, &ticket);
+                const portico_window_result r = wp_draw(&pctx, claimed, &in, pl.pace_trace);
+                if (r == PORTICO_WINDOW_RETRY || r == PORTICO_WINDOW_OUTDATED) {
+                    wp_abort_paint(&pl, claimed->pulse_token);
+                    if (!pl.frame_cb_pending)
+                        pulse_from_paint = false;
+                    continue;
+                }
+                if (r != PORTICO_WINDOW_OK)
                     goto fail;
-                }
-                surface_needs_paint = false;
-                if (!cfg->no_clear) {
-                    last_presented_clear = clear;
-                    has_presented_clear = true;
-                } else {
-                    has_presented_clear = false;
-                }
             }
-            portico_window__ui_snapshot_release(ui, snapshot);
-
+            surface_needs_paint = false;
             if (++frame_no == 1) {
-                /* Re-read: begin may have recreated the swapchain. */
-                optics_gfx_surface_get_info(surface, &info);
-                fprintf(stderr, "first frame presented: %dx%d logical, %ux%u device (scale=%.2f)\n",
-                        pl.width, pl.height, info.width, info.height, pl.scale);
+                const portico_window_surface_geometry g = wp_current_geometry(&pl);
+                fprintf(stderr,
+                        "first frame dispatched: %dx%d logical, %ux%u device (scale=%.2f)\n",
+                        pl.width, pl.height, g.buffer_w, g.buffer_h, pl.scale);
             }
         } else {
             /* Render-less cycle (zero-render skip, static host, or quiescent
@@ -896,8 +671,13 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
             const bool want_pulse = d.request_pulse && !pl.frame_cb_pending;
             const bool can_ack = !d.paint_deferred && configure.generation > 0;
             if (want_pulse || can_ack) {
-                if (pl.has_surface_mutex)
-                    pthread_mutex_lock(&pl.surface_mutex);
+                if (!wp_try_surface(&pl)) {
+                    /* Revisit a pending configure on the unlock wake, even
+                     * if a quiet host has no more input or animation. */
+                    if (can_ack)
+                        pl.configure_needs_build = true;
+                    continue;
+                }
                 bool acked = false;
                 if (can_ack && configure.generation > pl.acked_generation) {
                     if (wp_ack_compatible_locked(&pl, configure)) {
@@ -945,29 +725,24 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
 
     /* --- Cleanup (shared by the success path and every `goto fail`) --- */
 fail:
+    /* A worker may wait for an accepted post before returning. Close
+     * admission and drain it before join. Keep the eventfd alive for any
+     * final internal wake, then detach the host after the worker exits. */
+    if (pl.wakeup_fd >= 0)
+        portico_window_platform_wakeup_close();
     if (!wp_presenter_stop(&pl))
         rc = 1;
 
-    /* Let the host release every resource created from window's borrowed
-     * device before that device, the ui context, or the canvas disappears.
-     * Keep the active platform published during the callback so thread-affine
-     * window helpers remain valid through the host's teardown. */
-    if (host_started && cfg->stop)
-        cfg->stop(device, cfg->user);
-    if (ui_started)
-        portico_window__ui_stop(cfg->ui);
-
+    if (attached) {
+        portico_window_emit_lifecycle(PORTICO_WINDOW_EVENT_PAUSED);
+        if (output_detach(cfg) != PORTICO_WINDOW_OK)
+            rc = 1;
+    }
+    output_shutdown(cfg);
     /* Unpublish the active platform before destroying its resources. */
     wp_cursor_cleanup(&pl);
     g_active_pl = nullptr;
 
-    /* GPU side first: let in-flight work finish before tearing down objects.
-     * gfx/ui calls are guarded so an early failure (before a resource
-     * existed) doesn't dereference NULL. */
-    if (device)
-        (void)optics_gfx_device_wait_idle(device);
-    if (ui_started)
-        portico_window__ui_destroy(cfg->ui);
     pl.ui = nullptr; /* after this, queued main-thread callbacks must not touch ui */
     if (pl.theme_watching)
         portico_window_theme__unwatch_backend();
@@ -978,38 +753,19 @@ fail:
         pl.a11y_running = false;
         pl.a11y_fd = -1;
     }
-    /* Wakeup seam teardown: unregister the kick FIRST so a detached
-     * subsystem thread (async paste, theme watcher) posting late fails
-     * cleanly instead of queueing a job nothing would drain; then drain
-     * whatever was legitimately queued (deliveries see pl.ui == NULL and
-     * no-op), and close the eventfd. */
     if (pl.wakeup_fd >= 0) {
-        portico_window_platform_wakeup_set_kick(nullptr, nullptr);
-        portico_window_platform_wakeup_drain();
-        portico_window_fd_close_record(pl.wakeup_fd, "fd_wakeup");
+        portico_window_fd_close_record(pl.wakeup_fd, WINDOW_FD_WAKEUP);
         pl.wakeup_fd = -1;
     }
     /* Key-repeat timer: disarmed by the loop exit already (no key events
      * arrive anymore); just close the fd. */
     if (pl.repeat_fd >= 0) {
-        portico_window_fd_close_record(pl.repeat_fd, "fd_repeat");
+        portico_window_fd_close_record(pl.repeat_fd, WINDOW_FD_REPEAT);
         pl.repeat_fd = -1;
     }
-    if (canvas)
-        optics_gfx_canvas_release(canvas);
-    if (surface)
-        optics_gfx_surface_release(surface);
-    if (device)
-        optics_gfx_device_release(device);
-
     wp_disconnect(&pl);
 
-    /* Process-scope drain point (ADR-0129). Every fd and protocol object
-     * this backend minted has been through the wrappers by now, so this
-     * report is where an fd or wl_* leak becomes a named row instead of a
-     * prose comment about "or it leaks". Emitted last: the device is already
-     * gone, and the process ledger is the only ledger that survives it. */
-    optics_gfx_observe_report_emit_process();
+    portico_window_process_report();
     wp_pace_trace_dump(trace_path, pl.pace_trace, present_trace, pl.presentation_clock_id);
     if (trace_fd >= 0)
         close(trace_fd);

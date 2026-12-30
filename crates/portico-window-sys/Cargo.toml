@@ -10,16 +10,8 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-[dependencies]
-# optics-gfx-sys is re-exported so the seam types window speaks (optics_gfx_canvas,
-# optics_gfx_device, optics_gfx_encoder, ...) have ONE Rust definition across the stack.
-optics-gfx-sys = { workspace = true }
-
 [build-dependencies]
-optics-build = { workspace = true }
+portico-build = { workspace = true }
 
 [features]
-# Force a static link of the Portico and Optics archives; the default links the shared
-# objects. OPTICS_STATIC /
-# OPTICS_DYNAMIC in the environment override it.
-static = ["optics-gfx-sys/static"]
+static = []

@@ -74,7 +74,7 @@ typedef struct cocoa_walk {
     uint32_t count;
 } cocoa_walk;
 
-static void cocoa_visit(const portico_window_semantics *sem, optics_gfx_rect b,
+static void cocoa_visit(const portico_window_semantics *sem, portico_window_rect b,
                         portico_window_node_id id, portico_window_node_id parent, void *user) {
     cocoa_walk *w = user;
     if (!sem || sem->role == PORTICO_WINDOW_ROLE_NONE || w->count >= COCOA_MAX_NODES)

@@ -19,9 +19,8 @@ iteration when callbacks add no functionality.
 
 ## Initialization and results
 
-Document required fields and defaults. Use the published initializer for
-tagged descriptors, including `OPTICS_GFX_CANVAS_DESC_INIT`. Use a compound
-literal when omitted fields accept zero initialization.
+Document required fields and defaults. Use a compound literal when omitted
+fields accept zero initialization.
 
 ```c
 portico_ui_response response = portico_ui_button(ui, &(portico_ui_button_opts){
@@ -30,8 +29,9 @@ portico_ui_response response = portico_ui_button(ui, &(portico_ui_button_opts){
 });
 ```
 
-Fallible operations return `optics_gfx_result` or a typed response. Specify
-when output parameters become valid and what remains owned on failure.
+Use the owning module's result type, such as `portico_audio_result`, for
+service failures. Keep Optics types out of native service contracts.
+Specify when output parameters become valid and what remains owned on failure.
 Queries may return values directly. Avoid bare integer error codes.
 
 ## Ownership and lifetime
@@ -46,9 +46,9 @@ Specify the lifetime of referenced data separately from the descriptor.
 | Retained | The recipient holds its own reference and releases it when finished. |
 | Transferred | State when responsibility passes to the recipient and how it releases the resource. |
 
-For example, [timestamp labels](https://github.com/ming2k/optics/blob/574a5c7b81741469616a08570c0f8fc5b3ff444b/libs/gfx/include/optics/gfx/core.h)
-must survive collection on slot reuse. Stack storage is safe only if it
-outlives the entire borrow. Manage persistent state through explicit
+For example, the [gamepad view](../../../libs/gamepad/include/portico/gamepad.h)
+borrows states from the manager until the next poll or close. Copy values
+that need to survive another poll. Manage persistent state through explicit
 objects, stores or handles. Follow the [UI allocation contract](architecture.md#steady-state-ui-allocation)
 within the frame loop.
 
