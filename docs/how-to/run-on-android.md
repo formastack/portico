@@ -31,9 +31,14 @@ Set `ANDROID_HOME` to your Android SDK.
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 python3 -B tools/android/build.py build-android
 adb devices
-adb install -r build-android/ui/portico.apk
+adb install -r --streaming build-android/ui/portico.apk
 adb shell am start -W -n org.portico.demo/org.portico.window.PorticoActivity
 ```
+
+Use `--streaming` to transfer the complete APK before launch. A matching
+`.idsig` file can otherwise cause adb to select incremental installation.
+Keep the signing files intact. Test incremental delivery separately if
+your deployment uses it.
 
 Both cross file generators try `NDK_HOME`, `ANDROID_NDK_HOME` and the SDK's
 side-by-side r29 installation in order, skipping incompatible toolchains.
@@ -58,7 +63,7 @@ or the app shell, use the same commands with the Canvas build.
 
 ```sh
 python3 -B tools/android/build.py build-android --canvas
-adb install -r build-android/canvas/portico.apk
+adb install -r --streaming build-android/canvas/portico.apk
 adb shell am start -W -n org.portico.demo/android.app.NativeActivity
 ```
 
@@ -72,7 +77,7 @@ path to the packager. Leave the layer out of distributable builds.
 ```sh
 python3 -B tools/android/build.py build-android \
     --validation-layer /path/to/arm64-v8a/libVkLayer_khronos_validation.so
-adb install -r build-android/ui/portico.apk
+adb install -r --streaming build-android/ui/portico.apk
 python3 -B tools/android/smoke.py --apk build-android/ui/portico.apk \
     --cycles 10 --require-validation --pixels --keyboard \
     --services --process-restart --soak-seconds 60 --report build-android/device.json

@@ -139,10 +139,11 @@ class Qualification(unittest.TestCase):
     @patch("qualify.shell")
     @patch("qualify.run")
     @patch("qualify.script", side_effect=subprocess.TimeoutExpired("smoke", 2))
-    def test_probe_timeout_stops_only_demo(self, _script, _run, shell):
+    def test_streams_complete_apk_and_stops_only_demo_on_timeout(self, _script, run, shell):
         args = argparse.Namespace(cycles=2, soak_seconds=5, frame_times=False)
         with self.assertRaises(subprocess.TimeoutExpired):
             qualify.exercise(Path("demo.apk"), "canvas", False, args)
+        run.assert_called_once_with(qualify.ADB, "install", "-r", "--streaming", Path("demo.apk"), timeout=120)
         shell.assert_called_once_with("am", "force-stop", PACKAGE)
 
     @patch.dict(os.environ, ANDROID_HOME="/unused")

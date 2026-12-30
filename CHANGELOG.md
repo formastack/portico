@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stream each Android qualification APK in full so a sibling `.idsig`
+  cannot silently switch the startup test to incremental installation.
 - Keep Android SDK linker flags relative to the consumer’s NDK sysroot
   when Meson prefers static libraries.
 - **Breaking version check.** Pass the exact header version to each
