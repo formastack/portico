@@ -96,8 +96,8 @@ Keep all headers and libraries from the same revision of their project.
 | Explicit native source override | `OPTICS_SOURCE_DIR` | `PORTICO_SOURCE_DIR` |
 
 For installed packages, add both pkg-config directories to
-`PKG_CONFIG_PATH`. The installed C packages still require the sibling Rust
-sources for Cargo path resolution. To disable Meson auto-build for both
+`PKG_CONFIG_PATH`. Cargo fetches the pinned Optics crates unless you enable
+the [local patches](../../README.md#local-graphics-development). To disable Meson auto-build for both
 projects, set `OPTICS_NO_AUTO_BUILD=1` and `PORTICO_NO_AUTO_BUILD=1`.
 Standalone native packages build under Cargo's output directory.
 For Cargo and Rust Analyzer to use the same builds,

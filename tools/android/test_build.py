@@ -74,6 +74,10 @@ class NativeSdk(unittest.TestCase):
         with patch("build.OPTICS", self.out), self.assertRaisesRegex(SystemExit, "sibling Optics"):
             check_rust.rust_toolchain(self.out, self.out / "optics-check-sdk")
 
+        with patch("build.OPTICS", self.out):
+            _, env = check_rust.rust_toolchain(self.out, self.out / "sdk", optics_source=self.out)
+            self.assertEqual(env["OPTICS_BUILD_DIR"], str(self.out / "sdk"))
+
     @patch("check_rust.rust_toolchain", return_value=(Path("/tools"), {}))
     @patch("check_rust.output", return_value="")
     @patch("check_rust.subprocess.check_output")

@@ -65,10 +65,27 @@ meson test -C build
 A matching installed Optics SDK also works. Omit `-Dpkg_config_path` when
 pkg-config already finds the SDK. Use `-Dui=false` to build the adapter
 without widgets. The [Rust graphics workspace](crates/Cargo.toml) uses
-the sibling Optics checkout. Run
+a pinned Optics Git revision. Build the native SDK at the same revision. Run
 `cargo test --manifest-path crates/Cargo.toml --workspace --locked` to test it.
 See [Rust integration](docs/how-to/use-portico-from-rust.md) and
 [Android](docs/how-to/run-on-android.md) for detailed setup.
+
+## Local graphics development
+
+From the primary checkout, create a linked worktree once. Build the shared
+libraries there using the Meson commands above, with the sibling Optics
+build in `../optics/build`.
+
+```sh
+git worktree add -b local ../portico-local main
+cd ../portico-local
+cp .cargo/local.toml .cargo/config.toml
+cargo metadata --manifest-path crates/Cargo.toml --format-version 1 > /dev/null
+```
+
+Run Cargo from that worktree. Keep the generated `crates/Cargo.lock`
+changes local. Commit dependency updates from the primary checkout.
+The root platform workspace remains independent of Optics.
 
 ## Migrate an existing client
 

@@ -13,9 +13,9 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 # The Rust and native dependencies must target the same Optics revision.
-optics-build = { path = "../../optics/crates/optics-build", version = "=0.0.137" }
-optics-gfx = { path = "../../optics/crates/optics-gfx", version = "=0.0.137" }
-optics-gfx-sys = { path = "../../optics/crates/optics-gfx-sys", version = "=0.0.137" }
+optics-build = { git = "https://github.com/ming2k/optics", rev = "0ede9c92d057a0febbeb144db760c295edf9daa8", version = "=0.0.137" }
+optics-gfx = { git = "https://github.com/ming2k/optics", rev = "0ede9c92d057a0febbeb144db760c295edf9daa8", version = "=0.0.137" }
+optics-gfx-sys = { git = "https://github.com/ming2k/optics", rev = "0ede9c92d057a0febbeb144db760c295edf9daa8", version = "=0.0.137" }
 
 portico-render-sys = { path = "portico-render-sys", version = "0.0.138" }
 portico-app-sys = { path = "portico-app-sys", version = "0.0.138" }

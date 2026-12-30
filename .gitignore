@@ -37,3 +37,6 @@ __pycache__/
 subprojects/*
 !subprojects/*.wrap
 !subprojects/packagefiles/
+
+# Linked worktree overrides
+/.cargo/config.toml

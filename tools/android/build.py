@@ -21,7 +21,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 TARGET = "aarch64-linux-android"
 
 
-def rust_toolchain(build, optics_build=None):
+def rust_toolchain(build, optics_build=None, *, optics_source=None):
     """Configure Cargo and bindgen against the selected native Android SDK."""
     compiler = build / "meson-info/intro-compilers.json"
     if not compiler.is_file():
@@ -35,8 +35,9 @@ def rust_toolchain(build, optics_build=None):
            and key not in ("CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH")}
     metadata = [str(build / "meson-uninstalled")]
     if optics_build is not None:
-        require(OPTICS == (ROOT.parent / "optics").resolve(),
-                "paired Rust builds require the same sibling Optics checkout as crates/Cargo.toml")
+        expected = optics_source or ROOT.parent / "optics"
+        require(OPTICS == expected.resolve(),
+                f"expected sibling Optics or the Cargo-selected checkout at {expected}")
         env["OPTICS_BUILD_DIR"] = str(optics_build)
         metadata.append(str(optics_build / "meson-uninstalled"))
     return tools, dict(env,
