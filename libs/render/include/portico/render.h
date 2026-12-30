@@ -31,8 +31,7 @@ extern "C" {
 
 PORTICO_RENDER_API void portico_render_version(int *major, int *minor, int *patch);
 PORTICO_RENDER_API uint32_t portico_render_version_number(void);
-/* Requires the same major and at least the requested (minor, patch).
- * Pre-1.0 ABI compatibility requires an exact version match. */
+/* Return true only for an exact match with the loaded library version. */
 PORTICO_RENDER_API bool portico_render_version_check(int major, int minor, int patch);
 PORTICO_RENDER_API const char *portico_render_version_string(void);
 typedef struct portico_render_start_info {

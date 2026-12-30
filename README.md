@@ -5,8 +5,8 @@
 Portico connects applications to the operating system. Use its C23
 libraries and Rust bindings for native windows, events, input, audio and
 controllers. Rust applications can also reuse directory discovery and
-Android startup, transient state and controller forwarding. The primary hosts are Wayland on Linux, Win32 on
-Windows and NativeActivity on Android.
+Android startup, transient state and controller forwarding. The primary
+hosts are Wayland on Linux, Win32 on Windows and NativeActivity on Android.
 
 ## Choose an entry point
 
@@ -50,9 +50,10 @@ With the Linux [prerequisites](docs/dev/guides/setup.md) installed, clone
 the two repositories into the same parent directory and build Optics first.
 
 ```sh
-git clone https://github.com/formastack/optics.git
 git clone https://github.com/formastack/portico.git
 cd portico
+git clone https://github.com/formastack/optics.git ../optics
+git -C ../optics switch --detach "$(python3 tools/optics_revision.py --locked)"
 meson setup ../optics/build ../optics
 meson compile -C ../optics/build
 meson setup build -Drender=enabled -Dpkg_config_path="$(realpath ../optics/build/meson-uninstalled)" \
@@ -65,8 +66,18 @@ meson test -C build
 A matching installed Optics SDK also works. Omit `-Dpkg_config_path` when
 pkg-config already finds the SDK. Use `-Dui=false` to build the adapter
 without widgets. The [Rust graphics workspace](crates/Cargo.toml) uses
-a pinned Optics Git revision. Build the native SDK at the same revision. Run
-`cargo test --manifest-path crates/Cargo.toml --workspace --locked` to test it.
+a pinned Optics Git revision. Use that same revision for the native SDK.
+Portico 0.0.138 targets Optics 0.1.0. Rebuild older consumers with the
+split SDK. For the checkouts above, test both workspaces from Portico.
+
+```sh
+export OPTICS_BUILD_DIR="$(realpath ../optics/build)"
+export PORTICO_BUILD_DIR="$PWD/build"
+export PKG_CONFIG_PATH="$OPTICS_BUILD_DIR/meson-uninstalled${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+cargo test --workspace --locked
+cargo test --manifest-path crates/Cargo.toml --workspace --locked
+```
+
 See [Rust integration](docs/how-to/use-portico-from-rust.md) and
 [Android](docs/how-to/run-on-android.md) for detailed setup.
 
@@ -82,11 +93,15 @@ cd ../portico-local
 cd crates
 mkdir -p .cargo
 cp ../.cargo/graphics-local.toml .cargo/config.toml
-cargo metadata --format-version 1 > /dev/null
+cargo tree -p portico-app --prefix none | grep '^optics-'
 ```
 
-Run graphics Cargo commands from `portico-local/crates/`. Keep the generated `crates/Cargo.lock`
-changes local. Commit dependency updates from the primary checkout.
+Check that every Optics entry resolves to the sibling checkout. Cargo can
+ignore a patch whose version fails the exact requirement. Run graphics
+Cargo commands from `portico-local/crates/`. Keep the generated `crates/Cargo.lock`
+changes local. Cargo reads the patch from the working directory hierarchy.
+A command from the root with `--manifest-path` misses this override.
+Commit dependency updates from the primary checkout.
 The root platform workspace remains independent of Optics.
 
 ## Migrate an existing client
@@ -98,6 +113,11 @@ Use `portico_window_opts` for native attach, frame and detach. Observe
 `portico_render_opts` and call `portico_render_run`. Window points and
 rectangles now belong to Portico. Use `portico_render_headless_*` for pixel
 readback. Existing UI applications can keep `portico_app_run`.
+
+Rust startup and recording callbacks expose
+[borrowed handles](docs/explanation/rust-bindings.md#callback-lifetimes).
+Helpers with explicit types should take `&mut portico_ui::UiContext<'_>`
+or `&mut portico_app::RecordCommands<'_>` during these callbacks.
 
 Rust Android clients can keep `portico_android::main!(run)` with
 `AppDirs`. Add `portico-app` directly for the optional UI shell. Use

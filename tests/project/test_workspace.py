@@ -1,14 +1,15 @@
 """Check Portico version lockstep and the separate Optics ABI pin."""
 
-import re
 import sys
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from optics_revision import optics_revision
 
 
-def check_pins(label: str, deps: dict, version: str, optics_pin: str) -> list[str]:
+def check_pins(label: str, deps: dict, version: str) -> list[str]:
     errors = []
     for key, spec in deps.items():
         if isinstance(spec, str):
@@ -17,20 +18,14 @@ def check_pins(label: str, deps: dict, version: str, optics_pin: str) -> list[st
             continue
         name = spec.get("package", key)
         pin = spec.get("version")
-        if name.startswith("optics-"):
-            if pin != optics_pin:
-                errors.append(f"{label}: {name} pins {pin!r}, expected {optics_pin}")
+        if name.startswith("optics-") and label != "crates/Cargo.toml":
+            errors.append(f"{label}: {name} must inherit the graphics workspace dependency")
         elif "path" in spec and pin and pin not in {version, "=" + version}:
             errors.append(f"{label}: {name} pins {pin}, expected {version}")
     return errors
 
 
 def check_workspace(version: str) -> list[str]:
-    project = (ROOT / "meson.build").read_text(encoding="utf-8")
-    match = re.search(r"^optics_pkg_version\s*=\s*'(=[0-9]+\.[0-9]+\.[0-9]+)'", project, re.M)
-    if not match:
-        return ["meson.build: expected an exact optics_pkg_version pin"]
-    optics_pin = match.group(1)
     errors = []
     members = {}
     for base in (ROOT, ROOT / "crates"):
@@ -40,7 +35,13 @@ def check_workspace(version: str) -> list[str]:
         actual = workspace["package"]["version"]
         if actual != version:
             errors.append(f"{label}: workspace version {actual} differs from Meson {version}")
-        errors += check_pins(label, workspace.get("dependencies", {}), version, optics_pin)
+        errors += check_pins(label, workspace.get("dependencies", {}), version)
+        if base == ROOT / "crates":
+            # Linked worktrees may patch the lockfile to use local paths.
+            try:
+                optics_revision(workspace["dependencies"])
+            except ValueError as error:
+                errors.append(str(error))
         excluded = {base / name for name in workspace.get("exclude", [])}
         for pattern in workspace["members"]:
             for directory in set(base.glob(pattern)) - excluded:
@@ -79,7 +80,7 @@ def check_workspace(version: str) -> list[str]:
         for table in [crate, *crate.get("target", {}).values()]:
             for section in ("dependencies", "dev-dependencies", "build-dependencies"):
                 deps = table.get(section, {})
-                errors += check_pins(label, deps, version, optics_pin)
+                errors += check_pins(label, deps, version)
     return errors
 
 

@@ -26,6 +26,7 @@ profile work from this repository alone. Keep native service dependencies
 in the root workspace. Each workspace has its own lockfile.
 
 The optional graphics packages use the public Optics SDK via pkg-config.
-The [Rust graphics workspace](../../crates/Cargo.toml) resolves its Optics
-crates from the matching checkout at `../optics`. See the
+The [Rust graphics workspace](../../crates/Cargo.toml) pins its Optics
+crates to a Git revision. CI builds the native SDK from the same revision.
+Local worktrees can override the crates with a Cargo patch. See the
 [dependency rules](standards/architecture.md) and [setup guide](guides/setup.md).

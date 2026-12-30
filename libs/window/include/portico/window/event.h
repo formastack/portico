@@ -6,7 +6,7 @@
  * wl_keyboard / text-input-v3, Win32 WM_*, Cocoa NSEvent — are reified
  * into one `portico_window_event` per native event, in arrival order. The host may
  * observe, drop, or rewrite each event at the single pre-fold seam
- * (`portico_window_event_fn` in window/app.h) before window folds the survivors into the
+ * (`portico_window_event_fn` below) before window folds the survivors into the
  * frame's `portico_window_input` (window/host.h).
  *
  * The pipeline is deliberately one-directional:
@@ -24,7 +24,7 @@
  *   - Intrinsically ordered. `sequence` is a monotonic counter window stamps
  *     at emit time; it never wraps within an app run.
  *
- * Lifetime: an `portico_window_event` and any string it points at are valid only for
+ * Lifetime: a `portico_window_event` and any string it points at are valid only for
  * the duration of one `on_event` callback. Hosts that need to retain data
  * must copy it. Pointers are nullptr / zero for event kinds without that
  * payload.
@@ -275,7 +275,9 @@ typedef enum portico_window_event_disposition : uint32_t {
  * The host may mutate `*ev` fields and return PASS to deliver the
  * rewritten event, or return DROP to discard it. For events flagged
  * PORTICO_WINDOW_EVENT_F_UNDROPPABLE the host is still called but window ignores a
- * DROP. `user` is the pointer passed in portico_window_opts.
+ * DROP. CLOSE, RESIZE, SCALE, FOCUS, RESUMED and PAUSED are observe-only.
+ * Edits to those events are ignored. `user` is the pointer passed in
+ * portico_window_opts.
  *
  * The callback must not re-enter portico_window_run. */
 typedef portico_window_event_disposition (*portico_window_event_fn)(portico_window_event *ev,

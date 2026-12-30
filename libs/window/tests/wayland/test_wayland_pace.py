@@ -106,8 +106,14 @@ class Capture(unittest.TestCase):
         self.bounded_capture("ignore", 128 + signal.SIGKILL)
 
     def test_external_sigterm_drains_final_sample(self):
+        self.interrupt_capture([], 0)
+
+    def test_external_sigterm_cannot_complete_a_timed_capture(self):
+        self.interrupt_capture(["--duration", "30"], 128 + signal.SIGTERM)
+
+    def interrupt_capture(self, options, expected):
         proc = subprocess.Popen(
-            [sys.executable, "-B", collector.__file__, self.output, "--", *writer("graceful")],
+            [sys.executable, "-B", collector.__file__, *options, self.output, "--", *writer("graceful")],
             stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
         try:
@@ -124,7 +130,7 @@ class Capture(unittest.TestCase):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.communicate(timeout=2)
             raise
-        self.assertEqual(proc.returncode, 0, err)
+        self.assertEqual(proc.returncode, expected, err)
         self.assertTrue(self.output.read_text().startswith(START))
         self.assertIn("ordinal=2", self.output.read_text())
 
@@ -146,13 +152,17 @@ def sample(index, stamp, flags=7, arrival=None, pulse=0, feedback=None):
     )
 
 
-def continuous():
+def continuous(*, unpaired=False):
     yield START
     for i in range(1, 36_002):
         now = (i - 1) * STALL_NS
+        if unpaired and i == 2:
+            yield (f"presenter time_ns={now // 2} pulse=0 present result=0 "
+                   "width=320 height=200 ordinal=2\n")
+        ordinal = i + int(unpaired and i >= 2)
         yield f"main time_ns={now} pulse={i} request feedback=3 ordinal={2*i-1}\n"
         yield (f"presenter time_ns={now} pulse={i} present result=0 width=320 height=200 "
-               f"wsi_ns=1 ordinal={i}\n")
+               f"wsi_ns=1 ordinal={ordinal}\n")
         yield sample(2 * i, now, pulse=i, feedback=3)
 
 
@@ -509,29 +519,33 @@ class Analyze(unittest.TestCase):
         for (w, h), (x, y) in zip(sizes, sizes[1:]):
             self.assertEqual((abs(w - x), abs(h - y)), (6, 4))
 
-    def test_drag_requires_real_submissions_but_allows_coalescing(self):
-        for matches in (0, 1, 2):
-            with self.subTest(matches=matches):
-                out = Path(self.enterContext(tempfile.TemporaryDirectory()))
-                args = SimpleNamespace(output=out, seconds=6, workload="drag")
-                summary = {"started_ns": 0, "verified_resizes": 4}
-                trace = [START]
-                for i in range(1, 6):
-                    if i <= matches:
-                        trace.append(f"main time_ns={i * SECOND - 1} pulse={i - 1} resize "
-                                     f"generation={i} width={i} height=10 ordinal={i}\n")
-                    trace.append(f"presenter time_ns={i * SECOND} pulse={i} present result=0 "
-                                 f"generation={i} width={i} height=10 ordinal={i}\n")
-                (out / "pace.log").write_text("".join(trace))
-                if matches < 2:
-                    with self.assertRaisesRegex(RuntimeError, "insufficient submitted resize"):
-                        wayland.analyze(args, summary)
-                else:
-                    wayland.analyze(args, summary)
-                    self.assertEqual(summary["resize_latency"]["matched"], matches)
-                    self.assertIsNone(summary["resize_pacing"])
-                    report = json.loads((out / "analysis.json").read_text())
-                    self.assertIn("workload_not_qualified", report["reasons"])
+    def test_interaction_requires_real_submissions_but_allows_coalescing(self):
+        for workload in ("interaction", "drag"):
+            for matches in (0, 1, 2):
+                with self.subTest(workload=workload, matches=matches):
+                    self.check_resize_workload(workload, matches)
+
+    def check_resize_workload(self, workload, matches):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        args = SimpleNamespace(output=out, seconds=6, workload=workload)
+        summary = {"started_ns": 0, "verified_resizes": 4}
+        trace = [START]
+        for i in range(1, 6):
+            if i <= matches:
+                trace.append(f"main time_ns={i * SECOND - 1} pulse={i - 1} resize "
+                             f"generation={i} width={i} height=10 ordinal={i}\n")
+            trace.append(f"presenter time_ns={i * SECOND} pulse={i} present result=0 "
+                         f"generation={i} width={i} height=10 ordinal={i}\n")
+        (out / "pace.log").write_text("".join(trace))
+        if matches < 2:
+            with self.assertRaisesRegex(RuntimeError, "insufficient submitted resize"):
+                wayland.analyze(args, summary)
+        else:
+            wayland.analyze(args, summary)
+            self.assertEqual(summary["resize_latency"]["matched"], matches)
+            self.assertIsNone(summary["resize_pacing"])
+            report = json.loads((out / "analysis.json").read_text())
+            self.assertEqual("workload_not_qualified" in report["reasons"], workload == "drag")
 
     def test_headless_soak_without_feedback(self):
         out = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -551,7 +565,45 @@ class Analyze(unittest.TestCase):
         self.assertEqual(summary["longest_submission_gap_s"], 14)  # Last submission to end.
         report = json.loads((out / "analysis.json").read_text())
         self.assertEqual(report["present_results"], {"0": 3})
+        self.assertIsNone(report["submissions_missing_feedback"])
         self.assertFalse(report["diagnostic_eligible"])
+
+    def test_watchdog_stall_cannot_pass_a_headless_soak(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        args = SimpleNamespace(output=out, seconds=6, workload="continuous")
+        summary = {"started_ns": 0}
+        (out / "pace.log").write_text(
+            START + "presenter time_ns=1000000000 pulse=1 present result=0 ordinal=1\n"
+            "main time_ns=3000000000 pulse=2 submission_stall limit_ms=2000 ordinal=1\n"
+            "presenter time_ns=5000000000 pulse=2 present result=0 ordinal=2\n")
+        with self.assertRaisesRegex(RuntimeError, "submission stall"):
+            wayland.analyze(args, summary)
+        self.assertEqual(summary["observed_submission_stalls"], 1)
+
+    def test_missing_feedback_between_displayed_frames(self):
+        # Unfinished requests at the capture boundaries cannot establish a
+        # gap. A compositor discard is a terminal report, too.
+        for terminal, missing in (("", 1), ("main time_ns=3 pulse=3 discarded feedback=3 ordinal=7\n", 0)):
+            trace = [START, *requests(1, 2, 3, 4, 5), sample(6, 2, pulse=2)]
+            if terminal:
+                trace.append(terminal)
+            trace.append(sample(len(trace), 4, pulse=4))
+            trace.extend(f"presenter time_ns={i} pulse={i} present width=5 height=4 "
+                         f"result=0 ordinal={i}\n" for i in range(1, 6))
+            report = analyze(trace, 20, "physical", "interaction")
+            self.assertEqual(report["unmatched_presented"], 0)
+            self.assertEqual(report["submissions_missing_feedback"], missing)
+            self.assertEqual("missing_submission_feedback" in report["reasons"], bool(missing))
+
+    def test_arrival_order_and_duration_are_independent_of_display_time(self):
+        trace = [START, *requests(1, 2, 3), sample(4, 0, arrival=0, pulse=1),
+                 sample(5, 900 * SECOND, arrival=1801 * SECOND, pulse=2),
+                 sample(6, 1800 * SECOND, arrival=1800 * SECOND, pulse=3)]
+        report = analyze(trace, 20, "physical", "interaction", {"visible_intervals_s": [[0, 1800]]})
+        self.assertIn("unreliable_feedback_arrivals", report["reasons"])
+        trace[5] = sample(5, 900 * SECOND, arrival=900 * SECOND, pulse=2)
+        trace[6] = sample(6, 1800 * SECOND, arrival=1800 * SECOND - 1, pulse=3)
+        self.assertIn("under_30_minutes", analyze(trace, 20)["reasons"])
 
     def test_thresholds_and_clock_domains(self):
         data = [START, sample(1, 1, arrival=0), sample(2, STALL_NS + 1, arrival=1),
@@ -629,6 +681,12 @@ class Analyze(unittest.TestCase):
         result = analyze(continuous(), 20, "headless", "continuous", meta)
         self.assertFalse(result["diagnostic_eligible"])
         self.assertIn("physical_output_unconfirmed", result["reasons"])
+
+    def test_unpaired_submission_blocks_otherwise_eligible_trace(self):
+        result = analyze(continuous(unpaired=True), 20, "physical", "continuous",
+                         {"visible_intervals_s": [[0, 1800]]})
+        self.assertFalse(result["diagnostic_eligible"])
+        self.assertEqual(result["reasons"], ["missing_submission_feedback"])
 
     def test_malformed_record_or_rate(self):
         for lines, hz in [(["junk"], 60), ([START, "bad\n"], 60), ([START], float("nan"))]:

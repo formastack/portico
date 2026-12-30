@@ -16,17 +16,26 @@ size_t portico_window_utf8_floor_boundary(const char *s, size_t len, size_t cap)
 }
 
 size_t portico_window_utf8_append(char *dst, size_t cap, const char *src, size_t n) {
+    if (!dst || !cap || !src || !n)
+        return 0;
     size_t used = strlen(dst);
     if (used >= cap - 1)
         return 0;
     size_t room = cap - 1 - used;
-    n = portico_window_utf8_floor_boundary(src, n, room);
+    /* An interception callback can shorten the string while keeping the
+     * old byte count. Only inspect what fits plus one boundary byte. */
+    size_t available = 0;
+    while (available < n && available <= room && src[available])
+        ++available;
+    n = portico_window_utf8_floor_boundary(src, available, room);
     memcpy(dst + used, src, n);
     dst[used + n] = '\0';
     return n;
 }
 
 void portico_window_utf8_copy(char *dst, size_t cap, const char *src) {
+    if (!dst || !cap)
+        return;
     dst[0] = '\0';
     if (src)
         portico_window_utf8_append(dst, cap, src, strlen(src));

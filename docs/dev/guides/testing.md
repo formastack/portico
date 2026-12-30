@@ -84,6 +84,10 @@ PipeWire and WirePlumber sessions with a virtual sink. Install WirePlumber
 and `timeout` before configuring the build. Check for `audio_pipewire` and
 `audio_sink_removal` in the integration suite. Meson omits these tests when
 the tools are missing. The Ubuntu 26.04 CI jobs require both tests.
+The fixture waits for the private sink to become the default output and
+checks both service exit codes. On a server disconnect, WirePlumber must
+observe the disconnect and exit. During sink removal both services must
+stay up. A service crash fails the run even when the client succeeds.
 
 ### Documentation checks
 
@@ -246,6 +250,7 @@ After compiling both native projects, run these from Portico.
 ```sh
 export OPTICS_BUILD_DIR="$(realpath ../optics/build)"
 export PORTICO_BUILD_DIR="$(realpath build)"
+export PKG_CONFIG_PATH="$OPTICS_BUILD_DIR/meson-uninstalled${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
@@ -258,8 +263,16 @@ cargo test --manifest-path crates/Cargo.toml --workspace --locked
 OPTICS_STATIC=1 cargo test --manifest-path crates/Cargo.toml --workspace --locked
 ```
 
+These commands assume the committed graphics lockfile. For a linked
+worktree follow the [local Cargo instructions](../../explanation/rust-bindings.md#verify-each-workspace).
 The final run needs static archives for both projects. For the SDK setup,
 see [the Rust guide](../../how-to/use-portico-from-rust.md).
+
+On Linux, run `python3 -B tools/ci/check-rust-consumer.py build ../optics/build`
+after the graphics workspace tests have populated Cargo's cache. It stages
+the two SDKs and runs an external headless application twice, checking
+pixel readback, the loaded shared libraries and static linkage. The client
+uses the pinned Git dependencies and a temporary lockfile.
 
 The normal Cargo run skips tests that need a live desktop or audio device.
 On x86-64 GNU/Linux, reproduce the isolated window and audio checks from

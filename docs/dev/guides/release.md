@@ -1,9 +1,31 @@
 # Portico release checks
 
-Record both source revisions. Use the [test procedure](testing.md), then
+Use the primary Portico checkout with the committed graphics lockfile.
+The [checkout action](../../../.github/actions/checkout-optics/action.yml)
+selects the native SDK from the same pins as Cargo. Verify the candidate pair before
+building and record both revisions.
+
+```sh
+set -eu
+revision=$(python3 tools/optics_revision.py --locked)
+test "$(git -C ../optics rev-parse HEAD)" = "$revision"
+test -z "$(git status --porcelain)"
+test -z "$(git -C ../optics status --porcelain)"
+git rev-parse HEAD
+echo "$revision"
+```
+
+When updating Optics, make the intended commit available to downstream
+builders first. Squashing or rebasing changes its identity. Change the
+Git revisions and exact versions in
+`crates/Cargo.toml`, the native pin in `meson.build` and the graphics
+lockfile together. Update the root lockfile only for platform changes.
+Use the [test procedure](testing.md), then
 stage both SDKs in a matching prefix with
 `bash tools/ci/check-installed-prefix.sh build ../optics/build`.
-Test a clean application using only the installed headers and libraries.
+On Linux, run the [external Rust application check](testing.md#rust-workspace)
+with the same builds and the committed lockfile. It verifies the installed
+SDKs independently of local Cargo patches.
 Include user-visible changes in the [changelog](../../../CHANGELOG.md).
 
 ## Manual Pre-Release Smoke Run
@@ -58,6 +80,15 @@ run URL and downloaded reports with the release evidence. Each artifact
 includes the workload, revision, client logs and pacing data. A failed
 build may produce only a summary. Headless timings describe software
 rendering in the default job. They cannot qualify a physical display.
+
+The headless check measures successful client submissions, so it can
+run without compositor presentation feedback. An explicit two-second
+submission stall fails the run even if the client recovers. Review callback
+timeouts separately. Both interaction and drag require confirmed Sway
+resizes and matching client submissions. Each count must reach at least
+two or one per three requested seconds, whichever is greater. A timed
+capture interrupted before its deadline fails even if the client exits
+cleanly.
 
 For local comparisons, run the same workload on a private headless output.
 The default selects Lavapipe and Pixman regardless of inherited driver or
@@ -115,3 +146,27 @@ Use `PORTICO_TRACE_PACE=1` for a bounded [pacing capture](local-dev.md#capturing
 when investigating a missed threshold. Keep baseline results from a run with
 diagnostics off, and use a reference client on the same compositor and output
 to reproduce compositor-owned timing failures.
+
+For a single instrumented run, allow extra startup time and capture at
+least 30 minutes of feedback on both the presentation and client clocks.
+Record observations of the visible window independently in a JSON file.
+Use `visible_intervals_s` and `hidden_intervals_s` arrays of start and end
+pairs in absolute client monotonic seconds. With `trace`, `hz`, `workload`
+and `visibility` set for that run, check the evidence with
+
+```sh
+python3 -B tools/probes/analyze_wayland_pace.py "$trace" --hz "$hz" \
+  --output physical --workload "$workload" --metadata "$visibility" \
+  --require-eligible
+```
+
+Use `continuous` or `interaction` as appropriate. The output type is your
+declaration. Check the display and workload independently. The analyzer
+reports `unmatched_presented` for displayed buffers it cannot associate
+with successful submissions. In the other direction,
+`submissions_missing_feedback` counts submissions without an unambiguous
+`presented` or `discarded` event between the first and last matched
+frames. This excludes unfinished work at the capture boundaries. A null
+count means the trace lacks two matched frames. Either unresolved
+direction blocks diagnostic eligibility. The analyzer leaves
+`release_gate` at `not_evaluated` even for an eligible run.

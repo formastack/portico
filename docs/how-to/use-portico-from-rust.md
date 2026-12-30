@@ -29,7 +29,8 @@ projects/
 Install Rust 1.85 or newer, libclang for bindgen, pkg-config and the
 [native build dependencies](../tutorials/01-getting-started.md). Set
 `LIBCLANG_PATH` to libclang's directory if the build script cannot find it.
-Use the Optics version pinned in [crates/Cargo.toml](../../crates/Cargo.toml).
+Use the Optics revision pinned in [crates/Cargo.toml](../../crates/Cargo.toml).
+Run `python3 tools/optics_revision.py` from Portico to identify it.
 
 ## 2. Build the native libraries
 
@@ -41,7 +42,7 @@ meson setup optics/build optics
 meson compile -C optics/build
 export OPTICS_BUILD_DIR="$PWD/optics/build"
 export PKG_CONFIG_PATH="$OPTICS_BUILD_DIR/meson-uninstalled${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-meson setup portico/build portico
+meson setup portico/build portico -Drender=enabled
 meson compile -C portico/build
 export PORTICO_BUILD_DIR="$PWD/portico/build"
 ```
@@ -96,8 +97,13 @@ Keep all headers and libraries from the same revision of their project.
 | Explicit native source override | `OPTICS_SOURCE_DIR` | `PORTICO_SOURCE_DIR` |
 
 For installed packages, add both pkg-config directories to
-`PKG_CONFIG_PATH`. Cargo fetches the pinned Optics crates unless you enable
-the [local patches](../../README.md#local-graphics-development). To disable Meson auto-build for both
+`PKG_CONFIG_PATH`. Cargo fetches the pinned Optics crates by default.
+Cargo reads patches from the application workspace or its configuration,
+so a patch in a Portico dependency checkout does not affect `hello/`.
+For local co-development, copy the [patch table](../../.cargo/graphics-local.toml)
+to `hello/.cargo/config.toml` and adjust its paths for the application.
+Use one source identity for any direct Optics dependencies as well.
+To disable Meson auto-build for both
 projects, set `OPTICS_NO_AUTO_BUILD=1` and `PORTICO_NO_AUTO_BUILD=1`.
 Standalone native packages build under Cargo's output directory.
 For Cargo and Rust Analyzer to use the same builds,
@@ -112,10 +118,11 @@ library paths to your binary by adding this section to `hello/Cargo.toml`.
 
 ```toml
 [build-dependencies]
-optics-build = { path = "../optics/crates/optics-build" }
+optics-build = { git = "https://github.com/formastack/optics", rev = "FULL_COMMIT_ID" }
 ```
 
-Create `hello/build.rs`.
+Replace `FULL_COMMIT_ID` with the exact revision from step 1. Create
+`hello/build.rs`.
 
 ```rust
 fn main() {
@@ -134,6 +141,8 @@ check that the number increments.
 
 For a display-free smoke test, run
 `cargo test --manifest-path crates/Cargo.toml --locked -p portico-app --test headless_e2e headless_app_e2e_cpu`
-from `portico/`. For a mobile entry point, see the
+from the primary `portico/` checkout. With a local patch, run in
+`portico-local/crates/` and omit `--manifest-path crates/Cargo.toml`.
+For a mobile entry point, see the
 [Android guide](run-on-android.md) and the
 [Rust NativeActivity example](../../crates/portico-app/examples/portico_mobile.rs).

@@ -168,9 +168,9 @@ def capture(output, command, duration=None, grace=_SHUTDOWN_GRACE_SECONDS):
     if not seen_header:
         print("The application did not send a Portico pacing header.", file=sys.stderr)
         return status or 1
-    if duration is not None and not duration_triggered and stop_signal is None:
+    if duration is not None and not duration_triggered:
         print("The application exited before the requested duration.", file=sys.stderr)
-        return status or 1
+        return status or (128 + stop_signal if stop_signal else 1)
     if (
         duration_triggered
         and stop_signal is None

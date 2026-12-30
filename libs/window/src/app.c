@@ -69,10 +69,9 @@ PORTICO_WINDOW_API void portico_window_request_animation_frame(void) {
 }
 
 PORTICO_WINDOW_API void portico_window_schedule_wake_ms(uint32_t delay_ms) {
-    if (portico_window_headless__active()) {
-        portico_window_headless__schedule_wake_ms(delay_ms);
+    /* Headless sessions advance only when the caller steps them. */
+    if (portico_window_headless__active())
         return;
-    }
 #if defined(PORTICO_WINDOW_BACKEND_WAYLAND)
     portico_window_schedule_wake_ms_wayland(delay_ms);
 #elif defined(PORTICO_WINDOW_BACKEND_WIN32)

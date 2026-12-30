@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Breaking version check.** Pass the exact header version to each
+  `*_version_check`. Use `*_version_number` for version ordering.
+- Target the independent Optics 0.1.0 SDK for graphics. Platform-only
+  packages still have no Optics dependency.
+- Keep Wayland clipboard and drag transfers within the window lifetime.
+  Reject incomplete reads and cancel pending transfers during teardown.
+  Headless paste delivery now occurs between frames.
+- Preserve lifecycle events across callbacks and discard incomplete UTF-8
+  sequences at input buffer boundaries. Report recording failures during
+  replay and reject stale pixel reads after a failed headless step.
+- Scope Rust startup and recording handles to the host callback. Helpers
+  with explicit types should accept `&mut UiContext<'_>` or
+  `&mut RecordCommands<'_>`. See the [migration guide](README.md#migrate-an-existing-client).
+- Build the native SDK in public CI from the Optics commit pinned in the
+  graphics workspace. Android example builds respect local Cargo patches
+  and select static linkage even with desktop dynamic defaults.
+- Check installed libraries with a downstream Rust client. Reject
+  incomplete Wayland timing evidence and surface virtual audio service
+  failures even after a successful client run.
+
 - Deliver Android input on the next raw frame, refresh native dimensions
   on resize and end active gestures before pause and close. Cancel held
   controller input when Android stops delivering events.

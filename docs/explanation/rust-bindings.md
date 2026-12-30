@@ -28,10 +28,20 @@ state and controller input.
 `Handler::event`, `AppBuilder::on_event` and `HeadlessAppBuilder::on_event`
 borrow a read-only `portico_window::Event`. Use the
 [event accessors](../../crates/portico-window/src/event.rs) and return
-`false` to consume a droppable event. The C ABI permits raw payload
-rewrites under its lifetime and union rules. If a native control operation
+`false` to consume a droppable event. The C ABI permits edits to ordinary input payloads.
+Changes to lifecycle events are ignored. If a native control operation
 synchronously dispatches another event during a Rust callback, the nested
 event passes through without borrowing the active callback again.
+
+### Callback lifetimes
+
+The application owns the UI and the recording encoder. A helper called
+from `StartHost::ui()` can take `&mut portico_ui::UiContext<'_>`. Keep
+`portico_ui::Ui` for a context you create and own. A drawing helper called
+with `RecordHost::encoder()` takes `&mut portico_app::RecordCommands<'_>`.
+The host finishes recording when the callback returns. For an API that
+requires an owned `gfx::Encoder`, record a child display list separately
+and pass it to `draw_display_list`.
 
 ### Crate & Subsystem Mapping
 
@@ -77,8 +87,14 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-The graphics workspace requires a sibling Optics checkout. For static
-linking it needs native archives from both projects.
+Cargo resolves Optics from the Git revision in the graphics manifest.
+Use that revision for the native libraries too. Static linking requires
+both sets of archives. For [local patches](../../README.md#local-graphics-development),
+run inside `crates/` and omit `--manifest-path crates/Cargo.toml`.
+The patch selects the sources and build directories. With both library
+variants available, use `--features static` to exercise the archives.
+Remove forced `OPTICS_DYNAMIC` and `PORTICO_DYNAMIC` settings from older
+copies of the template before switching modes.
 
 ```sh
 cargo test --manifest-path crates/Cargo.toml --workspace --locked

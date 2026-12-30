@@ -32,6 +32,11 @@ int main(void) {
     /* --- append --- */
     char buf[8];
 
+    buf[0] = '\0';
+    OT_EXPECT(portico_window_utf8_append(buf, 0, "x", 1) == 0);
+    OT_EXPECT(portico_window_utf8_append(buf, sizeof buf, "x", SIZE_MAX) == 1);
+    OT_EXPECT_STR_EQ(buf, "x");
+
     /* appends within capacity */
     buf[0] = '\0';
     OT_EXPECT(portico_window_utf8_append(buf, sizeof buf, "abc", 3) == 3);

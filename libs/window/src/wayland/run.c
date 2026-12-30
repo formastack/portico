@@ -754,6 +754,7 @@ fail:
         pl.a11y_fd = -1;
     }
     if (pl.wakeup_fd >= 0) {
+        wp_transfer_stop(&pl);
         portico_window_fd_close_record(pl.wakeup_fd, WINDOW_FD_WAKEUP);
         pl.wakeup_fd = -1;
     }

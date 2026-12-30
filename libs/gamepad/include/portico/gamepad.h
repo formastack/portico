@@ -30,6 +30,7 @@ extern "C" {
 #endif
 PORTICO_GAMEPAD_API void portico_gamepad_version(int *major, int *minor, int *patch);
 PORTICO_GAMEPAD_API uint32_t portico_gamepad_version_number(void);
+/* Return true only for an exact match with the loaded library version. */
 PORTICO_GAMEPAD_API bool portico_gamepad_version_check(int major, int minor, int patch);
 PORTICO_GAMEPAD_API const char *portico_gamepad_version_string(void);
 

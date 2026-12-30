@@ -63,8 +63,7 @@ extern "C" {
 
 PORTICO_UI_API void portico_ui_version(int *major, int *minor, int *patch);
 PORTICO_UI_API uint32_t portico_ui_version_number(void);
-/* Requires the same major and at least the requested (minor, patch).
- * Pre-1.0 ABI compatibility requires an exact version match. */
+/* Return true only for an exact match with the loaded library version. */
 PORTICO_UI_API bool portico_ui_version_check(int major, int minor, int patch);
 PORTICO_UI_API const char *portico_ui_version_string(void);
 

@@ -38,6 +38,14 @@ test('wayland_pace_analyzer', py,
   suite : 'tooling',
 )
 
+transfer = executable('test_wayland_transfer', 'test_wayland_transfer.c',
+  wl_src / 'transfer.c', '../../src/time.c', '../../src/fd_observe.c', portico_window_proto_src,
+  include_directories : window_test_inc + [include_directories('../..')],
+  c_args : ['-DPORTICO_WINDOW_BACKEND_WAYLAND=1'],
+  dependencies : [optics_test_dep, wl_client_dep, xkb_dep, threads_dep],
+)
+test('wayland_transfer', transfer, suite : 'integration', timeout : 10)
+
 wl_server = dependency('wayland-server', required : false)
 if wl_server.found()
   # Exercise each protocol over a private Wayland server.

@@ -92,7 +92,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_window_version` |  |
 | `portico_window_version_number` |  |
-| `portico_window_version_check` | Requires the same major and at least the requested (minor, patch). |
+| `portico_window_version_check` | Return true only for an exact match with the loaded library version. |
 | `portico_window_version_string` |  |
 | `portico_window_now_ns` | Monotonic time in nanoseconds: the clock every pacing deadline and wake timer in this library uses (CLOCK_MONOTONIC on POSIX, QueryPerformanceCounter on Windows). |
 | `portico_window_request_animation_frame` | Request one more frame at the backend's active animation cadence. |
@@ -144,7 +144,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_audio_version` |  |
 | `portico_audio_version_number` |  |
-| `portico_audio_version_check` |  |
+| `portico_audio_version_check` | Return true only for an exact match with the loaded library version. |
 | `portico_audio_version_string` |  |
 | `portico_audio_output_open` | Open the default output and start consuming PCM. |
 | `portico_audio_output_write` | Copy complete frames into the queue until full or the input is exhausted. |
@@ -160,7 +160,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_gamepad_version` |  |
 | `portico_gamepad_version_number` |  |
-| `portico_gamepad_version_check` |  |
+| `portico_gamepad_version_check` | Return true only for an exact match with the loaded library version. |
 | `portico_gamepad_version_string` |  |
 | `portico_gamepad_open` | Open a manager, or return nullptr on allocation or initialization failure. |
 | `portico_gamepad_poll` | Obtain all current connections, up to PORTICO_GAMEPAD_CAPACITY. |
@@ -176,7 +176,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_render_version` |  |
 | `portico_render_version_number` |  |
-| `portico_render_version_check` | Requires the same major and at least the requested (minor, patch). |
+| `portico_render_version_check` | Return true only for an exact match with the loaded library version. |
 | `portico_render_version_string` |  |
 | `portico_render_run` |  |
 
@@ -205,7 +205,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_ui_version` |  |
 | `portico_ui_version_number` |  |
-| `portico_ui_version_check` | Requires the same major and at least the requested (minor, patch). |
+| `portico_ui_version_check` | Return true only for an exact match with the loaded library version. |
 | `portico_ui_version_string` |  |
 | `portico_ui_insets_all` |  |
 | `portico_ui_insets_xy` |  |
@@ -444,7 +444,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_app_version` |  |
 | `portico_app_version_number` |  |
-| `portico_app_version_check` |  |
+| `portico_app_version_check` | Return true only for an exact match with the loaded library version. |
 | `portico_app_version_string` |  |
 | `portico_app_run` | Run the application until its window closes. |
 | `portico_app_quit` | Request the active application window to close cleanly. |

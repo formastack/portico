@@ -67,7 +67,7 @@ pub fn version_number() -> u32 {
     unsafe { sys::portico_app_version_number() }
 }
 
-/// Returns `true` when the linked `libportico_app` is at least `major.minor.patch`.
+/// Return true only when the linked library matches all three version components.
 #[must_use]
 pub fn version_check(major: u32, minor: u32, patch: u32) -> bool {
     // SAFETY: pure query; the C signature takes int32s.
@@ -78,44 +78,8 @@ mod callbacks;
 pub mod headless;
 pub use headless::{HeadlessApp, HeadlessAppBuilder, HeadlessConfig, HeadlessError};
 
-/// Borrowed handles passed to [`Application::run_with_record`] for decoupled host canvas recording (ADR-0127).
-///
-/// The lifetime `'a` binds this handle to the `on_record` invocation so the
-/// borrowed encoder cannot escape the callback or be finished directly.
-pub struct RecordHost<'a> {
-    encoder: optics_gfx::Encoder,
-    scale: f32,
-    _scope: std::marker::PhantomData<&'a mut ()>,
-}
-
-impl RecordHost<'_> {
-    pub(crate) unsafe fn from_raw(encoder: *mut sys::optics_gfx_encoder, scale: f32) -> Self {
-        // SAFETY: the render adapter lends a live encoder for this callback.
-        Self {
-            encoder: unsafe { optics_gfx::Encoder::borrow_raw(encoder) },
-            scale,
-            _scope: std::marker::PhantomData,
-        }
-    }
-
-    /// Borrowed encoder command recorder for this frame.
-    ///
-    /// The returned `&mut Encoder` cannot escape the callback or be finished:
-    /// ```compile_fail
-    /// use portico_app::{Application, Config};
-    /// let _ = Application::builder(Config::new("Demo").unwrap())
-    ///     .on_record(|mut host| { let _ = host.encoder().finish(); })
-    ///     .run(|_, _| {});
-    /// ```
-    pub fn encoder(&mut self) -> &mut optics_gfx::Encoder {
-        &mut self.encoder
-    }
-
-    /// Current display scale factor.
-    pub fn scale(&self) -> f32 {
-        self.scale
-    }
-}
+mod recording;
+pub use recording::{RecordCommands, RecordHost};
 
 /// Scoped UI context and optional graphics device for application startup.
 /// Create device-dependent resources such as text shapers and image uploads
@@ -123,12 +87,11 @@ impl RecordHost<'_> {
 /// after the previous device's stop hook. The lifetime `'a` keeps borrowed
 /// handles within the callback.
 pub struct StartHost<'a> {
-    ui: Ui,
+    ui: ui::UiContext<'a>,
     device: Option<optics_gfx::Device>,
-    _scope: std::marker::PhantomData<&'a mut ()>,
 }
 
-impl StartHost<'_> {
+impl<'a> StartHost<'a> {
     pub(crate) unsafe fn from_raw(
         ui: *mut sys::portico_ui,
         device: *mut sys::optics_gfx_device,
@@ -141,13 +104,19 @@ impl StartHost<'_> {
             } else {
                 Some(unsafe { optics_gfx::Device::borrow_raw(device) })
             },
-            _scope: std::marker::PhantomData,
         }
     }
 
-    /// Exclusive mutable borrow of the live [`Ui`] context for the duration of
-    /// this lifecycle callback.
-    pub fn ui(&mut self) -> &mut Ui {
+    /// Borrow the live UI context during startup or shutdown.
+    /// An owned [`Ui`] cannot be swapped in to take the host's context.
+    ///
+    /// ```compile_fail
+    /// use portico_app::{StartHost, Ui};
+    /// fn take(mut host: StartHost<'_>) -> Ui {
+    ///     std::mem::replace(host.ui(), Ui::headless().unwrap())
+    /// }
+    /// ```
+    pub fn ui(&mut self) -> &mut ui::UiContext<'a> {
         &mut self.ui
     }
 
@@ -567,8 +536,8 @@ impl Application {
 
     /// Run an application with a host canvas recorder (ADR-0127).
     ///
-    /// The `record` closure records vector drawing into a CPU-bound
-    /// [`optics_gfx::Encoder`]. The resulting immutable display list is submitted
+    /// The `record` closure records vector drawing into the borrowed
+    /// [`RecordCommands`]. The resulting immutable display list is submitted
     /// by the same presentation pipeline as ui chrome, on every backend.
     pub fn run_with_record<B, R>(
         config: Config,

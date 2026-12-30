@@ -60,6 +60,15 @@ static void test_input_snapshot(void) {
     OT_EXPECT(!portico_ui_input_key_down(&ui->input, PORTICO_UI_KEY_F12 + 1));
     portico_ui_test_end(ui);
 
+    memset(in.text_utf8, 'a', sizeof in.text_utf8);
+    memset(in.preedit_utf8, 'b', sizeof in.preedit_utf8);
+    memcpy(in.preedit_utf8 + sizeof in.preedit_utf8 - 3, "拼", 3);
+    portico_ui_begin(ui, &in);
+    OT_EXPECT(ui->input.text_utf8[sizeof in.text_utf8 - 1] == '\0');
+    OT_EXPECT(ui->input.preedit_utf8[sizeof in.preedit_utf8 - 3] == '\0');
+    OT_EXPECT(in.text_utf8[sizeof in.text_utf8 - 1] == 'a');
+    portico_ui_test_end(ui);
+
     portico_ui_begin(ui, nullptr);
     OT_EXPECT(ui->input.key_count == 0);
     OT_EXPECT(!portico_ui_input_key_down(&ui->input, 'a'));

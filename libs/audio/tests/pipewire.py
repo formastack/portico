@@ -1,4 +1,10 @@
-"""Exercise playback and disconnects using a private, hardware-free session."""
+"""Run under dbus-run-session with a private PipeWire server and a null sink.
+
+After playback drains, stop the server or remove just the sink (--unplug).
+For --run, keep both services alive throughout the supplied command. All
+three modes require a clean exit from each service, including WirePlumber
+when it loses its connection to the server.
+"""
 
 import json
 import os
@@ -24,13 +30,21 @@ context.objects = [
 ]
 """
 
+# The virtual sink needs default selection, node setup and stream linking.
+# Desktop device policy, media player control and saved state add shutdown
+# callbacks that can race with the intentional server disconnect.
 PROFILE = """
 wireplumber.profiles = {
     portico = {
         inherits = [ base ]
         metadata.sm-settings = required
-        metadata.sm-objects = required
-        policy.standard = required
+        policy.default-nodes = required
+        policy.node = required
+        policy.linking.standard = required
+        support.standard-event-source = required
+        hooks.linking.pause-playback = disabled
+        hooks.stream.state = disabled
+        hooks.default-nodes.state = disabled
         hardware.audio = disabled
         hardware.bluetooth = disabled
         hardware.video-capture = disabled
@@ -47,6 +61,15 @@ def service(*args):
             yield process
         finally:
             process.terminate()
+            status = process.wait()
+            if status:
+                raise subprocess.CalledProcessError(status, args)
+
+
+def require_running(*services):
+    for process in services:
+        if process.poll() is not None:
+            raise RuntimeError(f"service exited early ({process.returncode}): {process.args}")
 
 
 def remove_sink():
@@ -73,33 +96,43 @@ def main(root: Path, args: list[str]):
 
     with service("pipewire") as server:
         for _ in range(100):
+            require_running(server)
             if (root / "pipewire-0").is_socket():
                 break
             time.sleep(0.02)
         else:
             raise RuntimeError("PipeWire did not create a local socket")
-        with service("wireplumber", "-p", "portico"):
+        with service("wireplumber", "-p", "portico") as manager:
             for _ in range(50):
-                status = subprocess.check_output(["wpctl", "status"], timeout=2)
-                if b"Portico test sink" in status:
+                require_running(server, manager)
+                # Node enumeration alone succeeds before WirePlumber starts.
+                info = subprocess.run(
+                    ["wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"], timeout=2, capture_output=True
+                )
+                if info.returncode == 0 and b'node.name = "portico-sink"' in info.stdout:
                     break
                 time.sleep(0.04)
             else:
                 raise RuntimeError("private PipeWire sink unavailable")
             if args[0] == "--run":
-                return subprocess.run(args[1:], timeout=10).returncode
+                status = subprocess.run(args[1:], timeout=10).returncode
+                require_running(server, manager)
+                return status
             unplug = "--unplug" in args[1:]
             with subprocess.Popen([args[0]], stdout=subprocess.PIPE) as client:
                 try:
                     if not select.select([client.stdout], [], [], 8)[0] or client.stdout.readline() != b"drained\n":
                         raise RuntimeError("client failed to drain both streams")
+                    require_running(server, manager)
                     if unplug:
                         remove_sink()
                     else:
                         server.terminate()
+                        # Let the policy manager observe the disconnect and exit.
+                        manager.wait(timeout=3)
                     status = client.wait(timeout=5)
-                    if unplug and server.poll() is not None:
-                        raise RuntimeError("private server stopped during sink removal")
+                    if unplug:
+                        require_running(server, manager)
                     return status
                 finally:
                     client.kill()

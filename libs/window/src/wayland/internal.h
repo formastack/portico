@@ -167,6 +167,8 @@ typedef struct wp_platform {
     uint32_t seat_name; /* registry global name (for global_remove) */
     struct zxdg_decoration_manager_v1 *deco_mgr;
 
+    struct wp_transfer *transfers; /* join before closing wakeup_fd */
+    int transfer_cancel_fd;        /* shared while transfers is nonempty */
     struct wl_data_device_manager *data_device_mgr;
     struct wl_data_device *data_device;
     struct wl_data_offer *selection_offer; /* current clipboard offer */
@@ -437,6 +439,15 @@ void wp_cursor_reset(wp_cursor_target *target);
 void wp_cursor_rescale(wp_platform *pl);
 void wp_cursor_drop_shm(wp_platform *pl);
 void wp_cursor_cleanup(wp_platform *pl);
+
+/* ---- wayland/transfer.c ------------------------------------------- */
+
+/* Reads take ownership of the fd on success. Writes always consume the
+ * fd and snapshot the bytes before returning to the event loop. */
+[[nodiscard]] bool wp_transfer_read(wp_platform *pl, int fd, bool drop, bool strip_crlf);
+void wp_transfer_write(wp_platform *pl, int fd, window_resource kind, const char *text, size_t len);
+void wp_transfer_drain(wp_platform *pl);
+void wp_transfer_stop(wp_platform *pl);
 
 /* ---- wayland/data.c ----------------------------------------------- */
 

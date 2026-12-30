@@ -53,8 +53,9 @@ typedef enum portico_window_dnd_action : uint32_t {
 /* Callbacks invoked for outgoing drag sources. */
 typedef struct portico_window_dnd_source_callbacks {
     /* Called when a target requests payload data for a negotiated MIME type.
-     * The implementation writes data to `write_fd` and closes it or leaves it
-     * for window to manage. */
+     * On Wayland the callback takes ownership of `write_fd`. Close it after
+     * writing, including on failure. Copy the borrowed MIME string before
+     * returning if the transfer continues on another thread. */
     void (*provide_data)(const char *mime, int write_fd, void *user);
 
     /* Called when the drop completes successfully with the negotiated action. */

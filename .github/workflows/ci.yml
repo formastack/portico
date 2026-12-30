@@ -89,12 +89,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
 
       - name: Prepare the native toolchain and Slang
         run: |
@@ -284,12 +279,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
       - name: Prepare the native toolchain
         run: |
           bash tools/ci/setup-linux.sh clang-19
@@ -301,6 +291,9 @@ jobs:
           meson compile -C ../optics/build
           meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Ddefault_library=static -Dui=false -Dtests=true
           meson compile -C build
+
+      - name: Verify installed static SDK without text
+        run: bash tools/ci/check-installed-prefix.sh build ../optics/build
 
       - name: Test the reduced stack on Lavapipe
         env:
@@ -327,12 +320,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -394,12 +382,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
       - name: Prepare the native toolchain
         run: bash tools/ci/setup-linux.sh clang-19
 
@@ -434,6 +417,9 @@ jobs:
           cargo test --manifest-path crates/Cargo.toml --workspace --locked
           OPTICS_STATIC=1 cargo test --manifest-path crates/Cargo.toml --workspace --locked
 
+      - name: Test an external Rust application with both installed SDKs
+        run: python3 -B tools/ci/check-rust-consumer.py build ../optics/build
+
   rust-crates-msrv:
     name: rust crates (MSRV 1.85.0)
     runs-on: ubuntu-24.04
@@ -447,12 +433,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
       - name: Prepare the native toolchain
         run: bash tools/ci/setup-linux.sh clang-19
 

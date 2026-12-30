@@ -78,7 +78,9 @@ PORTICO_RENDER_API bool portico_render_headless_pixel_size(const portico_render_
                                                            uint32_t *out_height);
 
 /* Copy the most recently presented frame as tightly-packed RGBA8 bytes
- * (width * height * 4 bytes) into `out_rgba`. */
+ * (width * height * 4 bytes) into `out_rgba`. Returns INVALID_STATE before
+ * the first presentation or after a failed step. A skipped step preserves
+ * the previous successful frame. */
 [[nodiscard]] PORTICO_RENDER_API optics_gfx_result portico_render_headless_read_pixels(
     const portico_render_headless *session, uint8_t *out_rgba, size_t byte_cap);
 

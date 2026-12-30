@@ -50,8 +50,40 @@ static void test_start_rollback(void) {
     OT_EXPECT(!session && f.jobs == 1 && f.stops == 1 && f.destroys == 1);
 }
 
+static void record(optics_gfx_encoder *encoder, float scale, void *user) {
+    optics_gfx_encoder_save(encoder);
+    if (*(bool *)user)
+        optics_gfx_encoder_restore(encoder);
+}
+
+static void test_record_recovery(void) {
+    bool balanced = true;
+    const portico_render_headless_desc opts = {
+        .width = 4, .height = 4, .record = record, .user = &balanced};
+    portico_render_headless *s = nullptr;
+    OT_REQUIRE(portico_render_headless_create(&opts, &s) == OPTICS_GFX_OK);
+    uint8_t pixels[4 * 4 * 4];
+    OT_EXPECT(portico_render_headless_read_pixels(s, pixels, sizeof pixels) ==
+              OPTICS_GFX_ERROR_INVALID_STATE);
+    OT_REQUIRE(portico_render_headless_step(s, 0) == OPTICS_GFX_OK);
+    OT_EXPECT(portico_render_headless_read_pixels(s, pixels, sizeof pixels - 1) ==
+              OPTICS_GFX_ERROR_INVALID_ARGUMENT);
+    balanced = false;
+    OT_EXPECT(portico_render_headless_step(s, 0) == OPTICS_GFX_ERROR_INVALID_STATE);
+    OT_EXPECT(!portico_render_headless_last_presented(s));
+    OT_EXPECT(portico_render_headless_frame_count(s) == 1);
+    OT_EXPECT(portico_render_headless_read_pixels(s, pixels, sizeof pixels) ==
+              OPTICS_GFX_ERROR_INVALID_STATE);
+    balanced = true;
+    OT_REQUIRE(portico_render_headless_step(s, 0) == OPTICS_GFX_OK);
+    OT_EXPECT(portico_render_headless_read_pixels(s, pixels, sizeof pixels) == OPTICS_GFX_OK);
+    OT_EXPECT(portico_render_headless_frame_count(s) == 2);
+    portico_render_headless_destroy(s);
+}
+
 int main(void) {
     test_start_rollback();
+    test_record_recovery();
     portico_render_headless *win = nullptr;
     OT_REQUIRE(portico_render_headless_create(
                    &(portico_render_headless_desc){.width = 160, .height = 120, .scale = 1.0f},

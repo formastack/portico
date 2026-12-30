@@ -96,22 +96,30 @@ void portico_window_emit_text(portico_window_accum *acc, const char *utf8, size_
         portico_window_utf8_append(acc->text, sizeof acc->text, ev.text.utf8, ev.text.len);
 }
 
+portico_window_event_preedit portico_window_fold_preedit(char dst[PORTICO_WINDOW_PREEDIT_MAX],
+                                                         portico_window_event_preedit input) {
+    dst[0] = '\0';
+    const size_t len = input.utf8 ? portico_window_utf8_append(dst, PORTICO_WINDOW_PREEDIT_MAX,
+                                                               input.utf8, input.len)
+                                  : 0;
+    return (portico_window_event_preedit){
+        .utf8 = dst,
+        .len = len,
+        .cursor = (uint32_t)portico_window_utf8_floor_boundary(dst, len, input.cursor),
+        .sel_lo = (uint32_t)portico_window_utf8_floor_boundary(dst, len, input.sel_lo),
+        .sel_hi = (uint32_t)portico_window_utf8_floor_boundary(dst, len, input.sel_hi),
+    };
+}
+
 void portico_window_emit_preedit(portico_window_accum *acc, portico_window_event_preedit preedit) {
     preedit.len = preedit.utf8 ? strlen(preedit.utf8) : 0;
     portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_PREEDIT, .preedit = preedit};
     if (!portico_window__event_seam_emit(&ev))
         return;
-    if (ev.preedit.utf8 && ev.preedit.utf8[0]) {
-        portico_window_utf8_copy(acc->preedit, sizeof acc->preedit, ev.preedit.utf8);
-        uint32_t alen = (uint32_t)strlen(acc->preedit);
-        acc->preedit_cursor = ev.preedit.cursor > alen ? alen : ev.preedit.cursor;
-        acc->preedit_sel_lo = ev.preedit.sel_lo > alen ? alen : ev.preedit.sel_lo;
-        acc->preedit_sel_hi = ev.preedit.sel_hi > alen ? alen : ev.preedit.sel_hi;
-    } else {
-        acc->preedit[0] = '\0';
-        acc->preedit_cursor = 0;
-        acc->preedit_sel_lo = acc->preedit_sel_hi = 0;
-    }
+    preedit = portico_window_fold_preedit(acc->preedit, ev.preedit);
+    acc->preedit_cursor = preedit.cursor;
+    acc->preedit_sel_lo = preedit.sel_lo;
+    acc->preedit_sel_hi = preedit.sel_hi;
 }
 
 /* Copy this frame's edges and retain held state and the IME composition

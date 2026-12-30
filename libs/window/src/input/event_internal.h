@@ -25,7 +25,7 @@
 #include <portico/window/event.h>
 
 /* Install the active host seam and reset the sequence counter. `fn` may
- * be NULL (no interception). Called at the top of portico_window_run. */
+ * be nullptr (no interception). Called at the top of portico_window_run. */
 void portico_window__event_seam_configure(portico_window_event_fn fn, void *user);
 
 /* Release the seam after the backend returns. */
@@ -44,8 +44,7 @@ void portico_window__event_seam_clear(void);
  * arrival order. Returns true when the event should be delivered to the
  * accumulator and false when the host dropped it. Events flagged
  * PORTICO_WINDOW_EVENT_F_UNDROPPABLE are always delivered, even if the callback
- * returns PORTICO_WINDOW_EVENT_DROP; the flag is snapshotted before the callback so
- * a host cannot clear it mid-call. */
+ * returns PORTICO_WINDOW_EVENT_DROP. Lifecycle changes ignore edits as well. */
 [[nodiscard]] bool portico_window__event_seam_emit(portico_window_event *ev);
 
 /* Lifecycle changes are already applied before hosts observe them. */

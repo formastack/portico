@@ -6,9 +6,13 @@ use std::ffi::CString;
 use std::os::raw::c_char;
 use std::ptr;
 
-/// The retained UI context. Owns the persistent tree, layout, and draw list.
-/// Dropping a `Ui` calls `portico_ui_release`.
-pub struct Ui {
+/// An owned UI context. Dropping it releases its persistent tree and draw list.
+pub type Ui = UiContext<'static>;
+
+/// UI operations shared by owned contexts and lifecycle callbacks.
+/// Accept `&mut UiContext<'_>` in helpers that work with either kind.
+pub struct UiContext<'host> {
+    _host: std::marker::PhantomData<&'host mut sys::portico_ui>,
     raw: *mut sys::portico_ui,
     /// True when this handle was borrowed (`borrow_raw`) rather than created;
     /// borrowed handles do NOT destroy the context on drop.
@@ -62,53 +66,17 @@ impl Ui {
         Self::create(ptr::null_mut())
     }
 
-    /// Wrap a live `ui*` you do not own as a borrowed (non-owning) view.
-    /// The returned `Ui` does **not** destroy the context on drop — the
-    /// owner (e.g. window, for its app context) stays in charge. Use this
-    /// when a host hands you a live ui context (inside a start/setup
-    /// callback) and you want the safe surface without taking ownership.
+    /// Wrap a host-owned context without taking ownership.
     ///
     /// # Safety
-    /// `raw` must be a live `ui*` that remains valid for as long as the
-    /// returned `Ui` (or any `&Ui` derived from it) is used, and must not
-    /// be used through any other mutable view simultaneously.
-    pub unsafe fn borrow_raw(raw: *mut sys::portico_ui) -> Ui {
-        Ui {
+    /// `raw` must be live and exclusively borrowed for all of `'host`.
+    pub unsafe fn borrow_raw<'host>(raw: *mut sys::portico_ui) -> UiContext<'host> {
+        UiContext {
             raw,
             borrowed: true,
+            _host: std::marker::PhantomData,
             panic_on_duplicate_id: false,
         }
-    }
-
-    /// Register a custom typeface family from one or more in-memory TTF/OTF/TTC
-    /// font faces (ADR-0208, ADR-0228). The engine validates and copies the font
-    /// bytes so callers may drop their buffers immediately. Returned handles are
-    /// generational and may be released via [`Self::unregister_font_family`].
-    /// Glyphs not covered by the registered faces walk `fallback`, which may be
-    /// a built-in family or any live custom family registered on this context.
-    pub fn register_font_family(
-        &mut self,
-        faces: &[FontFaceDesc<'_>],
-        fallback: FontFamily,
-    ) -> Result<FontFamily, Error> {
-        register_font_family_raw(self.raw, faces, fallback)
-    }
-
-    /// Convenience wrapper around [`Self::register_font_family`] for a single
-    /// TTF/OTF font file with auto-inferred weight and style.
-    pub fn register_font(
-        &mut self,
-        bytes: &[u8],
-        fallback: FontFamily,
-    ) -> Result<FontFamily, Error> {
-        self.register_font_family(&[FontFaceDesc::new(bytes)], fallback)
-    }
-
-    /// Unregister a custom typeface family and release its font bytes and slot
-    /// resources (ADR-0228). Passing a built-in or stale handle is a no-op.
-    pub fn unregister_font_family(&mut self, family: FontFamily) {
-        // SAFETY: `self.raw` is a live `portico_ui*`; `family` is a value type.
-        unsafe { sys::portico_ui_unregister_font_family(self.raw, family.raw()) };
     }
 
     /// Create a context bound to an existing gfx device. The device is
@@ -139,8 +107,42 @@ impl Ui {
         Ok(Ui {
             raw: out,
             borrowed: false,
+            _host: std::marker::PhantomData,
             panic_on_duplicate_id: false,
         })
+    }
+}
+
+impl UiContext<'_> {
+    /// Register a custom typeface family from one or more in-memory TTF/OTF/TTC
+    /// font faces (ADR-0208, ADR-0228). The engine validates and copies the font
+    /// bytes so callers may drop their buffers immediately. Returned handles are
+    /// generational and may be released via [`Self::unregister_font_family`].
+    /// Glyphs not covered by the registered faces walk `fallback`, which may be
+    /// a built-in family or any live custom family registered on this context.
+    pub fn register_font_family(
+        &mut self,
+        faces: &[FontFaceDesc<'_>],
+        fallback: FontFamily,
+    ) -> Result<FontFamily, Error> {
+        register_font_family_raw(self.raw, faces, fallback)
+    }
+
+    /// Convenience wrapper around [`Self::register_font_family`] for a single
+    /// TTF/OTF font file with auto-inferred weight and style.
+    pub fn register_font(
+        &mut self,
+        bytes: &[u8],
+        fallback: FontFamily,
+    ) -> Result<FontFamily, Error> {
+        self.register_font_family(&[FontFaceDesc::new(bytes)], fallback)
+    }
+
+    /// Unregister a custom typeface family and release its font bytes and slot
+    /// resources (ADR-0228). Passing a built-in or stale handle is a no-op.
+    pub fn unregister_font_family(&mut self, family: FontFamily) {
+        // SAFETY: `self.raw` is a live `portico_ui*`; `family` is a value type.
+        unsafe { sys::portico_ui_unregister_font_family(self.raw, family.raw()) };
     }
 
     /// The context's resolved text-editing convention (ADR-0202).
@@ -559,7 +561,7 @@ impl Ui {
     }
 }
 
-impl Drop for Ui {
+impl Drop for UiContext<'_> {
     fn drop(&mut self) {
         if self.borrowed {
             return; // the owner (e.g. window) destroys the context

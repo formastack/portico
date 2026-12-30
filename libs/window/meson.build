@@ -79,6 +79,7 @@ if host_system == 'linux'
       'src/wayland/ime.c',
       'src/wayland/cursor.c',
       'src/wayland/data.c',
+      'src/wayland/transfer.c',
       'src/wayland/tablet.c',
       'src/wayland/presenter.c',
       'src/wayland/pace_trace.c',

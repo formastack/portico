@@ -12,3 +12,4 @@ New Portico decisions are recorded here. Follow the
 |---|---|---|---|
 | 0001 | [Portico as a sibling native application framework](0001-native-application-framework.md) | Accepted | [0002](0002-renderer-independent-platform.md) |
 | 0002 | [Renderer-independent native services and presentation](0002-renderer-independent-platform.md) | Accepted |  |
+| 0003 | [Pair graphics bindings and native SDK at one Optics revision](0003-graphics-sdk-pairing.md) | Draft |  |

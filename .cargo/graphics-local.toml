@@ -7,5 +7,3 @@ optics-gfx-sys = { path = "../../optics/crates/optics-gfx-sys" }
 [env]
 OPTICS_BUILD_DIR = { value = "../../optics/build", relative = true }
 PORTICO_BUILD_DIR = { value = "../build", relative = true }
-OPTICS_DYNAMIC = "1"
-PORTICO_DYNAMIC = "1"

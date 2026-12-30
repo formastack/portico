@@ -274,10 +274,11 @@ def analyze(args, summary):
             raise RuntimeError("insufficient verified interaction")
         # IPC can report pending geometry before a transaction completes.
         # Coalescing is legal, so check real submissions independently.
-        if args.workload == "drag":
-            latency = analysis["resize_latency"]
-            if not latency or latency["matched"] < minimum:
-                raise RuntimeError("insufficient submitted resize generations")
+        latency = analysis["resize_latency"]
+        if not latency or latency["matched"] < minimum:
+            raise RuntimeError("insufficient submitted resize generations")
+    if analysis["observed_submission_stalls"]:
+        raise RuntimeError("Wayland watchdog reported a submission stall")
     if "incomplete_trace" in analysis["reasons"]:
         raise RuntimeError("incomplete pacing trace")
     if analysis["invalid_feedback_pulses"]:

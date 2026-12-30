@@ -30,6 +30,7 @@ extern "C" {
 
 PORTICO_AUDIO_API void portico_audio_version(int *major, int *minor, int *patch);
 PORTICO_AUDIO_API uint32_t portico_audio_version_number(void);
+/* Return true only for an exact match with the loaded library version. */
 PORTICO_AUDIO_API bool portico_audio_version_check(int major, int minor, int patch);
 PORTICO_AUDIO_API const char *portico_audio_version_string(void);
 

@@ -5,6 +5,15 @@ The [symbol index](symbols.md) lists exported entry points. Use
 configured modules, or link a single component such as `portico-window`.
 Window is always present. The other headers follow the build configuration.
 
+## Version checks
+
+Each library's `*_version_check(major, minor, patch)` requires an exact
+match with the loaded library. Pass the corresponding header constants.
+For a minimum feature version compare the packed `*_version_number()`
+separately. Rebuild clients on every pre-1.0 upgrade. The graphics
+packages require the exact Optics version recorded in their pkg-config
+metadata, independently of the Portico version.
+
 ## Headers
 
 | Header | Availability | Contents |
@@ -50,6 +59,24 @@ returning. A UI frame consumer can process input even on a skipped paint.
 Use logical coordinates for layout and pointer events. The native surface
 contains the actual client extent in device pixels. On Win32 a DPI change
 can change the mapping even when the window rectangle stays the same.
+
+The C callback may rewrite ordinary input. Close, resize, scale, focus,
+pause and resume are observe-only, including in headless sessions.
+Headless paste requests capture the current clipboard and deliver the
+latest request between frames.
+
+On Wayland each window can run up to 16 simultaneous clipboard and drag
+transfers. Reads above 1 MiB, timed-out reads and failed reads deliver no
+partial payload. Closing the window cancels and joins the workers. A
+custom drag source's `provide_data` callback owns the supplied file
+descriptor and must close it even on failure.
+
+### Headless readback
+
+Call `portico_render_headless_read_pixels` after a successful presentation.
+A skipped step preserves the previous frame. Before the first presentation
+or after a failed step, readback returns `OPTICS_GFX_ERROR_INVALID_STATE`.
+Retry the step before reading again.
 
 ### Presenting a larger buffer
 
