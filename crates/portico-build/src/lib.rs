@@ -1,4 +1,4 @@
-//! Build support for the renderer-independent Portico platform libraries.
+//! Native package selection and per-component Meson builds for Portico.
 //!
 //! A build script selects exactly one package from a Meson build, an SDK
 //! prefix, system pkg-config, or a native build private to its OUT_DIR.
@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 
 use std::env;
+use std::ffi::{OsStr, OsString};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,16 +24,137 @@ fn flag(key: &str) -> bool {
 }
 
 fn watch(path: &Path) {
-    println!("cargo:rerun-if-changed={}", path.display());
+    // Cargo compares inputs with the build script's start time. Meson writes
+    // our package metadata and libraries later, so only watch external files.
+    if !path.starts_with(PathBuf::from(env::var_os("OUT_DIR").unwrap())) {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
 }
 
-fn local_build(root: &Path, component: &str) -> PathBuf {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Linkage {
+    Static,
+    Shared,
+}
+
+fn requested_linkage() -> Option<Linkage> {
+    // Paired graphics clients may request one linkage for the full stack.
+    let statik = ["PORTICO_STATIC", "OPTICS_STATIC", "PKG_CONFIG_ALL_STATIC"]
+        .into_iter()
+        .any(flag);
+    let dynamic = [
+        "PORTICO_DYNAMIC",
+        "OPTICS_DYNAMIC",
+        "PKG_CONFIG_ALL_DYNAMIC",
+    ]
+    .into_iter()
+    .any(flag);
+    assert!(
+        !(statik && dynamic),
+        "conflicting static and dynamic link modes"
+    );
+    if dynamic {
+        Some(Linkage::Shared)
+    } else if statik || env::var_os("CARGO_FEATURE_STATIC").is_some() {
+        Some(Linkage::Static)
+    } else {
+        None
+    }
+}
+
+fn native_linkage(deps: &[&str]) -> Linkage {
+    let mut selected = requested_linkage();
+    for dep in deps {
+        let Ok(mode) = env::var(format!("DEP_{dep}_LINK_MODE")) else {
+            continue;
+        };
+        let mode = match mode.as_str() {
+            "static" => Linkage::Static,
+            "dynamic" => Linkage::Shared,
+            _ => panic!("invalid DEP_{dep}_LINK_MODE={mode}"),
+        };
+        assert!(
+            selected.is_none_or(|linkage| linkage == mode),
+            "mixed link modes for {dep}; select OPTICS_STATIC or OPTICS_DYNAMIC for the whole stack"
+        );
+        selected = Some(mode);
+    }
+    selected.unwrap_or(Linkage::Shared)
+}
+
+// Cargo may specify a scoped pkg-config search path. Keep Meson's view
+// consistent with the pkg-config crate when building native dependencies.
+fn pkg_search_path(deps: &[&str]) -> OsString {
+    let mut dirs = Vec::new();
+    for dep in deps {
+        if let Some(dir) = env::var_os(format!("DEP_{dep}_PKG_DIR"))
+            .map(PathBuf::from)
+            .or_else(|| path(&format!("{dep}_BUILD_DIR")).map(|p| p.join("meson-uninstalled")))
+        {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    let target = env::var("TARGET").unwrap();
+    for key in [
+        format!("PKG_CONFIG_PATH_{target}"),
+        format!("PKG_CONFIG_PATH_{}", target.replace('-', "_")),
+        "HOST_PKG_CONFIG_PATH".into(),
+        "PKG_CONFIG_PATH".into(),
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+        if let Some(existing) = env::var_os(key) {
+            dirs.extend(env::split_paths(&existing));
+            break;
+        }
+    }
+    env::join_paths(dirs).expect("invalid pkg-config search directory")
+}
+
+// Meson caches the source directory, compiler and upstream package
+// locations at setup. Cargo can reuse OUT_DIR even when these change.
+fn setup_key(root: &Path, search: &OsStr, get: impl Fn(&str) -> Option<OsString>) -> u64 {
+    let mut key = DefaultHasher::new();
+    root.hash(&mut key);
+    search.hash(&mut key);
+    for var in [
+        "CC",
+        "CC_LD",
+        "AR",
+        "CFLAGS",
+        "CPPFLAGS",
+        "LDFLAGS",
+        "OBJC",
+        "OBJCFLAGS",
+        "PKG_CONFIG",
+        "PKG_CONFIG_LIBDIR",
+        "PKG_CONFIG_SYSROOT_DIR",
+        "SDKROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+    ] {
+        get(var).hash(&mut key);
+    }
+    key.finish()
+}
+
+fn local_build(root: &Path, component: &str, deps: &[&str]) -> PathBuf {
     assert_eq!(
         env::var_os("HOST"),
         env::var_os("TARGET"),
         "cross compiling requires a target PORTICO_BUILD_DIR or PORTICO_PREBUILT_DIR"
     );
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("native");
+    let library = match native_linkage(deps) {
+        Linkage::Static => "static",
+        Linkage::Shared => "shared",
+    };
+    let search = pkg_search_path(deps);
+    let key = setup_key(root, &search, |var| {
+        println!("cargo:rerun-if-env-changed={var}");
+        env::var_os(var)
+    });
+    let out =
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(format!("native-{library}-{key:016x}"));
     for file in [
         "meson.build",
         "meson_options.txt",
@@ -41,30 +164,27 @@ fn local_build(root: &Path, component: &str) -> PathBuf {
         watch(&root.join(file));
     }
     watch(&root.join("libs").join(component));
-    if !out.join("build.ninja").exists() {
-        let mut setup = Command::new("meson");
-        setup.arg("setup").arg(&out).arg(root).args([
-            "--buildtype=release",
-            "-Ddefault_library=both",
-            "-Drender=disabled",
-            "-Dui=false",
-        ]);
-        for feature in ["audio", "gamepad"] {
-            let value = if feature == component {
-                "enabled"
-            } else {
-                "disabled"
-            };
-            setup.arg(format!("-D{feature}={value}"));
-        }
+    // Ninja regenerates the build files when Meson inputs change.
+    if !out.join("build.ninja").is_file() {
         assert!(
-            setup.status().expect("run meson setup").success(),
+            Command::new("meson")
+                .arg("setup")
+                .arg(&out)
+                .arg(root)
+                .arg("--buildtype=release")
+                .arg(format!("-Dcomponent={component}"))
+                .arg(format!("-Ddefault_library={library}"))
+                .env("PKG_CONFIG_PATH", &search)
+                .status()
+                .expect("run meson setup")
+                .success(),
             "Meson configuration failed"
         );
     }
     let jobs = env::var("NUM_JOBS").unwrap_or_else(|_| "1".into());
     assert!(
         Command::new("meson")
+            .env("PKG_CONFIG_PATH", search)
             .args(["compile", "-j", &jobs, "-C"])
             .arg(&out)
             .status()
@@ -98,7 +218,22 @@ fn sdk_metadata(root: &Path, file: &str) -> PathBuf {
     panic!("{} is missing {file}", root.display());
 }
 
-fn pkg_file(component: &str, package: &str, version: &str) -> Option<PathBuf> {
+/// Native source selected for one Rust binding.
+pub enum Package {
+    /// Let pkg-config find the installed library.
+    Installed,
+    /// A specific SDK prefix selected by PORTICO_PREBUILT_DIR.
+    Prebuilt(PathBuf),
+    /// The directory containing a Meson build and its uninstalled packages.
+    Meson(PathBuf),
+}
+
+/// Select one native component. Build only that component when no SDK
+/// was supplied and pass the direct dependencies' pkg-config directories
+/// to Meson. The names in `deps` use Cargo's uppercase DEP_* convention.
+pub fn package(component: &str, deps: &[&str]) -> Package {
+    let package = format!("portico-{component}");
+    let version = env::var("CARGO_PKG_VERSION").unwrap();
     let prefix = package.to_ascii_uppercase().replace('-', "_");
     let build = path(&format!("{prefix}_BUILD_DIR")).or_else(|| path("PORTICO_BUILD_DIR"));
     let source = path(&format!("{prefix}_SOURCE_DIR")).or_else(|| path("PORTICO_SOURCE_DIR"));
@@ -107,10 +242,10 @@ fn pkg_file(component: &str, package: &str, version: &str) -> Option<PathBuf> {
     let no_auto = flag("PORTICO_NO_AUTO_BUILD") || flag("OPTICS_NO_AUTO_BUILD");
     if let Some(root) = prebuilt {
         let file = format!("{package}.pc");
-        return Some(sdk_metadata(&root, &file).join(file));
+        return Package::Prebuilt(sdk_metadata(&root, &file).join(file));
     }
     if installed {
-        return None;
+        return Package::Installed;
     }
     let source = source.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let local = source.join("build");
@@ -122,13 +257,13 @@ fn pkg_file(component: &str, package: &str, version: &str) -> Option<PathBuf> {
     } else if no_auto
         || pkg_config::Config::new()
             .cargo_metadata(false)
-            .exactly_version(version)
-            .probe(package)
+            .exactly_version(&version)
+            .probe(&package)
             .is_ok()
     {
-        return None;
+        return Package::Installed;
     } else {
-        local_build(&source, component)
+        local_build(&source, component, deps)
     };
     let dir = build.join("meson-uninstalled");
     assert!(
@@ -136,7 +271,7 @@ fn pkg_file(component: &str, package: &str, version: &str) -> Option<PathBuf> {
         "{} is missing {file}",
         dir.display()
     );
-    Some(dir.join(file))
+    Package::Meson(build)
 }
 
 fn rpaths(paths: &str) {
@@ -211,7 +346,14 @@ pub fn bindings(component: &str) -> bindgen::Builder {
     let package = format!("portico-{component}");
     let stem = format!("portico_{component}");
     let version = env::var("CARGO_PKG_VERSION").unwrap();
-    let file = pkg_file(component, &package, &version);
+    let file = match self::package(component, &[]) {
+        Package::Installed => None,
+        Package::Prebuilt(file) => Some(file),
+        Package::Meson(dir) => Some(
+            dir.join("meson-uninstalled")
+                .join(format!("{package}-uninstalled.pc")),
+        ),
+    };
     let query = if let Some(file) = file.as_ref() {
         watch(file);
         println!("cargo:pkg_dir={}", file.parent().unwrap().display());
@@ -222,21 +364,6 @@ pub fn bindings(component: &str) -> bindgen::Builder {
     } else {
         package.as_str()
     };
-    // Paired graphics clients may request one linkage for the full stack.
-    let statik = ["PORTICO_STATIC", "OPTICS_STATIC", "PKG_CONFIG_ALL_STATIC"]
-        .into_iter()
-        .any(flag);
-    let dynamic = [
-        "PORTICO_DYNAMIC",
-        "OPTICS_DYNAMIC",
-        "PKG_CONFIG_ALL_DYNAMIC",
-    ]
-    .into_iter()
-    .any(flag);
-    assert!(
-        !(statik && dynamic),
-        "conflicting static and dynamic link modes"
-    );
     let probe = |mode| {
         pkg_config::Config::new()
             .cargo_metadata(false)
@@ -266,10 +393,11 @@ pub fn bindings(component: &str) -> bindgen::Builder {
             None
         }
     });
-    let static_link = statik
-        || (!dynamic
-            && (env::var_os("CARGO_FEATURE_STATIC").is_some()
-                || (shared.is_none() && archive.is_some())));
+    let static_link = match requested_linkage() {
+        Some(Linkage::Static) => true,
+        Some(Linkage::Shared) => false,
+        None => shared.is_none() && archive.is_some(),
+    };
     let selected = if static_link { archive } else { shared };
     if let Some(artifact) = &selected {
         watch(artifact);
@@ -371,6 +499,19 @@ pub fn write_bindings(bindings: bindgen::Bindings) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn meson_setup_is_specific_to_sources_toolchain_and_dependencies() {
+        let key = |root: &str, search: &str, compiler: &str| {
+            super::setup_key(root.as_ref(), search.as_ref(), |key| {
+                (key == "CC").then(|| compiler.into())
+            })
+        };
+        let base = key("src", "sdk", "clang");
+        assert_ne!(base, key("other", "sdk", "clang"));
+        assert_ne!(base, key("src", "other", "clang"));
+        assert_ne!(base, key("src", "sdk", "gcc"));
+    }
+
     #[test]
     fn windows_archives_cannot_resolve_to_the_dll_import_library() {
         assert_eq!(

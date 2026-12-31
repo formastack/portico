@@ -1,9 +1,11 @@
 //! Build script for `portico-app-sys`.
 
-use optics_build::{SysLibConfig, probe_and_link, write_bindings};
+#[path = "../graphics_build.rs"]
+mod graphics_build;
+use optics_build::{SysLibConfig, write_bindings};
 
 fn main() {
-    let probed = probe_and_link(&SysLibConfig {
+    let probed = graphics_build::probe_and_link(&SysLibConfig {
         pkg_name: "portico-app",
         env_prefix: "PORTICO_APP",
         dep_env_prefixes: &[
@@ -21,6 +23,7 @@ fn main() {
         .bindgen_builder()
         .allowlist_function("portico_app_.*")
         .allowlist_type("portico_app_.*")
+        .allowlist_var("PORTICO_APP_VERSION_.*")
         .blocklist_type("optics_gfx_.*")
         .blocklist_function("optics_gfx_.*")
         .blocklist_var("OPTICS_GFX_.*")

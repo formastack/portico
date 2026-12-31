@@ -11,7 +11,7 @@ pkg = import('pkgconfig')
 m_dep = cc.find_library('m', required : false)
 portico_version_parts = meson.project_version().split('.')
 # Graphics packages pin the Optics ABI independently of the Portico version.
-optics_pkg_version = '=0.0.138'
+optics_pkg_version = '=0.0.139'
 portico_pkg_version = '=' + meson.project_version()
 threads_dep = dependency('threads')
 fs = import('fs')
@@ -22,18 +22,26 @@ if portico_android
   android_dep = declare_dependency(link_args : '-landroid')
   log_dep = declare_dependency(link_args : '-llog')
 endif
-gfx_dep = dependency('optics-gfx', version : optics_pkg_version, required : get_option('render'))
-opt_render = gfx_dep.found()
-opt_ui = opt_render and get_option('ui')
-if opt_ui
-  text_dep = dependency('optics-text', version : optics_pkg_version, required : get_option('render'))
-  opt_ui = text_dep.found()
-endif
-native_services = host_machine.system() in ['linux', 'windows', 'android']
-opt_gamepad = get_option('gamepad').require(native_services).allowed()
-opt_audio = get_option('audio').require(native_services).allowed()
-if opt_audio and host_machine.system() == 'linux'
-  opt_audio = dependency('libpipewire-0.3', version : '>=0.3.50', required : get_option('audio')).found()
+component = get_option('component')
+if component == 'sdk'
+  gfx_dep = dependency('optics-gfx', version : optics_pkg_version, required : get_option('render'))
+  opt_render = gfx_dep.found()
+  opt_ui = opt_render and get_option('ui')
+  if opt_ui
+    text_dep = dependency('optics-text', version : optics_pkg_version, required : get_option('render'))
+    opt_ui = text_dep.found()
+  endif
+  native_services = host_machine.system() in ['linux', 'windows', 'android']
+  opt_gamepad = get_option('gamepad').require(native_services).allowed()
+  opt_audio = get_option('audio').require(native_services).allowed()
+  if opt_audio and host_machine.system() == 'linux'
+    opt_audio = dependency('libpipewire-0.3', version : '>=0.3.50', required : get_option('audio')).found()
+  endif
+else
+  if get_option('tests') or get_option('examples') or get_option('fuzz')
+    error('Build the SDK to enable tests, examples or fuzzing')
+  endif
+  opt_render = false
 endif
 gfx_vulkan = opt_render and host_machine.system() in ['linux', 'android']
 if gfx_vulkan and (get_option('examples') or get_option('tests'))

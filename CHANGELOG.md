@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+- The graphics packages now require Optics 0.0.139. Renderer-only Rust
+  builds skip the native text stack. UI and application builds enable it.
+- Rust builds from source now compile each required Portico library
+  once in the selected link mode. Applications avoid building unused
+  audio and gamepad services, and headless UI builds skip window setup.
+- `portico-ui` now omits stale Optics error details when a UI call
+  returns a different result code.
+- Check the loaded application library with `portico_app::version_matches_headers()`.
+  The new `portico_app::HEADER_VERSION` reports the version used by bindgen.
+- Use `portico_gamepad::State::button_updates` to synchronize a digital
+  control on every poll and preserve short taps reported between polls.
+- Use `portico_gamepad::State::button_edges` to process only reported
+  transitions, so resuming input with a held button does not repeat a toggle.
+- Use `portico_gamepad::trigger_held` to give an analog trigger separate
+  press and release thresholds while retaining its raw value.
+
 ## [0.0.1] - 2026-12-31
 
 First independent Portico source release. Migration notes refer to clients

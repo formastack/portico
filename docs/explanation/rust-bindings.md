@@ -67,10 +67,23 @@ Portico callback from acquiring a separate Rust type. Use the wrapper's
 `sys` export only where the caller can enforce the native lifetime and
 threading requirements.
 
-Platform bindings use `portico-build`. The graphics bindings use
-`optics-build` to discover the matching pkg-config packages, stage
-Windows DLLs and pass library paths to dependents. Each project selects
-its own source tree, Meson build or SDK prefix. A single
+All Portico bindings use `portico-build` to select a native package.
+When building from source, each `-sys` crate configures Meson with
+`-Dcomponent=<name>` and builds its own library in Cargo's output
+directory. Cargo passes upstream pkg-config paths to the next build
+script. The render adapter reuses the window library, and the application
+reuses render and UI. A headless UI build needs only Optics graphics and
+text. Window, audio and gamepad can each build independently.
+
+Cargo tracks native sources and external SDK inputs. Each component
+keeps a separate Meson build directory for each link mode, source tree,
+toolchain configuration and dependency search path. On source changes,
+Ninja updates just the affected targets. An unchanged build reuses the
+generated package metadata and libraries.
+
+The graphics bindings also use `optics-build` for native link ordering,
+Windows DLL staging and library paths. Each project selects its own
+source tree, Meson build or SDK prefix. A single
 [link mode](../how-to/choose-a-static-or-shared-link.md) keeps all crates
 on the same native graphics runtime.
 

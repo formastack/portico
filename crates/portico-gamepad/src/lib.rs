@@ -72,6 +72,45 @@ impl State {
     pub fn released(&self, button: Button) -> bool {
         self.0.released & button as u32 != 0
     }
+
+    /// Apply only the transitions reported by this poll, in the same order
+    /// as [Self::button_updates]. A held button without edges yields nothing.
+    /// Use this for toggles that must wait for a fresh press after input
+    /// resumes. The iterator owns its values and does not allocate.
+    pub fn button_edges(&self, button: Button) -> impl Iterator<Item = bool> + use<> {
+        let changed = self.pressed(button) || self.released(button);
+        self.button_updates(button).filter(move |_| changed)
+    }
+
+    /// Button states to apply in order when synchronizing a control each poll.
+    ///
+    /// Always ends with [Self::held], even if the button hasn't changed.
+    /// When both edges were reported, the opposite state comes first.
+    /// A tap yields `[true, false]` and a release followed by another press
+    /// yields `[false, true]`. Edge bits cannot count repeated taps.
+    ///
+    /// The iterator owns its values and does not allocate.
+    pub fn button_updates(&self, button: Button) -> impl Iterator<Item = bool> + use<> {
+        let held = self.held(button);
+        let both = self.pressed(button) && self.released(button);
+        both.then_some(!held).into_iter().chain([held])
+    }
+}
+
+/// Map a trigger sample to a button without changing the raw axis.
+///
+/// Press at or above `press`, release at or below `release`, and keep
+/// `was_held` between the thresholds. Track this separately for each trigger
+/// and connection, starting with `false`. Invalid samples outside `0..=1`,
+/// non-finite values or thresholds violating `0 <= release < press <= 1`
+/// return `false`.
+#[must_use]
+pub fn trigger_held(value: f32, was_held: bool, press: f32, release: f32) -> bool {
+    (0.0..=1.0).contains(&value)
+        && 0.0 <= release
+        && release < press
+        && press <= 1.0
+        && (value >= press || (was_held && value > release))
 }
 
 /// Owns controller handles on one thread.
@@ -142,6 +181,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn triggers_retain_state_between_distinct_thresholds() {
+        let mut held = false;
+        for (value, expected) in [
+            (0.49, false),
+            (0.50, true),
+            (0.49, true),
+            (0.41, true),
+            (0.40, false),
+            (0.41, false),
+        ] {
+            held = trigger_held(value, held, 0.5, 0.4);
+            assert_eq!(held, expected);
+        }
+        assert!(trigger_held(1.0, false, 1.0, 0.0));
+        assert!(!trigger_held(0.0, true, 1.0, 0.0));
+    }
+
+    #[test]
+    fn invalid_trigger_samples_or_thresholds_release_the_button() {
+        for value in [f32::NAN, f32::INFINITY, -0.01, 1.01] {
+            assert!(!trigger_held(value, true, 0.5, 0.4));
+            assert!(!trigger_held(1.0, true, value, 0.4));
+            assert!(!trigger_held(1.0, true, 0.5, value));
+        }
+        assert!(!trigger_held(1.0, true, 0.4, 0.4));
+        assert!(!trigger_held(1.0, true, 0.4, 0.5));
+    }
+
+    #[test]
     fn an_edge_is_independent_of_current_state() {
         let pad = State(sys::portico_gamepad_state {
             pressed: Button::Start as u32,
@@ -151,6 +219,50 @@ mod tests {
         assert!(pad.pressed(Button::Start) && pad.released(Button::Start));
         assert!(!pad.held(Button::Start));
         assert!(!pad.pressed(Button::South));
+    }
+
+    #[test]
+    fn button_updates_sync_unchanged_controls_and_single_edges() {
+        let pad = State::from(sys::portico_gamepad_state {
+            held: Button::South as u32 | Button::West as u32,
+            pressed: Button::West as u32,
+            released: Button::East as u32,
+            ..Default::default()
+        });
+        assert!(pad.button_updates(Button::South).eq([true]));
+        assert!(pad.button_updates(Button::North).eq([false]));
+        assert!(pad.button_updates(Button::West).eq([true]));
+        assert!(pad.button_updates(Button::East).eq([false]));
+    }
+
+    #[test]
+    fn button_edges_skip_unchanged_controls_and_preserve_edge_order() {
+        let both = Button::South as u32 | Button::Start as u32;
+        let pad = State::from(sys::portico_gamepad_state {
+            held: Button::LeftStick as u32 | Button::West as u32 | Button::Start as u32,
+            pressed: both | Button::West as u32,
+            released: both | Button::East as u32,
+            ..Default::default()
+        });
+        assert!(pad.button_edges(Button::LeftStick).eq([]));
+        assert!(pad.button_edges(Button::North).eq([]));
+        assert!(pad.button_edges(Button::West).eq([true]));
+        assert!(pad.button_edges(Button::East).eq([false]));
+        assert!(pad.button_edges(Button::South).eq([true, false]));
+        assert!(pad.button_edges(Button::Start).eq([false, true]));
+    }
+
+    #[test]
+    fn button_updates_preserve_a_tap_and_a_release_then_press() {
+        let both = Button::South as u32 | Button::Start as u32;
+        let pad = State::from(sys::portico_gamepad_state {
+            held: Button::Start as u32,
+            pressed: both,
+            released: both,
+            ..Default::default()
+        });
+        assert!(pad.button_updates(Button::South).eq([true, false]));
+        assert!(pad.button_updates(Button::Start).eq([false, true]));
     }
 
     #[test]

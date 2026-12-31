@@ -1,3 +1,5 @@
+option('component', type : 'combo', choices : ['sdk', 'window', 'audio', 'gamepad', 'render', 'ui', 'app'],
+       value : 'sdk', description : 'Build the SDK or one component against its external dependencies')
 option('ui', type : 'boolean', value : true, description : 'Build UI and application shell with optics-text')
 option('devtools', type : 'feature', value : 'auto', description : 'Enable in-process UI developer tools (auto in debug builds)')
 option('examples', type : 'boolean', value : false, description : 'Build native application examples')

@@ -19,6 +19,7 @@ portico-window-sys = { workspace = true }
 portico-ui-sys = { workspace = true }
 
 [build-dependencies]
+portico-build.workspace = true
 optics-build = { workspace = true }
 
 [features]

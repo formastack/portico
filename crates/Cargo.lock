@@ -146,8 +146,8 @@ dependencies = [
 
 [[package]]
 name = "optics-build"
-version = "0.0.138"
-source = "git+https://github.com/formastack/optics?rev=7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c#7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c"
+version = "0.0.139"
+source = "git+https://github.com/formastack/optics?rev=a181fd66a7b53e20963caf0729915c6092ce3126#a181fd66a7b53e20963caf0729915c6092ce3126"
 dependencies = [
  "bindgen",
  "pkg-config",
@@ -155,8 +155,8 @@ dependencies = [
 
 [[package]]
 name = "optics-gfx"
-version = "0.0.138"
-source = "git+https://github.com/formastack/optics?rev=7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c#7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c"
+version = "0.0.139"
+source = "git+https://github.com/formastack/optics?rev=a181fd66a7b53e20963caf0729915c6092ce3126#a181fd66a7b53e20963caf0729915c6092ce3126"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
@@ -164,8 +164,8 @@ dependencies = [
 
 [[package]]
 name = "optics-gfx-sys"
-version = "0.0.138"
-source = "git+https://github.com/formastack/optics?rev=7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c#7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c"
+version = "0.0.139"
+source = "git+https://github.com/formastack/optics?rev=a181fd66a7b53e20963caf0729915c6092ce3126#a181fd66a7b53e20963caf0729915c6092ce3126"
 dependencies = [
  "optics-build",
 ]
@@ -204,6 +204,7 @@ version = "0.0.1"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
+ "portico-build",
  "portico-render-sys",
  "portico-ui-sys",
  "portico-window-sys",
@@ -227,6 +228,7 @@ version = "0.0.1"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
+ "portico-build",
  "portico-window-sys",
 ]
 
@@ -245,6 +247,7 @@ version = "0.0.1"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
+ "portico-build",
 ]
 
 [[package]]

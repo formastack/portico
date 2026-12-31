@@ -49,6 +49,21 @@ pub use portico_ui::{
     AnnouncementPriority, CursorHint, FeedbackEvent, FeedbackKind, Frame, Input, Ui,
 };
 
+/// Version of the native headers used to generate these bindings.
+/// Each native library must match its own headers, including the patch level.
+pub const HEADER_VERSION: (u32, u32, u32) = (
+    sys::PORTICO_APP_VERSION_MAJOR,
+    sys::PORTICO_APP_VERSION_MINOR,
+    sys::PORTICO_APP_VERSION_PATCH,
+);
+
+/// Check the loaded library before passing it any version-sensitive descriptors.
+#[must_use]
+pub fn version_matches_headers() -> bool {
+    let (major, minor, patch) = HEADER_VERSION;
+    version_check(major, minor, patch)
+}
+
 /// Library version string returned by `libportico_app`.
 #[must_use]
 pub fn version() -> &'static str {
@@ -754,6 +769,8 @@ mod tests {
         let major: u32 = parts.next().unwrap().parse().unwrap();
         let minor: u32 = parts.next().unwrap().parse().unwrap();
         let patch: u32 = parts.next().unwrap().parse().unwrap();
+        assert_eq!(HEADER_VERSION, (major, minor, patch));
+        assert!(version_matches_headers());
         assert!(version_check(major, minor, patch));
         assert!(!version_check(major + 1, 0, 0));
     }

@@ -15,25 +15,28 @@ Implement `portico_window::Handler` and pass it to `Window::run`.
 [The platform example](../../crates/portico-android/examples/platform_probe.rs)
 shows NativeActivity, audio lifecycle and controller forwarding.
 
-For the following UI application, put the two source trees side by side.
-
-```text
-projects/
-  optics/
-  portico/
-  hello/
-```
+For the UI application below, start in `projects/` with the Portico
+source in `projects/portico/`. Cargo fetches the matching Optics crates
+through `portico-app`.
 
 ## 1. Install the prerequisites
 
 Install Rust 1.85 or newer, libclang for bindgen, pkg-config and the
 [native build dependencies](../tutorials/01-getting-started.md). Set
 `LIBCLANG_PATH` to libclang's directory if the build script cannot find it.
-Use the Optics revision pinned in [crates/Cargo.toml](../../crates/Cargo.toml).
-Run `python3 tools/optics_revision.py` from Portico to identify it.
+A Git checkout without bundled shaders requires `slangc`.
 
 ## 2. Build the native libraries
 
+For a native build, skip ahead to [adding the dependency](#3-add-the-dependency).
+Cargo builds only the Portico components in your dependency graph, using
+the requested static or shared mode. For example, `portico-app` builds
+window, render, UI and app once each. Add the audio or gamepad crates
+separately if you need them.
+
+For a manual Meson build, put an Optics checkout in `projects/optics/`.
+Use `python3 tools/optics_revision.py` from Portico to identify the revision
+pinned in [crates/Cargo.toml](../../crates/Cargo.toml).
 From `projects/`, build Optics first so Meson can discover its packages.
 Keep the default text configuration for UI applications.
 
@@ -46,10 +49,6 @@ meson setup portico/build portico -Drender=enabled
 meson compile -C portico/build
 export PORTICO_BUILD_DIR="$PWD/portico/build"
 ```
-
-If you have complete checkouts with no existing builds or preinstalled
-packages, you can skip this step. The Cargo build scripts will compile
-both projects into separate caches.
 
 ## 3. Add the dependency
 
@@ -118,15 +117,14 @@ library paths to your binary by adding this section to `hello/Cargo.toml`.
 
 ```toml
 [build-dependencies]
-optics-build = { git = "https://github.com/formastack/optics", rev = "FULL_COMMIT_ID" }
+portico-build = { path = "../portico/crates/portico-build" }
 ```
 
-Replace `FULL_COMMIT_ID` with the exact revision from step 1. Create
-`hello/build.rs`.
+Use the same Portico checkout for both dependencies. Create `hello/build.rs`.
 
 ```rust
 fn main() {
-    optics_build::relay_rpaths(&["DEP_PORTICO_APP_RS_RPATHS"], false);
+    portico_build::relay("APP_RS");
 }
 ```
 

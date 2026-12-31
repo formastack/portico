@@ -13,9 +13,10 @@ rust-version.workspace = true
 [dependencies]
 # optics-gfx-sys is re-exported so the gfx types ui speaks (optics_gfx_canvas,
 # optics_gfx_device, optics_gfx_image, ...) have ONE Rust definition across the stack.
-optics-gfx-sys = { workspace = true }
+optics-gfx-sys = { workspace = true, features = ["native-text"] }
 
 [build-dependencies]
+portico-build.workspace = true
 optics-build = { workspace = true }
 
 [features]

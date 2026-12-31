@@ -1,7 +1,9 @@
-use optics_build::{SysLibConfig, probe_and_link, write_bindings};
+#[path = "../graphics_build.rs"]
+mod graphics_build;
+use optics_build::{SysLibConfig, write_bindings};
 
 fn main() {
-    let probed = probe_and_link(&SysLibConfig {
+    let probed = graphics_build::probe_and_link(&SysLibConfig {
         pkg_name: "portico-render",
         env_prefix: "PORTICO_RENDER",
         dep_env_prefixes: &["PORTICO_WINDOW", "OPTICS_GFX"],

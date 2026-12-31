@@ -15,6 +15,7 @@ optics-gfx-sys.workspace = true
 portico-window-sys.workspace = true
 
 [build-dependencies]
+portico-build.workspace = true
 optics-build.workspace = true
 
 [features]

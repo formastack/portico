@@ -12,6 +12,24 @@ if host_machine.system() == 'windows'
   endforeach
 endif
 
+# Cargo already owns the dependency graph. Each -sys crate builds just
+# its own native component and receives upstream .pc paths through DEP_*.
+if component != 'sdk'
+  if component == 'render' or component == 'ui'
+    gfx_dep = dependency('optics-gfx', version : optics_pkg_version)
+  endif
+  if component == 'render'
+    window_dep = dependency('portico-window', version : portico_pkg_version)
+  elif component == 'ui'
+    text_dep = dependency('optics-text', version : optics_pkg_version)
+  elif component == 'app'
+    render_dep = dependency('portico-render', version : portico_pkg_version)
+    ui_dep = dependency('portico-ui', version : portico_pkg_version)
+  endif
+  subdir(component)
+  subdir_done()
+endif
+
 portico_libraries = ['window']
 portico_compile_args = ['-DPORTICO_HAVE_WINDOW=1']
 if opt_audio

@@ -480,6 +480,27 @@ fn a_failed_call_carries_the_gfx_diagnostic() {
 }
 
 #[test]
+fn font_error_does_not_inherit_a_snapshot_diagnostic() {
+    let mut ui = Ui::headless().unwrap();
+    let Err(portico_ui::Error::Render(previous)) = ui.snapshot() else {
+        panic!("a snapshot before the first frame must fail");
+    };
+    assert_eq!(
+        previous.function.as_deref(),
+        Some("portico_ui_snapshot_create")
+    );
+
+    // An invalid font returns a different code without writing a gfx diagnostic.
+    let Err(portico_ui::Error::Create(font)) = ui.register_font(&[], portico_ui::FontFamily::Sans)
+    else {
+        panic!("an empty font must fail");
+    };
+    assert_ne!(font.code, previous.code);
+    assert!(font.function.is_none(), "{font}");
+    assert!(font.message.is_none(), "{font}");
+}
+
+#[test]
 fn frame_focus_targets_only_the_field_in_the_current_scope() {
     let mut ui = Ui::headless().unwrap();
     let mut fields = [TextBuf::new(32, ""), TextBuf::new(32, "")];

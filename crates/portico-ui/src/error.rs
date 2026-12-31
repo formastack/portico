@@ -23,14 +23,8 @@ pub enum Error {
 
 /// The gfx diagnostic behind a failed ui call.
 ///
-/// `portico_ui_sys` binds the enum from its own build of the C headers, so its
-/// `optics_gfx_result` is a nominally distinct type from `optics_gfx::sys`'s even though both
-/// mirror the same C enum. Bridging on the discriminant would need a
-/// `TryFrom<i32>` that bindgen does not emit, and would be a conversion whose
-/// only purpose is to satisfy the type checker. Carrying the code plus gfx's
-/// own rendered diagnostic instead keeps the information and skips the dance: the
-/// message is what a human needs, and it comes from the same thread-local slot
-/// either way.
+/// `portico_ui_sys` re-exports Optics' result type. The linked libraries share
+/// one thread-local diagnostic slot, which can still describe an earlier error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GfxDiagnostic {
     /// The `optics_gfx_result` discriminant, as gfx reported it.
@@ -61,11 +55,8 @@ impl GfxDiagnostic {
     }
 
     fn read(rc: sys::optics_gfx_result) -> Self {
-        /* Read the thread-local slot *here*, at the failure site: gfx overwrites
-         * it on the next failing call, so a later read would describe a different
-         * error — or none. `last()` returns `None` when the slot is empty or
-         * holds an unrelated code, which is the "no detail recorded" case. */
-        match optics_gfx::ErrorInfo::last() {
+        // Copy matching details immediately, before another call overwrites the slot.
+        match optics_gfx::ErrorInfo::last_if_code(rc) {
             Some(info) => GfxDiagnostic {
                 code: rc as i32,
                 code_name: format!("{rc:?}"),
@@ -105,12 +96,7 @@ impl std::fmt::Display for GfxDiagnostic {
 }
 
 impl Error {
-    /// Build from a gfx result, reading the thread-local diagnostic while it
-    /// still describes *this* call.
-    ///
-    /// `optics_gfx::ErrorInfo::last_if` declines a stale diagnostic whose code belongs
-    /// to a different call, so a missing detail means "gfx did not record one
-    /// for this code" rather than "the detail was lost on the way here".
+    /// Capture the result and any matching gfx diagnostic at the failure site.
     pub(crate) fn from_result(ctor: fn(GfxDiagnostic) -> Self, rc: sys::optics_gfx_result) -> Self {
         ctor(GfxDiagnostic::read(rc))
     }

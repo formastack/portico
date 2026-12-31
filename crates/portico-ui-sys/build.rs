@@ -1,9 +1,11 @@
 //! Build script for `portico-ui-sys`.
 
-use optics_build::{SysLibConfig, probe_and_link, write_bindings};
+#[path = "../graphics_build.rs"]
+mod graphics_build;
+use optics_build::{SysLibConfig, write_bindings};
 
 fn main() {
-    let probed = probe_and_link(&SysLibConfig {
+    let probed = graphics_build::probe_and_link(&SysLibConfig {
         pkg_name: "portico-ui",
         env_prefix: "PORTICO_UI",
         dep_env_prefixes: &["OPTICS_TEXT", "OPTICS_GFX"],

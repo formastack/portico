@@ -67,7 +67,7 @@ A matching installed Optics SDK also works. Omit `-Dpkg_config_path` when
 pkg-config already finds the SDK. Use `-Dui=false` to build the adapter
 without widgets. The [Rust graphics workspace](crates/Cargo.toml) uses
 a pinned Optics Git revision. Use that same revision for the native SDK.
-Portico 0.0.1 targets Optics 0.0.138. Rebuild older consumers with the
+This checkout targets Optics 0.0.139. Rebuild older consumers with the
 split SDK. For the checkouts above, test both workspaces from Portico.
 
 ```sh
