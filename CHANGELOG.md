@@ -1,6 +1,14 @@
 # Portico changelog
 
-## Unreleased
+## [Unreleased]
+
+## [0.0.1] - 2026-12-31
+
+First independent Portico source release. Migration notes refer to clients
+of the combined Optics SDK or development snapshots. Rebuild native and Rust
+dependents together.
+
+### Platform and migration
 
 - Stream each Android qualification APK in full so a sibling `.idsig`
   cannot silently switch the startup test to incremental installation.
@@ -8,7 +16,7 @@
   when Meson prefers static libraries.
 - **Breaking version check.** Pass the exact header version to each
   `*_version_check`. Use `*_version_number` for version ordering.
-- Target the independent Optics 0.1.0 SDK for graphics. Platform-only
+- Target [Optics 0.0.138](https://github.com/formastack/optics/releases/tag/v0.0.138) for graphics. Platform-only
   packages still have no Optics dependency.
 - **Breaking drag API.** Remove the unused UI source `preview_rect`.
   Deliver drops only through the drop handler. Respect allowed source
@@ -49,7 +57,7 @@
 - Build native windows, events, PCM output and controllers independently
   of Optics. The root Cargo workspace also provides application directories
   and Android startup. The graphics workspace lives under `crates/`.
-- **Breaking window ABI change in 0.0.138.** Use `portico_window_run` with
+- **Breaking window ABI change.** Use `portico_window_run` with
   your own renderer. Optics device callbacks, Canvas recording and pixel
   readback move to `portico-render`. Observe pause and resume through
   `on_event`. Rebuild all native and Rust consumers.
@@ -98,3 +106,10 @@
   Optics. Install Portico headers, libraries and pkg-config files separately.
   The [migration guide](README.md#migrate-an-existing-client) covers C,
   Rust and Android entry points.
+
+### Platform coverage
+
+- CI covers isolated Wayland sessions, Windows builds and Android cross
+  builds. Android Activity behavior, physical displays, audio devices and
+  controller hotplug require target hardware qualification. macOS CI was
+  not run for this release.

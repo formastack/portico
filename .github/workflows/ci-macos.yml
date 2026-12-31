@@ -1,0 +1,54 @@
+name: ci-macos
+
+on:
+  workflow_dispatch:
+    inputs:
+      owner_approved:
+        description: The repository owner explicitly approved this macOS run
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS 26 arm64 (LLVM, headless)
+    # Require a new, explicitly approved dispatch for each run, including retries.
+    if: github.event_name == 'workflow_dispatch' && inputs.owner_approved && github.run_attempt == '1'
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: portico
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portico
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./portico/.github/actions/checkout-optics
+      - uses: ./optics/.github/actions/setup-macos
+
+      - name: Build the pinned Optics SDK
+        run: |
+          meson setup ../optics/build ../optics --buildtype=release -Dshader_mode=source
+          meson compile -C ../optics/build
+
+      - name: Build Portico and check Cocoa linkage
+        run: |
+          meson setup build --buildtype=release -Drender=enabled -Dtests=true \
+            -Dpkg_config_path="$GITHUB_WORKSPACE/optics/build/meson-uninstalled"
+          meson compile -C build
+          window=build/libs/window/libportico_window.dylib
+          test "$(lipo -archs "$window")" = arm64
+          otool -L "$window" | grep -E '(Cocoa|AppKit)\.framework/'
+
+      - name: Run headless suites
+        run: |
+          meson test -C build --no-rebuild --print-errorlogs \
+            --suite unit --suite e2e --suite lint --suite tooling

@@ -28,6 +28,33 @@ with the same builds and the committed lockfile. It verifies the installed
 SDKs independently of local Cargo patches.
 Include user-visible changes in the [changelog](../../../CHANGELOG.md).
 
+## Source publication
+
+Run the pull request checks and the Wayland workloads below. After the
+squash merge, require successful Linux and cross-platform workflows on
+the exact main commit. Use the `portico-source` artifact from that main
+[CI run](../../../.github/workflows/ci.yml). The standalone platform job
+builds and tests from the extracted archive. The archive includes both
+lockfiles. Install the pinned Optics SDK separately for graphics builds.
+
+Check the commit and the archive before creating a signed, annotated
+`vX.Y.Z` tag. From the checkout, with the downloaded files in `$assets`,
+run the following checks using the release version as `$version`.
+
+```sh
+set -eu
+name="portico-$version"
+(cd "$assets" && sha256sum -c "$name.tar.gz.sha256sum")
+gzip -dc "$assets/$name.tar.gz" > "$assets/$name.tar"
+test "$(git get-tar-commit-id < "$assets/$name.tar")" = "$(git rev-parse HEAD)"
+git -c tar.umask=0002 archive --format=tar --prefix="$name/" HEAD |
+  cmp - "$assets/$name.tar"
+```
+
+Attach the tested gzip file and its checksum to the GitHub release.
+Verify both downloads and the tag target after publication. Record
+device and platform limits with the release notes.
+
 ## Manual Pre-Release Smoke Run
 
 Run the [native examples](../../how-to/run-and-explore-examples.md).
@@ -66,7 +93,8 @@ device runners and signing credentials outside public CI.
 
 ### Metal 4 status
 
-macOS CI is disabled. Do not claim device conformance without hardware evidence.
+[macOS CI requires manual approval](testing.md#macos-verification-status).
+Do not claim device conformance without hardware evidence.
 
 ## Wayland stability in CI
 

@@ -60,7 +60,8 @@
   - Windows CI builds with MSYS2 CLANG64 and UCRT64. It still needs
     Narrator/NVDA tests on hardware.
   - A [previous macOS build](cross-platform.md#support-tiers) compiled the
-    Cocoa transport. macOS CI is disabled. VoiceOver tests on hardware remain open.
+    Cocoa transport. [macOS CI](guides/testing.md#macos-verification-status)
+    requires manual approval. VoiceOver tests on hardware remain open.
 
   The shared mapping in `a11y_util.c` has unit tests for affordances, UIA
   control types and AX roles. Android also ships a virtual accessibility node

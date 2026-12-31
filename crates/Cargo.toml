@@ -5,7 +5,7 @@ members = ["portico-render-sys", "portico-app", "portico-app-sys", "portico-ui",
 exclude = ["portico-window", "portico-window-sys", "portico-android", "portico-platform", "portico-build"]
 
 [workspace.package]
-version = "0.0.138"
+version = "0.0.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/formastack/portico"
@@ -13,13 +13,13 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 # The Rust and native dependencies must target the same Optics revision.
-optics-build = { git = "https://github.com/formastack/optics", rev = "716ba003f06c3dfebcc8d1b1d97d1256152eb436", version = "=0.1.0" }
-optics-gfx = { git = "https://github.com/formastack/optics", rev = "716ba003f06c3dfebcc8d1b1d97d1256152eb436", version = "=0.1.0" }
-optics-gfx-sys = { git = "https://github.com/formastack/optics", rev = "716ba003f06c3dfebcc8d1b1d97d1256152eb436", version = "=0.1.0" }
+optics-build = { git = "https://github.com/formastack/optics", rev = "7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c", version = "=0.0.138" }
+optics-gfx = { git = "https://github.com/formastack/optics", rev = "7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c", version = "=0.0.138" }
+optics-gfx-sys = { git = "https://github.com/formastack/optics", rev = "7b04eccfd24c6653fde3ec659c4a5e57b69dbe9c", version = "=0.0.138" }
 
-portico-render-sys = { path = "portico-render-sys", version = "0.0.138" }
-portico-app-sys = { path = "portico-app-sys", version = "0.0.138" }
-portico-ui = { path = "portico-ui", version = "0.0.138" }
-portico-ui-sys = { path = "portico-ui-sys", version = "0.0.138" }
-portico-window = { path = "portico-window", version = "0.0.138" }
-portico-window-sys = { path = "portico-window-sys", version = "0.0.138" }
+portico-render-sys = { path = "portico-render-sys", version = "0.0.1" }
+portico-app-sys = { path = "portico-app-sys", version = "0.0.1" }
+portico-ui = { path = "portico-ui", version = "0.0.1" }
+portico-ui-sys = { path = "portico-ui-sys", version = "0.0.1" }
+portico-window = { path = "portico-window", version = "0.0.1" }
+portico-window-sys = { path = "portico-window-sys", version = "0.0.1" }

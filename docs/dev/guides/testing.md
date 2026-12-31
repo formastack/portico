@@ -206,7 +206,16 @@ process restart, use [Android qualification](android-qualification.md).
 
 #### macOS verification status
 
-macOS CI remains disabled. Record any local hardware evidence separately.
+[ci-macos](../../../.github/workflows/ci-macos.yml) runs only by manual
+dispatch. Obtain the repository owner's explicit permission for each run
+as required by `AGENTS.md`, then select the revision and confirm
+`owner_approved` (off by default). Retries require a new dispatch.
+Pushes, pull requests and tags never schedule a macOS runner.
+
+The macOS 26 arm64 job builds the locked Optics revision and Portico,
+checks Cocoa linkage and runs headless suites. Record both revisions
+and the workflow run when reporting a result. Record evidence for Metal
+presentation, input and VoiceOver separately on real hardware.
 See [Metal 4 status](release.md#metal-4-status).
 
 ### Compare performance baselines

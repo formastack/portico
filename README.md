@@ -67,7 +67,7 @@ A matching installed Optics SDK also works. Omit `-Dpkg_config_path` when
 pkg-config already finds the SDK. Use `-Dui=false` to build the adapter
 without widgets. The [Rust graphics workspace](crates/Cargo.toml) uses
 a pinned Optics Git revision. Use that same revision for the native SDK.
-Portico 0.0.138 targets Optics 0.1.0. Rebuild older consumers with the
+Portico 0.0.1 targets Optics 0.0.138. Rebuild older consumers with the
 split SDK. For the checkouts above, test both workspaces from Portico.
 
 ```sh
@@ -106,7 +106,7 @@ The root platform workspace remains independent of Optics.
 
 ## Migrate an existing client
 
-Portico 0.0.138 changes the window and UI ABIs. Rebuild C and Rust dependents.
+Portico 0.0.1 changes the window and UI ABIs. Rebuild C and Rust dependents.
 Use `portico_window_opts` for native attach, frame and detach. Observe
 [pause and resume events](docs/reference/api.md#application-activity) in
 `on_event`. Move Optics start, stop, record and prepare callbacks to

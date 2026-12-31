@@ -28,9 +28,11 @@ incompatible combination in a downstream application.
 ## Decision
 
 Replace the fixed 0.0.137 constraint in the consequences of ADR-0002
-with an independently updated, exact SDK requirement. Preserve the root
-platform workspace and its isolated lockfile. The following boundaries
-apply to graphics consumers.
+with an independently updated, exact SDK requirement. The 0.0.138
+Portico number in that record was a development target inherited from
+the combined distribution. Start the independent Portico release series
+at 0.0.1 with Optics 0.0.138. Preserve the root platform workspace and
+its isolated lockfile. The following boundaries apply to graphics consumers.
 
 - Optics owns the SDK version, its libraries, headers, shaders and Rust
   bindings. Portico owns the set of Optics packages used by render, UI
