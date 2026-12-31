@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-31
+
 - The graphics packages now require Optics 0.0.139. Renderer-only Rust
   builds skip the native text stack. UI and application builds enable it.
 - Rust builds from source now compile each required Portico library
@@ -17,6 +19,9 @@
   transitions, so resuming input with a held button does not repeat a toggle.
 - Use `portico_gamepad::trigger_held` to give an analog trigger separate
   press and release thresholds while retaining its raw value.
+
+Physical audio and controller devices, display timing, Android devices and
+macOS Metal 4 rendering remain unverified for this release.
 
 ## [0.0.1] - 2026-12-31
 

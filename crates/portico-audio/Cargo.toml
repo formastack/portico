@@ -11,7 +11,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-portico-audio-sys = { path = "../portico-audio-sys", version = "0.0.1" }
+portico-audio-sys = { path = "../portico-audio-sys", version = "0.0.2" }
 
 [build-dependencies]
 portico-build.workspace = true

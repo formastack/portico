@@ -5,7 +5,7 @@ members = ["portico-render-sys", "portico-app", "portico-app-sys", "portico-ui",
 exclude = ["portico-window", "portico-window-sys", "portico-android", "portico-platform", "portico-build"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/formastack/portico"
@@ -17,10 +17,10 @@ optics-build = { git = "https://github.com/formastack/optics", rev = "a181fd66a7
 optics-gfx = { git = "https://github.com/formastack/optics", rev = "a181fd66a7b53e20963caf0729915c6092ce3126", version = "=0.0.139" }
 optics-gfx-sys = { git = "https://github.com/formastack/optics", rev = "a181fd66a7b53e20963caf0729915c6092ce3126", version = "=0.0.139", default-features = false }
 
-portico-build = { path = "portico-build", version = "0.0.1" }
-portico-render-sys = { path = "portico-render-sys", version = "0.0.1" }
-portico-app-sys = { path = "portico-app-sys", version = "0.0.1" }
-portico-ui = { path = "portico-ui", version = "0.0.1" }
-portico-ui-sys = { path = "portico-ui-sys", version = "0.0.1" }
-portico-window = { path = "portico-window", version = "0.0.1" }
-portico-window-sys = { path = "portico-window-sys", version = "0.0.1" }
+portico-build = { path = "portico-build", version = "0.0.2" }
+portico-render-sys = { path = "portico-render-sys", version = "0.0.2" }
+portico-app-sys = { path = "portico-app-sys", version = "0.0.2" }
+portico-ui = { path = "portico-ui", version = "0.0.2" }
+portico-ui-sys = { path = "portico-ui-sys", version = "0.0.2" }
+portico-window = { path = "portico-window", version = "0.0.2" }
+portico-window-sys = { path = "portico-window-sys", version = "0.0.2" }

@@ -1,5 +1,5 @@
 project('portico', 'c',
-  version : '0.0.1',
+  version : '0.0.2',
   license : 'MIT',
   meson_version : '>=1.8.0',
   default_options : ['c_std=c23', 'warning_level=3', 'default_library=both', 'b_ndebug=if-release'],
