@@ -5,6 +5,7 @@
 #include "input/platform_input.h"
 #include "input/platform_text.h"
 #include "platform_internal.h"
+#include "ui_host.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -21,6 +22,12 @@ typedef struct hl_post_job {
     struct hl_post_job *next;
 } hl_post_job;
 
+typedef struct hl_text {
+    size_t len;
+    unsigned refs;
+    char utf8[];
+} hl_text;
+
 struct portico_window_headless {
     int32_t width;
     int32_t height;
@@ -34,7 +41,7 @@ struct portico_window_headless {
     bool anim_requested;
     bool mark_static;
     bool skip_render;
-    uint32_t wake_delay_ms;
+    uint32_t last_clear_color;
     uint64_t frame_count;
     uint64_t event_sequence;
 
@@ -47,8 +54,10 @@ struct portico_window_headless {
     bool has_scale_delta;
 
     /* Local clipboard storage so headless copy/paste works self-contained. */
-    char *clipboard_text;
-    size_t clipboard_len;
+    hl_text *clipboard, *pending_paste;
+
+    bool touch_active;
+    uint32_t touch_id;
 
     /* Intrusive live-session list + per-session main-thread FIFO post queue
      * protected by g_hl_lock so worker threads can call portico_app_post(). */
@@ -61,6 +70,12 @@ static _Thread_local portico_window_headless *g_active_hl = nullptr;
 static _Thread_local portico_window_headless *g_thread_last_hl = nullptr;
 static atomic_flag g_hl_lock = ATOMIC_FLAG_INIT;
 static portico_window_headless *g_hl_live_head = nullptr;
+
+static portico_window_headless *hl_enter(portico_window_headless *s) {
+    portico_window_headless *prev = g_active_hl;
+    g_active_hl = g_thread_last_hl = s;
+    return prev;
+}
 
 static void hl_lock(void) {
     while (atomic_flag_test_and_set_explicit(&g_hl_lock, memory_order_acquire)) {
@@ -152,14 +167,6 @@ void portico_window_headless__request_animation_frame(void) {
         g_active_hl->anim_requested = true;
 }
 
-void portico_window_headless__schedule_wake_ms(uint32_t delay_ms) {
-    if (!g_active_hl)
-        return;
-    uint32_t clamped = delay_ms == 0 ? 1u : delay_ms;
-    if (g_active_hl->wake_delay_ms == 0 || clamped < g_active_hl->wake_delay_ms)
-        g_active_hl->wake_delay_ms = clamped;
-}
-
 void portico_window_headless__record_mark_static(void) {
     if (g_active_hl)
         g_active_hl->mark_static = true;
@@ -217,29 +224,37 @@ int portico_window_headless__post_to_main_thread(portico_window_main_thread_fn f
 /*  Self-contained clipboard service for the UI host                   */
 /* ------------------------------------------------------------------ */
 
+static void hl_release_text(hl_text *text) {
+    if (text && !--text->refs)
+        free(text);
+}
+
 static void hl_clip_set_text(const char *utf8, size_t len, void *user) {
     portico_window_headless *s = user;
-    if (!s)
-        return;
-    free(s->clipboard_text);
-    s->clipboard_text = nullptr;
-    s->clipboard_len = 0;
-    if (!utf8 || len == 0)
-        return;
-    char *copy = malloc(len + 1u);
-    if (!copy)
-        return;
-    memcpy(copy, utf8, len);
-    copy[len] = '\0';
-    s->clipboard_text = copy;
-    s->clipboard_len = len;
+    hl_text *copy = nullptr;
+    if (utf8 && len) {
+        if (len > SIZE_MAX - sizeof *copy - 1)
+            return;
+        copy = malloc(sizeof *copy + len + 1);
+        if (!copy)
+            return;
+        copy->refs = 1;
+        copy->len = len;
+        memcpy(copy->utf8, utf8, len);
+        copy->utf8[len] = '\0';
+    }
+    hl_release_text(s->clipboard);
+    s->clipboard = copy;
 }
 
 static void hl_clip_request_text(void *user) {
+    /* Snapshot the selection now. Deliver the latest request between
+     * frames, even if a later copy replaces the clipboard. */
     portico_window_headless *s = user;
-    if (!s || !s->hooks.ui || !s->hooks.ui->paste || !s->clipboard_text)
-        return;
-    s->hooks.ui->paste(s->hooks.ui->user, s->clipboard_text, s->clipboard_len);
+    hl_release_text(s->pending_paste);
+    s->pending_paste = s->clipboard;
+    if (s->pending_paste)
+        ++s->pending_paste->refs;
 }
 
 static portico_window_headless_frame hl_frame(portico_window_headless *s) {
@@ -271,9 +286,7 @@ PORTICO_WINDOW_API bool portico_window_headless_create(const portico_window_head
 
     s->need_full_damage = true;
 
-    portico_window_headless *prev = g_active_hl;
-    g_active_hl = s;
-    g_thread_last_hl = s;
+    portico_window_headless *prev = hl_enter(s);
     hl_register_live(s);
 
     const portico_window_ui_services services = {.clipboard_set_text = hl_clip_set_text,
@@ -315,25 +328,42 @@ PORTICO_WINDOW_API void portico_window_headless_destroy(portico_window_headless 
     if (g_thread_last_hl == s)
         g_thread_last_hl = nullptr;
 
-    free(s->clipboard_text);
+    hl_release_text(s->pending_paste);
+    hl_release_text(s->clipboard);
     free(s);
+}
+
+static void hl_cancel_touch(portico_window_headless *s) {
+    if (!s->touch_active)
+        return;
+    s->touch_active = false;
+    s->has_input_delta = true;
+    s->input.pointer_kind = PORTICO_WINDOW_POINTER_TOUCH;
+    s->input.cursor = (portico_window_point){-1.0e9f, -1.0e9f};
+    s->input.mouse_released[PORTICO_WINDOW_BUTTON_LEFT] = true;
+    s->input.mouse_down[PORTICO_WINDOW_BUTTON_LEFT] = false;
+    s->input.mouse_pressed[PORTICO_WINDOW_BUTTON_LEFT] = false;
 }
 
 PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headless *s,
                                                            const portico_window_event *in_ev) {
-    if (!s || !in_ev || in_ev->type == PORTICO_WINDOW_EVENT_NONE)
+    if (!s || !in_ev || in_ev->type == PORTICO_WINDOW_EVENT_NONE ||
+        in_ev->type > PORTICO_WINDOW_EVENT_PAUSED)
         return false;
 
     portico_window_event ev = *in_ev;
 
-    portico_window_headless *prev = g_active_hl;
-    g_active_hl = s;
-    g_thread_last_hl = s;
+    portico_window_headless *prev = hl_enter(s);
     bool survived = portico_window__event_seam_emit_with(s->hooks.on_event, s->hooks.user,
                                                          &s->event_sequence, &ev);
-    g_active_hl = prev;
-    if (!survived)
+    if (!survived) {
+        if (in_ev->type == PORTICO_WINDOW_EVENT_TOUCH && in_ev->touch.id == s->touch_id &&
+            (in_ev->touch.phase == PORTICO_WINDOW_TOUCH_UP ||
+             in_ev->touch.phase == PORTICO_WINDOW_TOUCH_CANCEL))
+            hl_cancel_touch(s);
+        g_active_hl = prev;
         return false;
+    }
 
     s->has_input_delta = true;
 
@@ -358,30 +388,32 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
                 s->input.mouse_released[ev.button.button] = true;
         }
         break;
-    case PORTICO_WINDOW_EVENT_TOUCH:
-        if (ev.touch.primary) {
-            s->input.pointer_kind = PORTICO_WINDOW_POINTER_TOUCH;
-            const int L = PORTICO_WINDOW_BUTTON_LEFT;
-            if (ev.touch.phase == PORTICO_WINDOW_TOUCH_CANCEL) {
-                s->input.cursor = (portico_window_point){-1.0e9f, -1.0e9f};
-                if (s->input.mouse_down[L])
-                    s->input.mouse_released[L] = true;
-                s->input.mouse_down[L] = false;
-                s->input.mouse_pressed[L] = false;
-            } else {
-                s->input.cursor = (portico_window_point){ev.touch.x, ev.touch.y};
-                if (ev.touch.phase == PORTICO_WINDOW_TOUCH_DOWN) {
-                    if (!s->input.mouse_down[L])
-                        s->input.mouse_pressed[L] = true;
-                    s->input.mouse_down[L] = true;
-                } else if (ev.touch.phase == PORTICO_WINDOW_TOUCH_UP) {
-                    if (s->input.mouse_down[L])
-                        s->input.mouse_released[L] = true;
-                    s->input.mouse_down[L] = false;
-                }
-            }
+    case PORTICO_WINDOW_EVENT_TOUCH: {
+        /* Contact identity, primary status and phase come from the device.
+         * Only a surviving primary DOWN starts pointer emulation. */
+        const portico_window_event_touch touch =
+            in_ev->type == PORTICO_WINDOW_EVENT_TOUCH ? in_ev->touch : ev.touch;
+        if (touch.phase == PORTICO_WINDOW_TOUCH_DOWN && touch.primary && !s->touch_active) {
+            s->touch_active = true;
+            s->touch_id = touch.id;
+            s->input.mouse_down[PORTICO_WINDOW_BUTTON_LEFT] = true;
+            s->input.mouse_pressed[PORTICO_WINDOW_BUTTON_LEFT] = true;
+        }
+        if (!s->touch_active || touch.id != s->touch_id)
+            break;
+        if (touch.phase == PORTICO_WINDOW_TOUCH_CANCEL) {
+            hl_cancel_touch(s);
+            break;
+        }
+        s->input.pointer_kind = PORTICO_WINDOW_POINTER_TOUCH;
+        s->input.cursor = (portico_window_point){ev.touch.x, ev.touch.y};
+        if (touch.phase == PORTICO_WINDOW_TOUCH_UP) {
+            s->touch_active = false;
+            s->input.mouse_down[PORTICO_WINDOW_BUTTON_LEFT] = false;
+            s->input.mouse_released[PORTICO_WINDOW_BUTTON_LEFT] = true;
         }
         break;
+    }
     case PORTICO_WINDOW_EVENT_SCROLL:
         if (ev.scroll.continuous) {
             s->input.scroll_pixels_x += ev.scroll.dx;
@@ -406,13 +438,7 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
         }
         break;
     case PORTICO_WINDOW_EVENT_PREEDIT:
-        if (ev.preedit.utf8 && ev.preedit.len > 0) {
-            s->input.preedit_utf8[0] = '\0';
-            portico_window_utf8_append(s->input.preedit_utf8, sizeof s->input.preedit_utf8,
-                                       ev.preedit.utf8, ev.preedit.len);
-        } else {
-            s->input.preedit_utf8[0] = '\0';
-        }
+        ev.preedit = portico_window_fold_preedit(s->input.preedit_utf8, ev.preedit);
         s->input.preedit_cursor = ev.preedit.cursor;
         s->input.preedit_sel_lo = ev.preedit.sel_lo;
         s->input.preedit_sel_hi = ev.preedit.sel_hi;
@@ -430,9 +456,9 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
         s->input.pen_eraser = ev.tablet.eraser;
         break;
     case PORTICO_WINDOW_EVENT_DND:
-        if (s->hooks.ui && s->hooks.ui->drop && ev.dnd.text && ev.dnd.len > 0) {
-            s->hooks.ui->drop(s->hooks.ui->user, ev.dnd.text, ev.dnd.len,
-                              (portico_window_point){ev.dnd.x, ev.dnd.y});
+        if (ev.dnd.text && ev.dnd.len > 0) {
+            portico_window__ui_drop(s->hooks.ui, ev.dnd.text, ev.dnd.len,
+                                    (portico_window_point){ev.dnd.x, ev.dnd.y});
         }
         break;
     case PORTICO_WINDOW_EVENT_RESIZE:
@@ -453,8 +479,10 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
         }
         break;
     case PORTICO_WINDOW_EVENT_FOCUS:
-        if (!ev.focus.focused)
+        if (!ev.focus.focused) {
+            hl_cancel_touch(s);
             portico_window_clear_held_keys(&s->input.key_state, &s->input.mods);
+        }
         break;
     case PORTICO_WINDOW_EVENT_CLOSE:
         s->closed = true;
@@ -464,6 +492,7 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
         break;
     }
 
+    g_active_hl = prev;
     return true;
 }
 
@@ -490,9 +519,7 @@ PORTICO_WINDOW_API bool portico_window_headless_step(portico_window_headless *s,
     if (!s)
         return false;
 
-    portico_window_headless *prev = g_active_hl;
-    g_active_hl = s;
-    g_thread_last_hl = s;
+    portico_window_headless *prev = hl_enter(s);
 
     /* Drain any cross-thread callbacks posted via portico_app_post /
      * portico_window_post_to_main_thread before building this frame. */
@@ -500,9 +527,17 @@ PORTICO_WINDOW_API bool portico_window_headless_step(portico_window_headless *s,
     const bool had_posted = jobs != nullptr;
     hl_run_posts(jobs);
 
+    if (s->pending_paste) {
+        hl_text *paste = s->pending_paste;
+        s->pending_paste = nullptr;
+        s->has_input_delta = true;
+        portico_window__ui_paste(s->hooks.ui, paste->utf8, paste->len);
+        hl_release_text(paste);
+    }
+
     if (s->has_size_delta || s->has_scale_delta) {
-        if (s->has_scale_delta && s->hooks.ui && s->hooks.ui->set_scale)
-            s->hooks.ui->set_scale(s->hooks.ui->user, s->scale);
+        if (s->has_scale_delta)
+            portico_window__ui_set_scale(s->hooks.ui, s->scale);
 
         s->px_width = hl_scaled_dim(s->width, s->scale);
         s->px_height = hl_scaled_dim(s->height, s->scale);
@@ -514,16 +549,14 @@ PORTICO_WINDOW_API bool portico_window_headless_step(portico_window_headless *s,
     s->anim_requested = false;
     s->mark_static = false;
     s->skip_render = false;
-    s->wake_delay_ms = 0u;
 
     s->input.display_size = (portico_window_point){(float)s->width, (float)s->height};
     s->input.dt_seconds = (isfinite(dt_seconds) && dt_seconds > 0.0f) ? dt_seconds : HL_DEFAULT_DT;
 
-    portico_window_ui_frame report = {
-        .clear_color = UINT32_C(0xff000000),
-    };
-    if (s->hooks.ui && s->hooks.ui->frame)
-        s->hooks.ui->frame(s->hooks.ui->user, &s->input, &report);
+    portico_window_ui_frame report;
+    portico_window__ui_frame(s->hooks.ui, &s->input, &report);
+    if (report.clear_color != s->last_clear_color)
+        s->need_full_damage = true;
 
     const bool had_input = s->has_input_delta;
 
@@ -545,8 +578,10 @@ PORTICO_WINDOW_API bool portico_window_headless_step(portico_window_headless *s,
     hl_clear_edge_input(s);
     s->last_presented = ok;
     s->need_full_damage = !ok;
-    if (ok)
+    if (ok) {
+        s->last_clear_color = report.clear_color;
         ++s->frame_count;
+    }
     g_active_hl = prev;
     return ok;
 }
@@ -579,19 +614,25 @@ PORTICO_WINDOW_API void portico_window_headless_a11y_walk(const portico_window_h
                                                           void *visit_user) {
     if (!s || !s->hooks.ui || !s->hooks.ui->a11y_walk || !visit)
         return;
+    portico_window_headless *prev = hl_enter((portico_window_headless *)s);
     s->hooks.ui->a11y_walk(s->hooks.ui->user, visit, visit_user);
+    g_active_hl = prev;
 }
 
 PORTICO_WINDOW_API void portico_window_headless_a11y_activate(portico_window_headless *s,
                                                               portico_window_node_id id) {
     if (!s || !s->hooks.ui || !s->hooks.ui->a11y_activate)
         return;
+    portico_window_headless *prev = hl_enter(s);
     s->hooks.ui->a11y_activate(s->hooks.ui->user, id);
+    g_active_hl = prev;
 }
 
 PORTICO_WINDOW_API void portico_window_headless_a11y_focus(portico_window_headless *s,
                                                            portico_window_node_id id) {
     if (!s || !s->hooks.ui || !s->hooks.ui->a11y_focus)
         return;
+    portico_window_headless *prev = hl_enter(s);
     s->hooks.ui->a11y_focus(s->hooks.ui->user, id);
+    g_active_hl = prev;
 }

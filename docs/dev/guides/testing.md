@@ -80,10 +80,14 @@ for the command, environment and any skipped tests.
 
 On Linux, the playback and output-removal tests use private D-Bus,
 PipeWire and WirePlumber sessions with a virtual sink. Install WirePlumber
-0.5 or newer, `wpctl`, `dbus-run-session`, `pipewire`, `pw-cli`, `pw-dump`
-and `timeout` before configuring the build. Check for `audio_pipewire` and
+0.5 or newer, `wpctl`, `dbus-run-session`, `pipewire`, `pw-cli` and
+`pw-dump` before configuring the build. Check for `audio_pipewire` and
 `audio_sink_removal` in the integration suite. Meson omits these tests when
 the tools are missing. The Ubuntu 26.04 CI jobs require both tests.
+The fixture waits for the private sink to become the default output and
+checks both daemons' exit codes directly. On a server disconnect, WirePlumber must
+observe the disconnect and exit. During sink removal both services must
+stay up. A service crash fails the run even when the client succeeds.
 
 ### Documentation checks
 
@@ -119,6 +123,15 @@ coverage without launching a compositor. If the protocol changes, review
 the output of `meson compile -C build update-wayland-listeners` when that
 target is available. The [platform guide](../cross-platform.md#support-tiers)
 distinguishes native build, rendering and conformance evidence.
+
+Run `meson test -C build wayland_ime` with wayland-server installed to
+check session boundaries, selection updates, late replies and the 4,000-byte
+surrounding-text limit on a private protocol connection. For deployment,
+test the target compositor and input method together. Compose and commit
+in a long multilingual document. Change only the selection anchor, then
+move between two fields during composition. Verify that the new field
+receives only its own text. Check cancellation, undo and focus recovery.
+Record the input method and engine versions alongside the results.
 
 For a physical Vulkan device, pass the driver's manifest and select a
 compatible renderer for the private compositor. For example, on a system
@@ -193,7 +206,16 @@ process restart, use [Android qualification](android-qualification.md).
 
 #### macOS verification status
 
-macOS CI remains disabled. Record any local hardware evidence separately.
+[ci-macos](../../../.github/workflows/ci-macos.yml) runs only by manual
+dispatch. Obtain the repository owner's explicit permission for each run
+as required by `AGENTS.md`, then select the revision and confirm
+`owner_approved` (off by default). Retries require a new dispatch.
+Pushes, pull requests and tags never schedule a macOS runner.
+
+The macOS 26 arm64 job builds the locked Optics revision and Portico,
+checks Cocoa linkage and runs headless suites. Record both revisions
+and the workflow run when reporting a result. Record evidence for Metal
+presentation, input and VoiceOver separately on real hardware.
 See [Metal 4 status](release.md#metal-4-status).
 
 ### Compare performance baselines
@@ -246,6 +268,7 @@ After compiling both native projects, run these from Portico.
 ```sh
 export OPTICS_BUILD_DIR="$(realpath ../optics/build)"
 export PORTICO_BUILD_DIR="$(realpath build)"
+export PKG_CONFIG_PATH="$OPTICS_BUILD_DIR/meson-uninstalled${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
@@ -258,8 +281,16 @@ cargo test --manifest-path crates/Cargo.toml --workspace --locked
 OPTICS_STATIC=1 cargo test --manifest-path crates/Cargo.toml --workspace --locked
 ```
 
+These commands assume the committed graphics lockfile. For a linked
+worktree follow the [local Cargo instructions](../../explanation/rust-bindings.md#verify-each-workspace).
 The final run needs static archives for both projects. For the SDK setup,
 see [the Rust guide](../../how-to/use-portico-from-rust.md).
+
+On Linux, run `python3 -B tools/ci/check-rust-consumer.py build ../optics/build`
+after the graphics workspace tests have populated Cargo's cache. It stages
+the two SDKs and runs an external headless application twice, checking
+pixel readback, the loaded shared libraries and static linkage. The client
+uses the pinned Git dependencies and a temporary lockfile.
 
 The normal Cargo run skips tests that need a live desktop or audio device.
 On x86-64 GNU/Linux, reproduce the isolated window and audio checks from

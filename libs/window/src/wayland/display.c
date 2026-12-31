@@ -316,7 +316,8 @@ static const struct zxdg_exported_v2_listener foreign_exported_listener = {
 void wp_wakeup_kick(void *user) {
     wp_platform *pl = user;
     uint64_t one = 1;
-    (void)!write(pl->wakeup_fd, &one, sizeof one);
+    while (write(pl->wakeup_fd, &one, sizeof one) < 0 && errno == EINTR) {
+    }
 }
 
 bool wp_pump_events(wp_platform *pl, int timeout_ms) {
@@ -392,6 +393,7 @@ bool wp_pump_events(wp_platform *pl, int timeout_ms) {
             uint64_t count;
             while (read(pl->wakeup_fd, &count, sizeof count) == sizeof count) {
             }
+            wp_transfer_drain(pl);
             portico_window_platform_wakeup_drain();
         }
         /* Key repeat tick. Each expiry is one repeated key, capped so a

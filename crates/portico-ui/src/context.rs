@@ -6,9 +6,13 @@ use std::ffi::CString;
 use std::os::raw::c_char;
 use std::ptr;
 
-/// The retained UI context. Owns the persistent tree, layout, and draw list.
-/// Dropping a `Ui` calls `portico_ui_release`.
-pub struct Ui {
+/// An owned UI context. Dropping it releases its persistent tree and draw list.
+pub type Ui = UiContext<'static>;
+
+/// UI operations shared by owned contexts and lifecycle callbacks.
+/// Accept `&mut UiContext<'_>` in helpers that work with either kind.
+pub struct UiContext<'host> {
+    _host: std::marker::PhantomData<&'host mut sys::portico_ui>,
     raw: *mut sys::portico_ui,
     /// True when this handle was borrowed (`borrow_raw`) rather than created;
     /// borrowed handles do NOT destroy the context on drop.
@@ -62,24 +66,54 @@ impl Ui {
         Self::create(ptr::null_mut())
     }
 
-    /// Wrap a live `ui*` you do not own as a borrowed (non-owning) view.
-    /// The returned `Ui` does **not** destroy the context on drop — the
-    /// owner (e.g. window, for its app context) stays in charge. Use this
-    /// when a host hands you a live ui context (inside a start/setup
-    /// callback) and you want the safe surface without taking ownership.
+    /// Wrap a host-owned context without taking ownership.
     ///
     /// # Safety
-    /// `raw` must be a live `ui*` that remains valid for as long as the
-    /// returned `Ui` (or any `&Ui` derived from it) is used, and must not
-    /// be used through any other mutable view simultaneously.
-    pub unsafe fn borrow_raw(raw: *mut sys::portico_ui) -> Ui {
-        Ui {
+    /// `raw` must be live and exclusively borrowed for all of `'host`.
+    pub unsafe fn borrow_raw<'host>(raw: *mut sys::portico_ui) -> UiContext<'host> {
+        UiContext {
             raw,
             borrowed: true,
+            _host: std::marker::PhantomData,
             panic_on_duplicate_id: false,
         }
     }
 
+    /// Create a context bound to an existing gfx device. The device is
+    /// retained for the lifetime of the `Ui`. Use this to embed ui into
+    /// an app that already manages its own gfx/Vulkan setup; pair with
+    /// [`crate::Snapshot::submit`] inside your canvas envelope.
+    ///
+    /// # Safety
+    /// `device` must be a live `optics_gfx_device` obtained from the gfx API and
+    /// must remain valid until this `Ui` is dropped.
+    pub unsafe fn with_device(device: *mut sys::optics_gfx_device) -> Result<Ui, Error> {
+        Self::create(device)
+    }
+
+    fn create(device: *mut sys::optics_gfx_device) -> Result<Ui, Error> {
+        let theme = Theme::dark();
+        let desc = sys::portico_ui_desc {
+            device,
+            theme: &theme.0,
+            ..Default::default()
+        };
+        let mut out: *mut sys::portico_ui = ptr::null_mut();
+        // SAFETY: create copies the theme while it is live. out is a valid slot.
+        let rc = unsafe { sys::portico_ui_create(&desc, &mut out) };
+        if rc != sys::optics_gfx_result::OPTICS_GFX_OK || out.is_null() {
+            return Err(Error::from_result(Error::Create, rc));
+        }
+        Ok(Ui {
+            raw: out,
+            borrowed: false,
+            _host: std::marker::PhantomData,
+            panic_on_duplicate_id: false,
+        })
+    }
+}
+
+impl UiContext<'_> {
     /// Register a custom typeface family from one or more in-memory TTF/OTF/TTC
     /// font faces (ADR-0208, ADR-0228). The engine validates and copies the font
     /// bytes so callers may drop their buffers immediately. Returned handles are
@@ -111,38 +145,6 @@ impl Ui {
         unsafe { sys::portico_ui_unregister_font_family(self.raw, family.raw()) };
     }
 
-    /// Create a context bound to an existing gfx device. The device is
-    /// retained for the lifetime of the `Ui`. Use this to embed ui into
-    /// an app that already manages its own gfx/Vulkan setup; pair with
-    /// [`crate::Snapshot::submit`] inside your canvas envelope.
-    ///
-    /// # Safety
-    /// `device` must be a live `optics_gfx_device` obtained from the gfx API and
-    /// must remain valid until this `Ui` is dropped.
-    pub unsafe fn with_device(device: *mut sys::optics_gfx_device) -> Result<Ui, Error> {
-        Self::create(device)
-    }
-
-    fn create(device: *mut sys::optics_gfx_device) -> Result<Ui, Error> {
-        let theme = Theme::dark();
-        let desc = sys::portico_ui_desc {
-            device,
-            theme: &theme.0,
-            ..Default::default()
-        };
-        let mut out: *mut sys::portico_ui = ptr::null_mut();
-        // SAFETY: create copies the theme while it is live. out is a valid slot.
-        let rc = unsafe { sys::portico_ui_create(&desc, &mut out) };
-        if rc != sys::optics_gfx_result::OPTICS_GFX_OK || out.is_null() {
-            return Err(Error::from_result(Error::Create, rc));
-        }
-        Ok(Ui {
-            raw: out,
-            borrowed: false,
-            panic_on_duplicate_id: false,
-        })
-    }
-
     /// The context's resolved text-editing convention (ADR-0202).
     pub fn key_convention(&self) -> KeyConvention {
         // SAFETY: self.raw is live; the call only reads state.
@@ -172,15 +174,15 @@ impl Ui {
         Stats::from_raw(raw)
     }
 
-    /// Deliver a drag-and-drop payload into the UI at the given position.
+    /// Deliver a copied text drop of at most 1 MiB at the given position.
     pub fn deliver_drop(&mut self, payload: &str, pos: (f32, f32)) {
-        let c = cstr(payload);
         let pt = sys::optics_gfx_point { x: pos.0, y: pos.1 };
         let opts = sys::portico_ui_deliver_drop_opts {
-            payload: c.as_ptr(),
+            payload: payload.as_ptr().cast(),
             len: payload.len(),
             pos: pt,
         };
+        // SAFETY: the UI copies the borrowed byte range before returning.
         unsafe { sys::portico_ui_deliver_drop(self.raw, &opts) };
     }
 
@@ -559,7 +561,7 @@ impl Ui {
     }
 }
 
-impl Drop for Ui {
+impl Drop for UiContext<'_> {
     fn drop(&mut self) {
         if self.borrowed {
             return; // the owner (e.g. window) destroys the context

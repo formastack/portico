@@ -4,6 +4,7 @@
 import argparse
 from collections import Counter
 import gzip
+from itertools import pairwise
 import json
 import math
 from pathlib import Path
@@ -121,6 +122,22 @@ def slowest_submission(submissions):
         "time_ns": now, "writer": writer, "pulse": pulse,
         **millis({f"{key}_ms": ns for key, ns in zip(PRESENT_TIMINGS, timings, strict=True)}),
     }
+
+
+def submissions_missing_feedback(submissions, presented, completed, sizes):
+    """Count successful submissions with no terminal feedback inside the measured run.
+
+    Bound the interval on the client clock by the first and last submissions
+    matched to displayed frames. A trace may start or stop with work in flight.
+    Discards complete a request without producing a presentation timestamp.
+    """
+    displayed = {pulse for pulse in presented if sizes.get(pulse)}
+    if len(displayed) < 2:
+        return None
+    first = next(t for t, _, pulse, _ in submissions if pulse in displayed)
+    last = next(t for t, _, pulse, _ in reversed(submissions) if pulse in displayed)
+    return sum(completed.get(pulse) is None or not sizes.get(pulse)
+               for t, _, pulse, _ in submissions if first <= t <= last)
 
 
 def first_present_by_generation(first, end, fields):
@@ -263,6 +280,8 @@ def analyze(lines, hz, output="unknown", workload="unknown", metadata=None, *, s
         # reuse an object ID after completion, even within the same trace.
         if event in ("request", "discarded", "presented"):
             pulse, feedback = int(fields["pulse"]), int(fields["feedback"])
+            if writer != "main":
+                conflicts.add(pulse)
             if event == "request":
                 requests[pulse] = now if writer == "main" and pulse not in requests else None
                 if pulse in pending or pulse in completed:
@@ -338,18 +357,20 @@ def analyze(lines, hz, output="unknown", workload="unknown", metadata=None, *, s
     report["slowest_submission"] = slowest_submission(submissions)
     matches = list(matched_resizes(resizes, first_presents))
     report["resize_latency"] = resize_latency(events["resize"], matches, requests)
+    for pulse in conflicts:
+        sizes.pop(pulse, None)
+    missing = submissions_missing_feedback(submissions, feedback_pulses, completed, sizes)
     del submissions, requests, resizes, first_presents
     streams = report["streams"]
     span = previous - first if first is not None else 0
-    covered = bool(arrivals) and any(
+    arrivals_backwards = any(b < a for a, b in pairwise(arrivals))
+    covered = bool(arrivals) and not arrivals_backwards and any(
         start <= arrivals[0] <= arrivals[-1] <= end for start, end in visible
     )
     hidden_overlap = bool(arrivals) and any(
         start <= arrivals[-1] and arrivals[0] < end for start, end in hidden
     )
     stats = statistics_ns(intervals)
-    for pulse in conflicts:
-        sizes.pop(pulse, None)
     # Legacy v1 samples omit geometry and always log pulse zero on feedback.
     unmatched = (sum(sizes.get(pulse) is None for pulse in feedback_pulses)
                  if has_geometry else None)
@@ -369,6 +390,7 @@ def analyze(lines, hz, output="unknown", workload="unknown", metadata=None, *, s
         "nonmonotonic": nonmonotonic,
         "duplicate_timestamps": duplicate_timestamps,
         "unmatched_presented": unmatched,
+        "submissions_missing_feedback": missing,
         "invalid_feedback_pulses": len(conflicts) if has_geometry else None,
         "positive_intervals": len(intervals),
         "intervals_ms": millis(stats),
@@ -413,6 +435,8 @@ def analyze(lines, hz, output="unknown", workload="unknown", metadata=None, *, s
         reasons.append("continuous_visibility_unconfirmed")
     if span < MIN_SPAN_NS or not arrivals or arrivals[-1] - arrivals[0] < MIN_SPAN_NS:
         reasons.append("under_30_minutes")
+    if arrivals_backwards:
+        reasons.append("unreliable_feedback_arrivals")
     if nonmonotonic or report["presentation_clock_id"] < 0:
         reasons.append("unreliable_presentation_clock")
     if len(hardware_intervals) != len(intervals) or not hardware_intervals:
@@ -425,6 +449,8 @@ def analyze(lines, hz, output="unknown", workload="unknown", metadata=None, *, s
         reasons.append("feedback_pairing_unverified")
     if conflicts and has_geometry:
         reasons.append("invalid_feedback_sequence")
+    if missing:
+        reasons.append("missing_submission_feedback")
     if unmatched or results[0] < len(arrivals):
         reasons.append("feedback_can_include_bufferless_commits")
     # A zero interval is unknown. Compare nominal whole-Hz rates so a

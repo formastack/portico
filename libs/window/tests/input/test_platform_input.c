@@ -263,6 +263,16 @@ static void test_android_gesture(void) {
     OT_EXPECT(!contacts.count && !in.mouse_down[PORTICO_WINDOW_BUTTON_LEFT]);
     OT_EXPECT(in.mouse_released[PORTICO_WINDOW_BUTTON_LEFT] && in.cursor.x < 0);
     OT_EXPECT(!android_input_gesture(&in));
+    /* The same cancellation applies when the original contact ended
+     * normally but the host consumed its synthetic button release. */
+    android_touch(&contacts, &acc, first);
+    portico_window_input_drain(&acc, &in, size, 0);
+    first.phase = PORTICO_WINDOW_TOUCH_UP;
+    android_touch(&contacts, &acc, first);
+    portico_window_input_drain(&acc, &in, size, 0);
+    OT_EXPECT(!in.mouse_down[PORTICO_WINDOW_BUTTON_LEFT] && in.cursor.x < 0);
+    OT_EXPECT(in.mouse_released[PORTICO_WINDOW_BUTTON_LEFT] && !android_input_gesture(&in));
+    first.phase = PORTICO_WINDOW_TOUCH_DOWN;
     seen.intercept_release = false;
     android_touch(&contacts, &acc, first); /* reuse after CANCEL */
     portico_window_input_drain(&acc, &in, size, 0);

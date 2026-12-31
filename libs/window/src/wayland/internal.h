@@ -4,6 +4,7 @@
 
 #include "a11y/a11y_internal.h"
 #include "a11y/a11y_prefs_internal.h"
+#include "input/drag.h"
 #include "input/platform_input.h"
 #include "input/platform_keymap.h"
 #include "input/platform_text.h"
@@ -14,7 +15,6 @@
 
 #include <portico/window/a11y.h>
 #include <portico/window/cursor.h>
-#include <portico/window/dnd.h>
 #include <portico/window/state.h>
 #include <portico/window/theme.h>
 
@@ -98,33 +98,32 @@ typedef struct wp_output {
  * ever compared, never dereferenced through this struct. */
 struct wp_offer_mimes {
     struct wl_data_offer *offer;
+    uint32_t action;         /* latest negotiated drop action, if any */
     bool uri_list;           /* text/uri-list                */
     bool text_utf8;          /* text/plain;charset=utf-8     */
     bool text_plain;         /* text/plain                   */
     bool gnome_copied_files; /* x-special/gnome-copied-files */
 };
 
+/* text-input-v3 limits the UTF-8 string in set_surrounding_text to 4000 bytes. */
+enum : uint32_t { WP_SURROUNDING_MAX = 4000 };
+
 typedef struct wp_ime_state {
     struct zwp_text_input_manager_v3 *manager;
     struct zwp_text_input_v3 *input;
     struct wl_surface *surface;
 
-    /* Per-widget IM ownership: the text input is enabled exactly while the
-     * window has keyboard focus AND a ui text widget is focused
-     * (re-evaluated once per frame after portico_ui_end — see wp_ime_update).
-     * `surr` is the last surrounding text reported to the compositor, so
-     * set_surrounding_text goes out only on content/cursor changes. */
-    bool active;
-    char *surr;
-    size_t surr_len;
-    uint32_t surr_cursor;
+    uint32_t serial, enabled_serial;
+    uint64_t field_id;
+    bool active, multiline, has_surrounding;
+    char surrounding[WP_SURROUNDING_MAX + 1];
+    uint32_t length, cursor, anchor;
     int32_t cursor_x, cursor_y, cursor_w, cursor_h;
     bool cursor_valid;
 
-    /* Pending IME state (double-buffered by text-input-v3 done event).
-     * commit is sized like portico_window_input.text_utf8: a full-sentence IME
-     * conversion must survive staging before the boundary-aware append
-     * clips it into the per-frame accumulator. */
+    /* Only done publishes a batch for the next input frame. */
+    uint64_t edit_field;
+    uint32_t delete_before, delete_after;
     struct {
         char commit[PORTICO_WINDOW_TEXT_MAX];
         char preedit[PORTICO_WINDOW_PREEDIT_MAX];
@@ -167,6 +166,8 @@ typedef struct wp_platform {
     uint32_t seat_name; /* registry global name (for global_remove) */
     struct zxdg_decoration_manager_v1 *deco_mgr;
 
+    struct wp_transfer *transfers; /* join before closing wakeup_fd */
+    int transfer_cancel_fd;        /* shared while transfers is nonempty */
     struct wl_data_device_manager *data_device_mgr;
     struct wl_data_device *data_device;
     struct wl_data_offer *selection_offer; /* current clipboard offer */
@@ -186,10 +187,10 @@ typedef struct wp_platform {
 
     /* Drag-and-drop source state (ADR-0086) */
     struct wl_data_source *drag_source;
-    portico_window_dnd_source drag_info;
+    portico_window_drag drag_info;
+    uint32_t drag_action;
     char *drag_text_buf;
     size_t drag_text_len;
-    bool drag_active;
 
     /* Primary selection (zwp_primary_selection_unstable_v1): the X11-style
      * middle-click clipboard. clip_set_text mirrors the copy onto it; a
@@ -365,6 +366,13 @@ typedef struct wp_platform {
  * wayland/run.c. */
 extern thread_local wp_platform *g_active_pl;
 
+static inline bool wp_has_grab(const wp_platform *pl) {
+    if (!pl || !pl->seat || !pl->toplevel || portico_window_headless__active())
+        return false;
+    const wp_button_source source = pl->held_by[PORTICO_WINDOW_BUTTON_LEFT];
+    return source == WP_SOURCE_POINTER || source == WP_SOURCE_TOUCH;
+}
+
 /* The event thread must keep dispatching even while a native commit blocks.
  * Register before retrying so an unlock racing the first probe cannot lose
  * our wakeup. Only this thread waits, and only the presenter can block it. */
@@ -437,6 +445,15 @@ void wp_cursor_reset(wp_cursor_target *target);
 void wp_cursor_rescale(wp_platform *pl);
 void wp_cursor_drop_shm(wp_platform *pl);
 void wp_cursor_cleanup(wp_platform *pl);
+
+/* ---- wayland/transfer.c ------------------------------------------- */
+
+/* Reads take ownership of the fd on success. Writes always consume the
+ * fd and snapshot the bytes before returning to the event loop. */
+[[nodiscard]] bool wp_transfer_read(wp_platform *pl, int fd, bool drop, bool strip_crlf);
+void wp_transfer_write(wp_platform *pl, int fd, window_resource kind, const char *text, size_t len);
+void wp_transfer_drain(wp_platform *pl);
+void wp_transfer_stop(wp_platform *pl);
 
 /* ---- wayland/data.c ----------------------------------------------- */
 

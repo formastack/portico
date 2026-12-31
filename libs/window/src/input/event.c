@@ -37,8 +37,14 @@ void portico_window__event_seam_clear(void) {
     /* Native and injected lifecycle events have identical delivery rules. */
     if (ev->type == PORTICO_WINDOW_EVENT_CLOSE || ev->type == PORTICO_WINDOW_EVENT_RESIZE ||
         ev->type == PORTICO_WINDOW_EVENT_SCALE || ev->type == PORTICO_WINDOW_EVENT_FOCUS ||
-        ev->type == PORTICO_WINDOW_EVENT_RESUMED || ev->type == PORTICO_WINDOW_EVENT_PAUSED)
+        ev->type == PORTICO_WINDOW_EVENT_RESUMED || ev->type == PORTICO_WINDOW_EVENT_PAUSED) {
         ev->flags |= PORTICO_WINDOW_EVENT_F_UNDROPPABLE;
+        /* Lifecycle changes are observe-only. Injected events still have to
+         * fold the original type and payload after the callback returns. */
+        portico_window_event observed = *ev;
+        (void)fn(&observed, user);
+        return true;
+    }
 
     /* Snapshot the undroppable flag before the callback: a host that
      * clears it mid-call cannot thereby make a lifecycle event droppable. */

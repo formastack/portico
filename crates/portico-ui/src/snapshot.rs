@@ -1,4 +1,4 @@
-use crate::{A11yNode, A11yRole, Error, Rect, Ui, sys};
+use crate::{A11yNode, A11yRole, Error, Rect, UiContext, sys};
 use std::ptr;
 
 /// Owned immutable visual publication. It may outlive its source UI.
@@ -112,7 +112,7 @@ impl Drop for Snapshot {
 unsafe impl Send for Snapshot {}
 unsafe impl Sync for Snapshot {}
 
-impl Ui {
+impl UiContext<'_> {
     /// Publish owned visuals for the last built frame.
     pub fn snapshot(&mut self) -> Result<Snapshot, Error> {
         let mut raw = ptr::null_mut();

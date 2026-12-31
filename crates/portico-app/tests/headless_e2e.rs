@@ -460,3 +460,33 @@ fn teardown_after_a_callback_panic_preserves_the_first_failure() {
         Some(&"build failed")
     );
 }
+
+#[test]
+fn callback_handles_use_the_host_context_and_child_lists() {
+    use portico_app::gfx::{Encoder, rgba};
+
+    let mut child = Encoder::new().unwrap();
+    child.fill_rect(0., 0., 8., 8., rgba(255, 0, 0, 255));
+    let list = child.finish().unwrap();
+    let mut stopped = false;
+    {
+        let app = HeadlessApp::builder(
+            Config::new("Borrowed handles").unwrap().size(16, 16),
+            HeadlessConfig::cpu(),
+        )
+        .on_start(|mut host| {
+            host.ui().set_language(Some("en"));
+            true
+        })
+        .on_record(|mut host| host.encoder().draw_display_list(&list).unwrap())
+        .on_stop(|mut host| {
+            assert_eq!(host.ui().language(), Some("en"));
+            stopped = true;
+        })
+        .start(|_, _| {})
+        .unwrap();
+        let pixels = app.read_pixels().unwrap();
+        assert_eq!(&pixels[..4], &[255, 0, 0, 255]);
+    }
+    assert!(stopped);
+}

@@ -32,6 +32,11 @@ int main(void) {
     /* --- append --- */
     char buf[8];
 
+    buf[0] = '\0';
+    OT_EXPECT(portico_window_utf8_append(buf, 0, "x", 1) == 0);
+    OT_EXPECT(portico_window_utf8_append(buf, sizeof buf, "x", SIZE_MAX) == 1);
+    OT_EXPECT_STR_EQ(buf, "x");
+
     /* appends within capacity */
     buf[0] = '\0';
     OT_EXPECT(portico_window_utf8_append(buf, sizeof buf, "abc", 3) == 3);
@@ -94,41 +99,6 @@ int main(void) {
     OT_EXPECT(portico_window_utf8_append(big, sizeof big, src, 258) == 255);
     OT_EXPECT(strlen(big) == 255);
     OT_EXPECT(memcmp(big + 252, "\xe6\x97\xa5", 3) == 0);
-
-    /* --- text memento (report-only-on-change for IME surrounding text) --- */
-    char *mem = nullptr;
-    size_t mem_len = 0;
-    uint32_t mem_cursor = 0;
-
-    /* first report: always due */
-    OT_EXPECT(portico_window_text_memento_update(&mem, &mem_len, &mem_cursor, "hello", 5, 5) ==
-              true);
-    OT_EXPECT(mem_len == 5 && mem_cursor == 5);
-    OT_EXPECT(mem && memcmp(mem, "hello", 5) == 0);
-    /* identical text + cursor: not due */
-    OT_EXPECT(portico_window_text_memento_update(&mem, &mem_len, &mem_cursor, "hello", 5, 5) ==
-              false);
-    /* cursor moved: due */
-    OT_EXPECT(portico_window_text_memento_update(&mem, &mem_len, &mem_cursor, "hello", 5, 3) ==
-              true);
-    OT_EXPECT(mem_cursor == 3);
-    /* text changed, same cursor: due */
-    OT_EXPECT(portico_window_text_memento_update(&mem, &mem_len, &mem_cursor, "hellp", 5, 3) ==
-              true);
-    OT_EXPECT(memcmp(mem, "hellp", 5) == 0);
-    /* length changed: due */
-    OT_EXPECT(portico_window_text_memento_update(&mem, &mem_len, &mem_cursor, "hellp!", 6, 3) ==
-              true);
-    OT_EXPECT(mem_len == 6);
-    /* empty text is a valid report */
-    OT_EXPECT(portico_window_text_memento_update(&mem, &mem_len, &mem_cursor, "", 0, 0) == true);
-    OT_EXPECT(mem_len == 0 && mem_cursor == 0);
-    OT_EXPECT(portico_window_text_memento_update(&mem, &mem_len, &mem_cursor, "", 0, 0) == false);
-    /* clear forgets the copy: the next report is due even if identical */
-    portico_window_text_memento_clear(&mem, &mem_len, &mem_cursor);
-    OT_EXPECT(mem == nullptr && mem_len == 0 && mem_cursor == 0);
-    OT_EXPECT(portico_window_text_memento_update(&mem, &mem_len, &mem_cursor, "", 0, 0) == true);
-    portico_window_text_memento_clear(&mem, &mem_len, &mem_cursor);
 
     /* --- portico_window_cp_is_text: what the backends deliver as committed text ---
      *

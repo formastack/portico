@@ -20,7 +20,7 @@
 
 #define PORTICO_GAMEPAD_VERSION_MAJOR 0
 #define PORTICO_GAMEPAD_VERSION_MINOR 0
-#define PORTICO_GAMEPAD_VERSION_PATCH 138
+#define PORTICO_GAMEPAD_VERSION_PATCH 1
 #define PORTICO_GAMEPAD_VERSION_NUMBER                                                             \
     (((uint32_t)PORTICO_GAMEPAD_VERSION_MAJOR << 16) |                                             \
      ((uint32_t)PORTICO_GAMEPAD_VERSION_MINOR << 8) | (uint32_t)PORTICO_GAMEPAD_VERSION_PATCH)
@@ -30,6 +30,7 @@ extern "C" {
 #endif
 PORTICO_GAMEPAD_API void portico_gamepad_version(int *major, int *minor, int *patch);
 PORTICO_GAMEPAD_API uint32_t portico_gamepad_version_number(void);
+/* Return true only for an exact match with the loaded library version. */
 PORTICO_GAMEPAD_API bool portico_gamepad_version_check(int major, int minor, int patch);
 PORTICO_GAMEPAD_API const char *portico_gamepad_version_string(void);
 

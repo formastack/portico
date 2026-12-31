@@ -89,12 +89,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
 
       - name: Prepare the native toolchain and Slang
         run: |
@@ -241,7 +236,6 @@ jobs:
     env:
       CC: clang-22
       CXX: clang++-22
-      PORTICO_BUILD_DIR: ${{ github.workspace }}/build
     steps:
       - uses: actions/checkout@v4
         with:
@@ -255,8 +249,26 @@ jobs:
             libpipewire-0.3-dev pipewire-bin wireplumber dbus-daemon sway ninja-build pkg-config
           pipx install 'meson>=1.8'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Package the source commit and verify the graphics pin
+        shell: bash
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          name="portico-$version"
+          git -c tar.umask=0002 archive --format=tar --prefix="$name/" "$GITHUB_SHA" > "$RUNNER_TEMP/$name.tar"
+          cd "$RUNNER_TEMP"
+          test "$(git get-tar-commit-id < "$name.tar")" = "$GITHUB_SHA"
+          gzip -n -9 "$name.tar"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256sum"
+          tar -xzf "$name.tar.gz"
+          python3 -B "$name/tools/optics_revision.py" --locked
+          {
+            echo "PORTICO_SOURCE_DIR=$RUNNER_TEMP/$name"
+            echo "PORTICO_BUILD_DIR=$RUNNER_TEMP/$name/build"
+          } >> "$GITHUB_ENV"
       - name: Test native C and Rust without Optics
         run: |
+          cd "$PORTICO_SOURCE_DIR"
           meson setup build -Drender=disabled -Daudio=enabled -Dgamepad=enabled -Dtests=true
           meson compile -C build
           meson test -C build --print-errorlogs
@@ -265,10 +277,20 @@ jobs:
           cargo test --workspace --locked
       - name: Test Rust window callbacks and audio playback in isolated sessions
         run: |
+          cd "$PORTICO_SOURCE_DIR"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 -B $PWD/tools/ci/wayland.py run" \
             cargo test --locked -p portico-window --test handler -- --include-ignored
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="dbus-run-session -- python3 -B $PWD/libs/audio/tests/pipewire.py --run" \
             cargo test --locked -p portico-audio --lib -- --include-ignored
+      - name: Retain the tested source archive and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: portico-source
+          path: |
+            ${{ runner.temp }}/portico-*.tar.gz
+            ${{ runner.temp }}/portico-*.tar.gz.sha256sum
+          if-no-files-found: error
+          compression-level: 0
 
   feature-matrix:
     name: canvas-only static build
@@ -284,12 +306,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
       - name: Prepare the native toolchain
         run: |
           bash tools/ci/setup-linux.sh clang-19
@@ -301,6 +318,9 @@ jobs:
           meson compile -C ../optics/build
           meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release -Ddefault_library=static -Dui=false -Dtests=true
           meson compile -C build
+
+      - name: Verify installed static SDK without text
+        run: bash tools/ci/check-installed-prefix.sh build ../optics/build
 
       - name: Test the reduced stack on Lavapipe
         env:
@@ -327,12 +347,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -394,12 +409,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
       - name: Prepare the native toolchain
         run: bash tools/ci/setup-linux.sh clang-19
 
@@ -434,6 +444,9 @@ jobs:
           cargo test --manifest-path crates/Cargo.toml --workspace --locked
           OPTICS_STATIC=1 cargo test --manifest-path crates/Cargo.toml --workspace --locked
 
+      - name: Test an external Rust application with both installed SDKs
+        run: python3 -B tools/ci/check-rust-consumer.py build ../optics/build
+
   rust-crates-msrv:
     name: rust crates (MSRV 1.85.0)
     runs-on: ubuntu-24.04
@@ -447,12 +460,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
       - name: Prepare the native toolchain
         run: bash tools/ci/setup-linux.sh clang-19
 

@@ -30,7 +30,7 @@ name = "hello"
 static = ["portico-render-sys/static", "portico-app-sys/static", "portico-window/static", "portico-ui/static", "optics-gfx/static"]
 
 [target.'cfg(target_os = "android")'.dev-dependencies]
-portico-android = { path = "../portico-android", version = "0.0.138" }
+portico-android = { path = "../portico-android", version = "0.0.1" }
 
 [[example]]
 name = "portico_mobile"

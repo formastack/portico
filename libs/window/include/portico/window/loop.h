@@ -27,7 +27,7 @@ extern "C" {
 
 #define PORTICO_WINDOW_VERSION_MAJOR 0
 #define PORTICO_WINDOW_VERSION_MINOR 0
-#define PORTICO_WINDOW_VERSION_PATCH 138
+#define PORTICO_WINDOW_VERSION_PATCH 1
 
 /* Version fields occupy bits 16–23, 8–15 and 0–7. */
 #define PORTICO_WINDOW_VERSION_NUMBER                                                              \
@@ -36,8 +36,7 @@ extern "C" {
 
 PORTICO_WINDOW_API void portico_window_version(int *major, int *minor, int *patch);
 PORTICO_WINDOW_API uint32_t portico_window_version_number(void);
-/* Requires the same major and at least the requested (minor, patch).
- * Pre-1.0 ABI compatibility requires an exact version match. */
+/* Return true only for an exact match with the loaded library version. */
 PORTICO_WINDOW_API bool portico_window_version_check(int major, int minor, int patch);
 PORTICO_WINDOW_API const char *portico_window_version_string(void);
 

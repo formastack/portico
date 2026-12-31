@@ -140,6 +140,13 @@ void portico_ui_pop_style(portico_ui *ui) {
 /*  Frame lifecycle                                                   */
 /* ------------------------------------------------------------------ */
 
+/* External hosts may fill the entire fixed buffer without room for a
+ * terminator. Preserve complete UTF-8 characters in the copied input. */
+static void terminate_input(char *text, size_t capacity) {
+    if (!memchr(text, '\0', capacity))
+        text[portico_ui__utf8_prefix(text, capacity, capacity - 1)] = '\0';
+}
+
 void portico_ui_begin(portico_ui *ui, const portico_ui_input *input) {
     OPTICS_GFX_PROFILE_FRAME_START("ui.frame");
     OPTICS_GFX_PROFILE_ZONE(z_begin, "ui.begin");
@@ -175,6 +182,8 @@ void portico_ui_begin(portico_ui *ui, const portico_ui_input *input) {
     portico_ui__ghost_begin_frame(ui); /* ghosts survive the reset; clear refresh marks */
 
     ui->input = input ? *input : (portico_ui_input){};
+    terminate_input(ui->input.text_utf8, sizeof ui->input.text_utf8);
+    terminate_input(ui->input.preedit_utf8, sizeof ui->input.preedit_utf8);
     ui->tooltip = (typeof(ui->tooltip)){
         .opacity = 1.0f,
         .suppressed = ui->input.pointer_kind == PORTICO_UI_POINTER_TOUCH ||

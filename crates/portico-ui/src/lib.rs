@@ -82,7 +82,7 @@ pub use builders::{
     ButtonBuilder, ImageBuilder, ImageFit, LabelBuilder, ScrollAnchor, ScrollBuilder,
     SelectableBuilder, SpanHit, TextEditBuilder, TextSpan, ViewportBuilder,
 };
-pub use context::Ui;
+pub use context::{Ui, UiContext};
 pub use error::{Error, GfxDiagnostic};
 pub use feedback::{FeedbackEvent, FeedbackKind};
 pub use frame::{FlexBuilder, Frame, GridBuilder, StackBuilder, TextBuf};
@@ -119,8 +119,7 @@ pub fn version_number() -> u32 {
     unsafe { sys::portico_ui_version_number() }
 }
 
-/// True when the linked library can stand in for the one compiled
-/// against: same major, and its (minor, patch) >= the requested pair.
+/// Return true only when the linked library matches all three version components.
 pub fn version_check(major: i32, minor: i32, patch: i32) -> bool {
     unsafe { sys::portico_ui_version_check(major, minor, patch) }
 }

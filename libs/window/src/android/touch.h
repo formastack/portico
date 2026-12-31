@@ -82,9 +82,9 @@ static inline void android_touch_with_kind(android_contacts *contacts, portico_w
                                              .pressed = down,
                                          },
                                          kind);
-    if (cancel) {
-        /* The pointer hook can drop the synthetic release or rewrite its
-         * position. A cancelled contact still ends capture off-screen. */
+    if (cancel || (!down && acc->down[PORTICO_WINDOW_BUTTON_LEFT])) {
+        /* A filtered synthetic UP must end capture just like CANCEL.
+         * Release off-screen so it cannot activate a widget. */
         acc->cx = acc->cy = -1e9;
         acc->pointer_kind = kind;
         acc->released[PORTICO_WINDOW_BUTTON_LEFT] |= acc->down[PORTICO_WINDOW_BUTTON_LEFT];

@@ -72,6 +72,11 @@ void portico_window_emit_key(portico_window_accum *acc, int key, bool pressed, b
 void portico_window_emit_modifiers(portico_window_accum *acc, uint32_t mods);
 void portico_window_emit_text_cp(portico_window_accum *acc, uint32_t cp);
 void portico_window_emit_text(portico_window_accum *acc, const char *utf8, size_t len);
+/* Copy the composition into its fixed frame buffer and clamp all byte
+ * offsets to the retained UTF-8 prefix. */
+[[nodiscard]] portico_window_event_preedit
+portico_window_fold_preedit(char dst[PORTICO_WINDOW_PREEDIT_MAX],
+                            portico_window_event_preedit input);
 void portico_window_emit_preedit(portico_window_accum *acc, portico_window_event_preedit preedit);
 
 /* Motion coalescing distinguishes discrete input from a held button or a

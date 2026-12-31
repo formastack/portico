@@ -34,12 +34,7 @@ jobs:
         with:
           path: portico
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: formastack/optics
-          ref: ${{ vars.OPTICS_REF || 'main' }}
-          path: optics
-          persist-credentials: false
+      - uses: ./portico/.github/actions/checkout-optics
 
       - name: Check workload parameters
         run: |

@@ -1,0 +1,19 @@
+name: Check out the matching Optics SDK
+description: Build native libraries from the revision used by the graphics workspace.
+runs:
+  using: composite
+  steps:
+    - id: sdk
+      shell: bash
+      working-directory: portico
+      run: |
+        python=python3
+        if [[ $RUNNER_OS == Windows ]]; then python=python; fi
+        revision=$("$python" tools/optics_revision.py --locked)
+        echo "revision=$revision" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v4
+      with:
+        repository: formastack/optics
+        ref: ${{ steps.sdk.outputs.revision }}
+        path: optics
+        persist-credentials: false

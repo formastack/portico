@@ -35,10 +35,11 @@ done
 if [[ -f "$PCDIR/portico-render.pc" ]]; then
   meson install -C "$optics_build" --destdir="$STAGE/root" --quiet
   optics_version=$(project_version "$optics_build")
-  packages+=(optics optics-gfx optics-text)
+  packages+=(optics optics-gfx)
   edges+=(portico-render:portico-window portico-render:optics-gfx)
 fi
 if [[ -f "$PCDIR/portico-ui.pc" ]]; then
+  packages+=(optics-text)
   edges+=(portico-ui:optics-gfx portico-ui:optics-text
           portico-app:portico-render portico-app:portico-ui)
 fi

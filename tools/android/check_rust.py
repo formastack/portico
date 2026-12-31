@@ -89,22 +89,24 @@ def main():
         if not args.sdk:
             parser.error("set ANDROID_HOME")
         build = build_projects(root, args.sdk, "platform", release=True, platform_only=True)
-        manifest, package, example = "Cargo.toml", "portico-android", PLATFORM
+        workspace, package, example = ROOT, "portico-android", PLATFORM
     else:
         build = root / "ui"
-        manifest, package, example = "crates/Cargo.toml", "portico-app", MOBILE
+        workspace, package, example = ROOT / "crates", "portico-app", MOBILE
     library = example.library
     tools, env = rust_toolchain(build, None if args.platform_only else root / "optics-ui")
+    # Both APKs embed static archives. Override desktop defaults from the
+    # linked graphics workspace, just as the SDK tests force shared libraries.
+    env.update(PORTICO_STATIC="1", PORTICO_DYNAMIC="0", OPTICS_STATIC="1", OPTICS_DYNAMIC="0")
     target = root / "cargo"
     if args.platform_only:
         features = ["--features", "gamepad"]
     else:
-        env.update(OPTICS_STATIC="1", OPTICS_DYNAMIC="0")
         features = ["--features", "static"]
-    subprocess.run(["cargo", "rustc", "--manifest-path", manifest, "--locked", "--target", TARGET,
+    subprocess.run(["cargo", "rustc", "--locked", "--target", TARGET,
                     "--target-dir", target, "-p", package, *features, "--example", example.module, "--",
                     "-C", "link-arg=-Wl,--no-undefined,-soname," + library],
-                   cwd=ROOT, env=env, check=True, timeout=900)
+                   cwd=workspace, env=env, check=True, timeout=900)
     lib = target / TARGET / "debug/examples" / library
     report = output(tools / "llvm-readelf", "-h", "-lW", "-d", "-n", lib)
     deps = verify_elf(report, library, api33_libdir(tools))

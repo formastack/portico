@@ -87,7 +87,11 @@ python3 -B tools/android/qualify.py build-android \
     --require-clean --report "build-android/qualification-$(date -u +%Y%m%dT%H%M%SZ).json"
 ```
 
-The command replaces only `org.portico.demo`, rotates the example, sends
+The command uses `adb install -r --streaming` for each profile so the
+complete APK is available before startup, including when a matching
+`.idsig` file is present. Incremental delivery needs a separate test.
+
+It replaces only `org.portico.demo`, rotates the example, sends
 touch and keyboard input, presses Home, reclaims the background demo and
 stops it between profiles. It leaves the test-signed release UI installed.
 It never unlocks or locks a phone, changes rotation settings or uninstalls

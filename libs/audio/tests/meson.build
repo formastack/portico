@@ -17,10 +17,14 @@ test('audio_api', audio_api_test, suite : 'integration')
 
 # WirePlumber 0.5 profiles allow parallel sessions with all hardware disabled.
 if host_machine.system() == 'linux' and not meson.is_cross_build()
+  test('audio_pipewire_fixture', py,
+    args : ['-B', files('test_pipewire_fixture.py')],
+    suite : 'unit', timeout : 10,
+  )
   private_dbus = find_program('dbus-run-session', required : false)
   wireplumber = find_program('wireplumber', required : false)
   have_daemons = private_dbus.found() and wireplumber.found()
-  foreach tool : ['wpctl', 'pipewire', 'timeout']
+  foreach tool : ['wpctl', 'pipewire']
     have_daemons = have_daemons and find_program(tool, required : false).found()
   endforeach
   if have_daemons

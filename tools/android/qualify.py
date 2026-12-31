@@ -55,7 +55,9 @@ def exercise(apk, profile, release, args):
     if duration:
         options.extend(["--soak-seconds", str(duration)])
     print(f"Testing {profile} ({'release' if release else 'validation'})", flush=True)
-    run(ADB, "install", "-r", apk, timeout=120)
+    # A sibling .idsig can make adb select incremental delivery. Finish
+    # transferring every native library before measuring launch and recovery.
+    run(ADB, "install", "-r", "--streaming", apk, timeout=120)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "smoke.json"
         try:

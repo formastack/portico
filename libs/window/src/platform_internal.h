@@ -119,7 +119,6 @@ bool portico_window_headless__active(void);
 void portico_window_headless__close(void);
 bool portico_window_headless__get_geometry(int32_t *out_width, int32_t *out_height);
 void portico_window_headless__request_animation_frame(void);
-void portico_window_headless__schedule_wake_ms(uint32_t delay_ms);
 void portico_window_headless__record_mark_static(void);
 void portico_window_headless__request_frame_skip_render(void);
 int portico_window_headless__post_to_main_thread(portico_window_main_thread_fn fn, void *user);

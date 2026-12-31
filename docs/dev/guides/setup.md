@@ -51,8 +51,10 @@ An installed Optics SDK can supply the same C packages. Select its
 pkg-config directory in place of `meson-uninstalled`, or omit the path
 when pkg-config finds it by default. The exact Optics version in
 [meson.build](../../../meson.build) must agree with the dependency pins in
-[crates/Cargo.toml](../../../crates/Cargo.toml). Graphics path dependencies still require the
-sibling source tree.
+[crates/Cargo.toml](../../../crates/Cargo.toml). Run
+`python3 tools/optics_revision.py --locked` in a clean checkout to print
+the exact commit used for both CI and Cargo. A sibling source tree is
+only needed for the source commands above or for local Cargo patches.
 
 The default configuration builds shared and static libraries. Use
 `-Dui=false` in Portico for a canvas configuration. Optics can also

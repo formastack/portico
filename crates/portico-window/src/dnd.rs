@@ -47,6 +47,8 @@ impl std::error::Error for DndError {}
 
 /// Start an outgoing drag session.
 ///
+/// Supply nonempty text without embedded NULs and include a supported final
+/// action. Wayland requires a primary pointer or touch grab and protocol v3.
 /// The payload is copied by the backend before this returns, so `text` is
 /// only borrowed for the duration of the call.
 pub fn start_drag(text: &str, actions: DndAction) -> Result<(), DndError> {
@@ -73,7 +75,7 @@ pub fn is_active() -> bool {
     unsafe { sys::portico_window_dnd_is_active() }
 }
 
-/// Cancel any active drag session.
+/// Request cancellation of the outgoing drag. Completion may be asynchronous.
 pub fn cancel() {
     unsafe { sys::portico_window_dnd_cancel() }
 }

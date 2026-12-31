@@ -59,7 +59,8 @@ An absent driver or skipped scenario leaves the corresponding behaviour
 unverified. A private headless compositor tests the protocol path but
 cannot establish physical display pacing. See
 [cross-platform verification](guides/testing.md#cross-platform-verification).
-macOS CI stays disabled unless the repository owner explicitly authorizes it.
+[macOS CI](guides/testing.md#macos-verification-status) requires the
+repository owner's explicit approval for each manual run.
 
 ## Thin backends
 

@@ -5,6 +5,15 @@ The [symbol index](symbols.md) lists exported entry points. Use
 configured modules, or link a single component such as `portico-window`.
 Window is always present. The other headers follow the build configuration.
 
+## Version checks
+
+Each library's `*_version_check(major, minor, patch)` requires an exact
+match with the loaded library. Pass the corresponding header constants.
+For a minimum feature version compare the packed `*_version_number()`
+separately. Rebuild clients on every pre-1.0 upgrade. The graphics
+packages require the exact Optics version recorded in their pkg-config
+metadata, independently of the Portico version.
+
 ## Headers
 
 | Header | Availability | Contents |
@@ -50,6 +59,49 @@ returning. A UI frame consumer can process input even on a skipped paint.
 Use logical coordinates for layout and pointer events. The native surface
 contains the actual client extent in device pixels. On Win32 a DPI change
 can change the mapping even when the window rectangle stays the same.
+
+The C callback may rewrite ordinary input. Close, resize, scale, focus,
+pause and resume are observe-only, including in headless sessions.
+Headless paste requests capture the current clipboard and deliver the
+latest request between frames.
+
+On Wayland each window can run up to 16 simultaneous clipboard and drag
+transfers. Reads above 1 MiB, timed-out reads and failed reads deliver no
+partial payload. Closing the window cancels and joins the workers. A
+custom drag source's `provide_data` callback owns the supplied file
+descriptor and must close it even on failure.
+
+### Drag and drop
+
+Start a drag during a primary pointer or touch grab on Wayland. Supply
+a nonempty `portico_window_dnd_source.actions` mask with at least one
+supported final action. All desktop sources support COPY and MOVE. Win32
+and Cocoa also map LINK. Wayland needs data device manager version 3 and
+can offer ASK alongside a final operation. Static text must be nonempty
+UTF-8 without embedded NULs. Wayland also supports a data provider.
+
+A zero return from `portico_window_dnd_start` means the session started.
+Keep callback state alive until completion or teardown. Win32 can complete
+synchronously. Only a `finished` callback with MOVE authorizes removing
+the original data. A UI source delegates initiation to the host and has
+no completion callback. Use the window API directly for move handling.
+
+Register `portico_window_ui_host.drop` for incoming text and file data.
+Desktop targets request COPY. Only clipboard replies go to `paste`.
+In UI, include `PORTICO_UI_DND_ACTION_COPY` in `accepted_actions`.
+`out_info.action` reports COPY on a delivered drop and NONE otherwise.
+The UI stages one payload of at most 1 MiB. To copy the full text, query
+`portico_ui_take_drop` with an empty options descriptor, allocate the
+returned length plus one byte for the NUL, then call again with that
+buffer. A smaller destination consumes the payload after copying a UTF-8
+prefix.
+
+### Headless readback
+
+Call `portico_render_headless_read_pixels` after a successful presentation.
+A skipped step preserves the previous frame. Before the first presentation
+or after a failed step, readback returns `OPTICS_GFX_ERROR_INVALID_STATE`.
+Retry the step before reading again.
 
 ### Presenting a larger buffer
 
@@ -244,6 +296,12 @@ retains and releases them without touching the heap
   a strip the clip removes.
 - **IME composition** previews replacement of the current selection while
   surrounding text and selection offsets remain in committed UTF-8 bytes.
+  On Wayland, set a stable, distinct `field_id` for each editor and keep
+  `selection_anchor` equal to `cursor` for an empty selection. The window
+  sends at most 4,000 bytes around the selection to text-input-v3, rebasing
+  both endpoints. When the selection alone exceeds that limit, the session
+  omits surrounding text until the entire selection fits again. The editor
+  keeps its complete value. A change of field ends the previous session.
   Custom skins iterate `preedit_marks[0..preedit_mark_count)` in order during
   emission. Each `portico_ui_preedit_mark` (Rust `PreeditMark`) carries a
   scrolled `rect` and an `active_clause` flag. A logical range may occupy
@@ -440,7 +498,7 @@ differently:
 | Major (`N.0 → N+1.0`)        | May break                  | May break                  |
 
 Before 1.0 the SONAME carries the **full version string**, such as
-`libportico_ui.so.0.0.138`. A patch update can change descriptor layouts.
+`libportico_ui.so.0.0.1`. A patch update can change descriptor layouts.
 Rebuild consumers and generated bindings against matching headers and
 libraries whenever you upgrade. Use complete, current `portico_ui_desc`,
 `portico_ui_input` and `portico_ui_theme` values. Initialize the descriptor

@@ -79,6 +79,7 @@ if host_system == 'linux'
       'src/wayland/ime.c',
       'src/wayland/cursor.c',
       'src/wayland/data.c',
+      'src/wayland/transfer.c',
       'src/wayland/tablet.c',
       'src/wayland/presenter.c',
       'src/wayland/pace_trace.c',
@@ -131,7 +132,7 @@ elif host_system == 'android'
   # The application supplies the NDK's native_app_glue entry point.
   android_glue_dir = meson.get_external_property('android_ndk') / 'sources/android/native_app_glue'
   window_c_args += ['-isystem', android_glue_dir]
-  window_extra_deps += [cc.find_library('android'), cc.find_library('log')]
+  window_extra_deps += [android_dep, log_dep]
   window_sources += files(
     'src/android/run.c',
     'src/android/presenter.c',

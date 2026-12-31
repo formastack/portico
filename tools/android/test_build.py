@@ -18,9 +18,43 @@ from build import ANDROID, write_manifest
 import check_rust
 import check_sdk
 from check_sdk import PLATFORM, check_flags, check_framework
+from cross import NDK_VERSION, machine_file
 from verify import (ACTIVITY, CHECKS, DEMO, LAYER, NATIVE_ACTIVITY, PACKAGE, api33_libdir, output,
                     verify_apk, verify_dex, verify_elf, verify_entries, verify_exports, verify_imports,
                     verify_layer, verify_manifest)
+
+
+class PlatformToolchain(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.sdk = Path(tmp.name).resolve()
+        self.selected = self.sdk / "selected"
+        self.inherited = self.sdk / "inherited"
+        self.enterContext(patch.dict(os.environ, NDK_HOME=str(self.selected),
+                                     ANDROID_NDK_HOME=str(self.inherited)))
+
+    @patch("cross.check_ndk", return_value=None)
+    def test_selected_ndk_precedes_inherited_runner_default(self, check):
+        self.assertIn(f"android_ndk = '{self.selected.as_posix()}'", machine_file(self.sdk))
+        self.assertEqual(check.call_count, 1)
+
+    @patch("cross.subprocess.run")
+    def test_automatic_selection_skips_incompatible_toolchains(self, run):
+        bundled = self.sdk / "ndk" / NDK_VERSION
+        run.side_effect = [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)]
+        with patch.object(Path, "is_file", lambda path: self.selected not in path.parents):
+            self.assertIn(f"android_ndk = '{bundled.as_posix()}'", machine_file(self.sdk))
+        first, second = run.call_args_list
+        self.assertIn(self.inherited, first.args[0][0].parents)
+        self.assertIn(bundled, second.args[0][0].parents)
+        self.assertIn(b"constexpr", run.call_args.kwargs["input"])
+
+    def test_explicit_ndk_never_falls_back(self):
+        with patch("cross.check_ndk", return_value="no constexpr") as check:
+            with self.assertRaisesRegex(SystemExit, "C23 NDK"):
+                machine_file(self.sdk, self.inherited)
+        self.assertEqual([call.args[0] for call in check.call_args_list], [self.inherited])
 
 
 class NativeSdk(unittest.TestCase):
@@ -66,9 +100,11 @@ class NativeSdk(unittest.TestCase):
                                    "PORTICO_WINDOW_BUILD_DIR", "PORTICO_PREBUILT_DIR", "PORTICO_USE_INSTALLED",
                                    "PKG_CONFIG_ALL_STATIC", "PKG_CONFIG_PATH_aarch64_linux_android",
                                    "TARGET_PKG_CONFIG_PATH", "LIBRARY_PATH"), "unrelated")
-        with patch.dict(os.environ, overrides):
+        with patch.dict(os.environ, overrides, NDK_HOME="/old", ANDROID_NDK_HOME="/other"):
             _, env = check_rust.rust_toolchain(self.out)
         self.assertFalse(overrides.keys() & env.keys())
+        self.assertEqual(env["NDK_HOME"], str(Path("/ndk")))
+        self.assertEqual(env["ANDROID_NDK_HOME"], env["NDK_HOME"])
         self.assertEqual(env["PORTICO_BUILD_DIR"], str(self.out))
         self.assertEqual(env["PKG_CONFIG_LIBDIR"], str(self.out / "meson-uninstalled"))
         with patch("build.OPTICS", self.out), self.assertRaisesRegex(SystemExit, "sibling Optics"):

@@ -31,13 +31,25 @@ Set `ANDROID_HOME` to your Android SDK.
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 python3 -B tools/android/build.py build-android
 adb devices
-adb install -r build-android/ui/portico.apk
+adb install -r --streaming build-android/ui/portico.apk
 adb shell am start -W -n org.portico.demo/org.portico.window.PorticoActivity
 ```
 
-The NDK must support C23 `#embed`. The cross file generator checks
-`NDK_HOME`, `ANDROID_NDK_HOME` and the SDK's side-by-side r29 installation.
-Use a fresh build root if the toolchain changes. The packager links the
+Use `--streaming` to transfer the complete APK before launch. A matching
+`.idsig` file can otherwise cause adb to select incremental installation.
+Keep the signing files intact. Test incremental delivery separately if
+your deployment uses it.
+
+Both cross file generators try `NDK_HOME`, `ANDROID_NDK_HOME` and the SDK's
+side-by-side r29 installation in order, skipping incompatible toolchains.
+Passing `--ndk` to a generator requires that exact installation. The
+[platform generator](../../tools/android/cross.py) checks C23 `constexpr`
+and the Android 13 native toolchain. Graphics builds also need C23 `#embed`
+and Vulkan. The Rust helpers set both NDK variables from the selected
+Meson compiler. For manual Cargo builds set `NDK_HOME` to that same NDK.
+Use a fresh build root if the toolchain changes.
+
+The packager links the
 libraries into one `libportico_demo.so`, checks the NativeActivity entry
 point, aligns the APK for 16 KiB pages and verifies its debug signature.
 Keep the disposable `build-android/debug.keystore` local. Both variants
@@ -51,7 +63,7 @@ or the app shell, use the same commands with the Canvas build.
 
 ```sh
 python3 -B tools/android/build.py build-android --canvas
-adb install -r build-android/canvas/portico.apk
+adb install -r --streaming build-android/canvas/portico.apk
 adb shell am start -W -n org.portico.demo/android.app.NativeActivity
 ```
 
@@ -65,7 +77,7 @@ path to the packager. Leave the layer out of distributable builds.
 ```sh
 python3 -B tools/android/build.py build-android \
     --validation-layer /path/to/arm64-v8a/libVkLayer_khronos_validation.so
-adb install -r build-android/ui/portico.apk
+adb install -r --streaming build-android/ui/portico.apk
 python3 -B tools/android/smoke.py --apk build-android/ui/portico.apk \
     --cycles 10 --require-validation --pixels --keyboard \
     --services --process-restart --soak-seconds 60 --report build-android/device.json

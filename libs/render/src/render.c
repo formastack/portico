@@ -189,9 +189,9 @@ static bool publish(void *user, const portico_window_ticket *ticket) {
      * always run inline and record only after preparation succeeds. */
     const bool record_now = cfg->record && !cfg->prepare;
     const int64_t start = record_now ? portico_window_now_ns() : 0;
-    optics_gfx_display_list *host =
-        record_now ? portico_render_record(cfg, ticket->surface.scale) : nullptr;
-    if (record_now && !host)
+    optics_gfx_display_list *host = nullptr;
+    if (record_now && portico_render_record(cfg->record, ticket->surface.scale, cfg->user, &host) !=
+                          OPTICS_GFX_OK)
         return false;
     int64_t elapsed = record_now ? portico_window_now_ns() - start : 0;
     portico_render_snapshot *snap = nullptr;
@@ -283,11 +283,9 @@ static portico_window_result draw(void *user, const portico_window_commit *commi
         p->opts->prepare(frame, p->canvas, p->device, pkt->scale, p->opts->user);
         if (p->opts->record) {
             const int64_t start = timing ? portico_window_now_ns() : 0;
-            pkt->host_list = portico_render_record(p->opts, pkt->scale);
+            r = portico_render_record(p->opts->record, pkt->scale, p->opts->user, &pkt->host_list);
             if (timing)
                 timing->host_record_ns = portico_window_now_ns() - start;
-            if (!pkt->host_list)
-                r = OPTICS_GFX_ERROR_BACKEND_FAILURE;
         }
     }
 
@@ -301,17 +299,7 @@ static portico_window_result draw(void *user, const portico_window_commit *commi
                              : (optics_gfx_damage){.rects = scope.rects, .count = scope.count},
     };
     if (r == OPTICS_GFX_OK)
-        r = optics_gfx_canvas_begin(p->canvas, &pass);
-    if (r == OPTICS_GFX_OK) {
-        if (pkt->host_list)
-            r = optics_gfx_canvas_submit_display_list(
-                p->canvas, &(optics_gfx_canvas_submit_display_list_opts){.list = pkt->host_list});
-        if (r == OPTICS_GFX_OK && pkt->snapshot)
-            r = portico_render__ui_snapshot_submit(p->opts->ui, pkt->snapshot, p->canvas);
-        const optics_gfx_result end = optics_gfx_canvas_end(p->canvas);
-        if (r == OPTICS_GFX_OK)
-            r = end;
-    }
+        r = portico_render_replay(p->canvas, &pass, pkt->host_list, p->opts->ui, pkt->snapshot);
     if (timing)
         timing->recorded = portico_window_now_ns();
     portico_render__capture_job capture = {};

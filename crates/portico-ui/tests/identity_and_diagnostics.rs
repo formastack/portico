@@ -383,3 +383,22 @@ fn submenu_returns_full_slice_indices_and_respects_keep_open() {
         assert_eq!(ui.place_is_open("actions"), open);
     }
 }
+
+#[test]
+fn text_drop_preserves_long_utf8_and_selects_only_copy() {
+    let mut ui = Ui::headless().expect("headless ui");
+    let input = input();
+    present(&mut ui, &input, |f| f.button("Target"));
+    let r = present(&mut ui, &input, |f| f.button_response("Target").rect);
+    assert!(r.w > 0.0 && r.h > 0.0);
+    let text = "你好".repeat(1024);
+    ui.deliver_drop(&text, (r.x + r.w * 0.5, r.y + r.h * 0.5));
+    present(&mut ui, &input, |f| {
+        f.button("Target");
+        assert!(f.dnd_drop_target("Target", 2).is_none());
+        let drop = f.dnd_drop_target("Target", 3).expect("copy target");
+        assert_eq!(drop.action, 1);
+        assert_eq!(drop.payload.as_deref(), Some(text.as_str()));
+        assert!(!f.dnd_drop_target("Target", 1).is_some_and(|d| d.is_dropped));
+    });
+}

@@ -44,7 +44,7 @@ extern "C" {
 
 #define PORTICO_APP_VERSION_MAJOR 0
 #define PORTICO_APP_VERSION_MINOR 0
-#define PORTICO_APP_VERSION_PATCH 138
+#define PORTICO_APP_VERSION_PATCH 1
 
 /* Packed integer version, monotonic — identical layout to
  * OPTICS_GFX_VERSION_NUMBER (major in bits 16..23, minor 8..15, patch 0..7). */
@@ -54,6 +54,7 @@ extern "C" {
 
 PORTICO_APP_API void portico_app_version(int *major, int *minor, int *patch);
 PORTICO_APP_API uint32_t portico_app_version_number(void);
+/* Return true only for an exact match with the loaded library version. */
 PORTICO_APP_API bool portico_app_version_check(int major, int minor, int patch);
 PORTICO_APP_API const char *portico_app_version_string(void);
 

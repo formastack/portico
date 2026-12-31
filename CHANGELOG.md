@@ -1,7 +1,49 @@
 # Portico changelog
 
-## Unreleased
+## [Unreleased]
 
+## [0.0.1] - 2026-12-31
+
+First independent Portico source release. Migration notes refer to clients
+of the combined Optics SDK or development snapshots. Rebuild native and Rust
+dependents together.
+
+### Platform and migration
+
+- Stream each Android qualification APK in full so a sibling `.idsig`
+  cannot silently switch the startup test to incremental installation.
+- Keep Android SDK linker flags relative to the consumer’s NDK sysroot
+  when Meson prefers static libraries.
+- **Breaking version check.** Pass the exact header version to each
+  `*_version_check`. Use `*_version_number` for version ordering.
+- Target [Optics 0.0.138](https://github.com/formastack/optics/releases/tag/v0.0.138) for graphics. Platform-only
+  packages still have no Optics dependency.
+- **Breaking drag API.** Remove the unused UI source `preview_rect`.
+  Deliver drops only through the drop handler. Respect allowed source
+  actions and report the negotiated result. Text targets accept copies.
+  Rust receives the full staged text instead of a 1,023-byte prefix.
+- Keep long Wayland editor contexts within the text-input-v3 message limit.
+  Report both selection endpoints, restart composition when changing fields
+  and ignore late replies from the previous editor.
+- Keep Wayland clipboard and drag transfers within the window lifetime.
+  Reject incomplete reads and cancel pending transfers during teardown.
+  Clear pending broken-pipe signals before transfer workers exit.
+  Headless paste delivery now occurs between frames.
+- Preserve lifecycle events across callbacks and discard incomplete UTF-8
+  sequences at input buffer boundaries. Report recording failures during
+  replay and reject stale pixel reads after a failed headless step.
+- Scope Rust startup and recording handles to the host callback. Helpers
+  with explicit types should accept `&mut UiContext<'_>` or
+  `&mut RecordCommands<'_>`. See the [migration guide](README.md#migrate-an-existing-client).
+- Build the native SDK in public CI from the Optics commit pinned in the
+  graphics workspace. Android example builds respect local Cargo patches
+  and select static linkage even with desktop dynamic defaults.
+- Prefer `NDK_HOME` consistently for Android builds. Skip incompatible
+  platform toolchains and build Rust NativeActivity glue with the NDK
+  selected by Meson.
+- Check installed libraries with a downstream Rust client. Reject
+  incomplete Wayland timing evidence and surface virtual audio service
+  failures even after a successful client run.
 - Deliver Android input on the next raw frame, refresh native dimensions
   on resize and end active gestures before pause and close. Cancel held
   controller input when Android stops delivering events.
@@ -15,7 +57,7 @@
 - Build native windows, events, PCM output and controllers independently
   of Optics. The root Cargo workspace also provides application directories
   and Android startup. The graphics workspace lives under `crates/`.
-- **Breaking window ABI change in 0.0.138.** Use `portico_window_run` with
+- **Breaking window ABI change.** Use `portico_window_run` with
   your own renderer. Optics device callbacks, Canvas recording and pixel
   readback move to `portico-render`. Observe pause and resume through
   `on_event`. Rebuild all native and Rust consumers.
@@ -64,3 +106,10 @@
   Optics. Install Portico headers, libraries and pkg-config files separately.
   The [migration guide](README.md#migrate-an-existing-client) covers C,
   Rust and Android entry points.
+
+### Platform coverage
+
+- CI covers isolated Wayland sessions, Windows builds and Android cross
+  builds. Android Activity behavior, physical displays, audio devices and
+  controller hotplug require target hardware qualification. macOS CI was
+  not run for this release.

@@ -120,8 +120,7 @@ void wg_page_overlays_dnd(portico_ui *ui, const ds_palette *p, wg_app *app) {
                                   .id = src.id,
                                   .text = payload,
                                   .text_len = strlen(payload),
-                                  .actions = 1u | 2u,
-                                  .preview_rect = src.rect,
+                                  .actions = PORTICO_UI_DND_ACTION_COPY,
                               });
 
     portico_ui_style drop_st = PORTICO_UI_STYLE_INIT;
@@ -151,7 +150,7 @@ void wg_page_overlays_dnd(portico_ui *ui, const ds_palette *p, wg_app *app) {
     if (portico_ui_dnd_drop_target(ui,
                                    &(portico_ui_dnd_drop_target_opts){
                                        .id = drop_box.id,
-                                       .accepted_actions = 1u | 2u,
+                                       .accepted_actions = PORTICO_UI_DND_ACTION_COPY,
                                        .out_info = &info,
                                    }) &&
         info.is_dropped) {

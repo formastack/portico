@@ -2,7 +2,6 @@
 
 #include "input/platform_text.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 size_t portico_window_utf8_floor_boundary(const char *s, size_t len, size_t cap) {
@@ -16,45 +15,29 @@ size_t portico_window_utf8_floor_boundary(const char *s, size_t len, size_t cap)
 }
 
 size_t portico_window_utf8_append(char *dst, size_t cap, const char *src, size_t n) {
+    if (!dst || !cap || !src || !n)
+        return 0;
     size_t used = strlen(dst);
     if (used >= cap - 1)
         return 0;
     size_t room = cap - 1 - used;
-    n = portico_window_utf8_floor_boundary(src, n, room);
+    /* An interception callback can shorten the string while keeping the
+     * old byte count. Only inspect what fits plus one boundary byte. */
+    size_t available = 0;
+    while (available < n && available <= room && src[available])
+        ++available;
+    n = portico_window_utf8_floor_boundary(src, available, room);
     memcpy(dst + used, src, n);
     dst[used + n] = '\0';
     return n;
 }
 
 void portico_window_utf8_copy(char *dst, size_t cap, const char *src) {
+    if (!dst || !cap)
+        return;
     dst[0] = '\0';
     if (src)
         portico_window_utf8_append(dst, cap, src, strlen(src));
-}
-
-bool portico_window_text_memento_update(char **saved, size_t *saved_len, uint32_t *saved_cursor,
-                                        const char *text, size_t len, uint32_t cursor) {
-    /* A NULL memento means "nothing reported yet" (fresh session, or
-     * cleared on session end): the report is always due, empty or not. */
-    if (*saved && *saved_len == len && *saved_cursor == cursor &&
-        (len == 0 || memcmp(*saved, text, len) == 0))
-        return false; /* identical to the last report: nothing to send */
-    char *copy = realloc(*saved, len ? len : 1);
-    if (!copy)
-        return true; /* report anyway; retry the copy on the next change */
-    if (len)
-        memcpy(copy, text, len);
-    *saved = copy;
-    *saved_len = len;
-    *saved_cursor = cursor;
-    return true;
-}
-
-void portico_window_text_memento_clear(char **saved, size_t *saved_len, uint32_t *saved_cursor) {
-    free(*saved);
-    *saved = nullptr;
-    *saved_len = 0;
-    *saved_cursor = 0;
 }
 
 bool portico_window_cp_is_text(uint32_t cp) {
