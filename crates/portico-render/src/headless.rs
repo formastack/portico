@@ -148,10 +148,7 @@ impl<'a> HeadlessBuilder<'a> {
         let rc = unsafe { sys::portico_render_headless_create(&desc, &mut raw) };
         state.rethrow();
         gfx::Error::check_raw(rc)?;
-        Ok(HeadlessRender {
-            raw,
-            _state: state,
-        })
+        Ok(HeadlessRender { raw, _state: state })
     }
 }
 
@@ -247,23 +244,22 @@ mod tests {
     #[test]
     fn gpu_headless_prepare_draws_directly_into_frame() {
         let mut prepared = 0u32;
-        let Ok(mut session) =
-            HeadlessBuilder::new(HeadlessConfig::gpu(32, 32).with_no_clear(true))
-                .on_prepare(|mut host| {
-                    prepared += 1;
-                    let (frame, canvas, _device, _scale) = host.parts();
-                    let session = canvas
-                        .begin_session(
-                            frame,
-                            gfx::CanvasPassOptions {
-                                clear: Some(gfx::rgba(200, 60, 80, 255)),
-                                damage: Vec::new(),
-                            },
-                        )
-                        .expect("canvas session");
-                    session.end().expect("end canvas");
-                })
-                .build()
+        let Ok(mut session) = HeadlessBuilder::new(HeadlessConfig::gpu(32, 32).with_no_clear(true))
+            .on_prepare(|mut host| {
+                prepared += 1;
+                let (frame, canvas, _device, _scale) = host.parts();
+                let session = canvas
+                    .begin_session(
+                        frame,
+                        gfx::CanvasPassOptions {
+                            clear: Some(gfx::rgba(200, 60, 80, 255)),
+                            damage: Vec::new(),
+                        },
+                    )
+                    .expect("canvas session");
+                session.end().expect("end canvas");
+            })
+            .build()
         else {
             return; // Skip gracefully when no Vulkan device is present.
         };

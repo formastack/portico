@@ -606,10 +606,7 @@ mod event_accessor_tests {
             flags: 0,
             sequence: 8,
             __bindgen_anon_1: sys::portico_window_event__bindgen_ty_1 {
-                pointer_delta: sys::portico_window_event_pointer_delta {
-                    dx: 3.5,
-                    dy: -1.25,
-                },
+                pointer_delta: sys::portico_window_event_pointer_delta { dx: 3.5, dy: -1.25 },
             },
         });
         assert_eq!(event::pointer_delta(&delta_ev), Some((3.5, -1.25)));

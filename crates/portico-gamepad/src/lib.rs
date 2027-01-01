@@ -209,9 +209,8 @@ impl Gamepads {
             return None;
         }
         // SAFETY: C NUL-terminates raw.name within its fixed array.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(raw.name.as_ptr().cast::<u8>(), raw.name.len())
-        };
+        let bytes =
+            unsafe { std::slice::from_raw_parts(raw.name.as_ptr().cast::<u8>(), raw.name.len()) };
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         Some(ControllerInfo {
             id: raw.id,
