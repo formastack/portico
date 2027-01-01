@@ -20,7 +20,7 @@
 
 #define PORTICO_GAMEPAD_VERSION_MAJOR 0
 #define PORTICO_GAMEPAD_VERSION_MINOR 0
-#define PORTICO_GAMEPAD_VERSION_PATCH 4
+#define PORTICO_GAMEPAD_VERSION_PATCH 5
 #define PORTICO_GAMEPAD_VERSION_NUMBER                                                             \
     (((uint32_t)PORTICO_GAMEPAD_VERSION_MAJOR << 16) |                                             \
      ((uint32_t)PORTICO_GAMEPAD_VERSION_MINOR << 8) | (uint32_t)PORTICO_GAMEPAD_VERSION_PATCH)

@@ -5,14 +5,14 @@ members = ["crates/portico-*"]
 exclude = ["crates/portico-render", "crates/portico-render-sys", "crates/portico-app", "crates/portico-app-sys", "crates/portico-ui", "crates/portico-ui-sys"]
 
 [workspace.package]
-version = "0.0.4"
+version = "0.0.5"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/formastack/portico"
 rust-version = "1.85"
 
 [workspace.dependencies]
-portico-build = { path = "crates/portico-build", version = "0.0.4" }
-portico-platform = { path = "crates/portico-platform", version = "0.0.4" }
-portico-window = { path = "crates/portico-window", version = "0.0.4" }
-portico-window-sys = { path = "crates/portico-window-sys", version = "0.0.4" }
+portico-build = { path = "crates/portico-build", version = "0.0.5" }
+portico-platform = { path = "crates/portico-platform", version = "0.0.5" }
+portico-window = { path = "crates/portico-window", version = "0.0.5" }
+portico-window-sys = { path = "crates/portico-window-sys", version = "0.0.5" }

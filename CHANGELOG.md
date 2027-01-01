@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.0.5] - 2027-01-01
+
+- Graphics packages now target Optics 0.0.142. The input, audio and
+  gamepad crates still build independently of the graphics SDK.
+- Formatted `portico-gamepad`, `portico-render`, and `portico-window` Rust
+  sources to match `rustfmt`.
+
+Physical input devices, audio hardware, Android devices and macOS Metal 4
+rendering remain unverified for this release.
+
 ## [0.0.4] - 2027-01-01
 
 - Graphics packages now target Optics 0.0.141. The input, audio and
