@@ -498,7 +498,7 @@ differently:
 | Major (`N.0 → N+1.0`)        | May break                  | May break                  |
 
 Before 1.0 the SONAME carries the **full version string**, such as
-`libportico_ui.so.0.0.3`. A patch update can change descriptor layouts.
+`libportico_ui.so.0.0.4`. A patch update can change descriptor layouts.
 Rebuild consumers and generated bindings against matching headers and
 libraries whenever you upgrade. Use complete, current `portico_ui_desc`,
 `portico_ui_input` and `portico_ui_theme` values. Initialize the descriptor

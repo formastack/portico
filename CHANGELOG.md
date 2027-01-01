@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.0.4] - 2027-01-01
+
+- Graphics packages now target Optics 0.0.141. The input, audio and
+  gamepad crates still build independently of the graphics SDK.
+- `portico-window` adds 97 layout-independent physical scancodes, 5 mouse
+  buttons, and Wayland/Win32/Cocoa pointer lock with relative `POINTER_DELTA`
+  events (ADR-0005).
+- `portico-audio` adds lock-free `portico_audio_output_{set_paused,is_paused}`;
+  `portico-gamepad` adds vendor metadata (`portico_gamepad_get_info`) and
+  haptic rumble (`portico_gamepad_rumble`); and the new safe `portico-render`
+  Rust crate wraps `RenderBuilder` and `HeadlessBuilder` (ADR-0006).
+
+Physical input devices, audio hardware, Android devices and macOS Metal 4
+rendering remain unverified for this release.
+
 ## [0.0.3] - 2027-01-01
 
 - Graphics packages now target Optics 0.0.140. The input, audio and
