@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.0.3] - 2027-01-01
+
+- Graphics packages now target Optics 0.0.140. The input, audio and
+  gamepad crates still build independently of the graphics SDK.
 - The pure Rust [`portico-input`](crates/portico-input/src/lib.rs) crate
   maps absolute pointer positions through a fitted viewport and accumulates
   fractional relative motion independently of display scale.
@@ -9,6 +13,9 @@
   through independent C and Rust controls. Pause clears both requests.
 - `portico-app` re-exports `UiContext` so shared helpers can accept a UI
   borrowed from `StartHost` or an owned headless UI.
+
+Physical input devices, audio hardware, Android devices and macOS Metal 4
+rendering remain unverified for this release.
 
 ## [0.0.2] - 2026-12-31
 
