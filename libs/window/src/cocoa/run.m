@@ -144,7 +144,8 @@ static void deliver_paste(PorticoWindowPlatform *pl) {
 /* Diagnostics go to stderr, never stdout: a consumer's stdout may be an
  * IPC wire. */
 static void log_raw(const portico_window_input *in) {
-    static const char *names[PORTICO_WINDOW_BUTTON_COUNT] = {"left", "right", "middle"};
+    static const char *names[PORTICO_WINDOW_BUTTON_COUNT] = {"left", "right", "middle", "back",
+                                                             "forward"};
     for (int b = 0; b < PORTICO_WINDOW_BUTTON_COUNT; b++) {
         if (in->mouse_pressed[b])
             fprintf(stderr, "[raw] mouse press   %s\n", names[b]);

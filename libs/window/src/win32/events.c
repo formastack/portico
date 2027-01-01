@@ -11,7 +11,7 @@
 /* Win32 button message → ui mouse index, via the shared portico_window_pointer_button
  * layer (platform_input.h) so the Win32-only codes stay inside this file.
  * X1/X2 (WM_XBUTTON*) and anything unknown return -1 and are ignored. */
-static int mouse_index(UINT msg) {
+static int mouse_index(UINT msg, WPARAM wp) {
     portico_window_pointer_button b;
     switch (msg) {
     case WM_LBUTTONDOWN:
@@ -26,11 +26,58 @@ static int mouse_index(UINT msg) {
     case WM_MBUTTONUP:
         b = PORTICO_WINDOW_POINTER_BUTTON_MIDDLE;
         break;
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONUP:
+        b = GET_XBUTTON_WPARAM(wp) == XBUTTON1   ? PORTICO_WINDOW_POINTER_BUTTON_BACK
+            : GET_XBUTTON_WPARAM(wp) == XBUTTON2 ? PORTICO_WINDOW_POINTER_BUTTON_FORWARD
+                                                 : PORTICO_WINDOW_POINTER_BUTTON_UNKNOWN;
+        break;
     default:
         b = PORTICO_WINDOW_POINTER_BUTTON_UNKNOWN;
         break;
     }
     return portico_window_pointer_button_index(b);
+}
+
+static void w32_release_pointer_lock(w32_platform *pl) {
+    if (!pl || !pl->pointer_locked)
+        return;
+    pl->pointer_locked = false;
+    RAWINPUTDEVICE rid = {.usUsagePage = 0x01, .usUsage = 0x02, .dwFlags = RIDEV_REMOVE};
+    RegisterRawInputDevices(&rid, 1, sizeof rid);
+    ClipCursor(nullptr);
+    w32_apply_cursor(portico_window_cursor_current());
+}
+
+PORTICO_WINDOW_API bool portico_window_set_pointer_lock(bool locked) {
+    w32_platform *pl = w32_active_platform();
+    if (!locked) {
+        w32_release_pointer_lock(pl);
+        return true;
+    }
+    if (!pl || !pl->hwnd || GetFocus() != pl->hwnd)
+        return false;
+    if (pl->pointer_locked)
+        return true;
+    RECT rect;
+    if (!GetClientRect(pl->hwnd, &rect))
+        return false;
+    POINT tl = {rect.left, rect.top}, br = {rect.right, rect.bottom};
+    ClientToScreen(pl->hwnd, &tl);
+    ClientToScreen(pl->hwnd, &br);
+    RECT clip = {tl.x, tl.y, br.x, br.y};
+    RAWINPUTDEVICE rid = {
+        .usUsagePage = 0x01, .usUsage = 0x02, .dwFlags = 0, .hwndTarget = pl->hwnd};
+    if (!RegisterRawInputDevices(&rid, 1, sizeof rid) || !ClipCursor(&clip))
+        return false;
+    pl->pointer_locked = true;
+    SetCursor(nullptr);
+    return true;
+}
+
+PORTICO_WINDOW_API bool portico_window_pointer_locked(void) {
+    w32_platform *pl = w32_active_platform();
+    return pl && pl->pointer_locked;
 }
 
 /* Virtual-key code → key id: the shared keymap decides (ADR-0202); this
@@ -81,18 +128,17 @@ static void update_mods(w32_platform *pl) {
     portico_window_emit_modifiers(&pl->acc, m);
 }
 
-static void accum_key(w32_platform *pl, int key, bool pressed, bool repeat) {
-    portico_window_emit_key(&pl->acc, key, pressed, repeat);
-}
-
 static void on_key(w32_platform *pl, WPARAM vk, LPARAM lp, bool down_edge) {
     update_mods(pl);
     int key = vk_to_key(vk);
-    if (!key)
+    uint32_t hw = (uint32_t)((lp >> 16) & 0xffu);
+    bool extended = (lp & (1u << 24)) != 0;
+    portico_window_scancode sc = portico_window_scancode_from_win32(hw, extended);
+    if (!key && sc == PORTICO_WINDOW_SCANCODE_NONE)
         return;
     /* lParam bit 30: previous key state — 1 on auto-repeat WM_KEYDOWN. */
     bool repeat = down_edge && (lp & (1u << 30)) != 0;
-    accum_key(pl, key, down_edge, repeat);
+    portico_window_emit_key_physical(&pl->acc, key, sc, down_edge, repeat);
 }
 
 /* WM_CHAR carries a UTF-16 code unit; surrogate pairs arrive as two
@@ -135,8 +181,8 @@ static void clear_cancelled_buttons(w32_platform *pl) {
 
 /* Capture follows the physical chord. A host may consume an edge or remap
  * its button before it reaches the frame snapshot. */
-static void on_mouse_button(w32_platform *pl, UINT msg, LPARAM lp, bool down_edge) {
-    int i = mouse_index(msg);
+static void on_mouse_button(w32_platform *pl, UINT msg, WPARAM wp, LPARAM lp, bool down_edge) {
+    int i = mouse_index(msg, wp);
     if (i < 0)
         return;
     unsigned bit = 1u << i;
@@ -423,6 +469,7 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         break;
     case WM_KILLFOCUS:
         if (pl) {
+            w32_release_pointer_lock(pl);
             cancel_buttons(pl);
             ime_end(pl);
             /* Invalidate an abandoned preedit even if the host filtered
@@ -507,10 +554,27 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
     case WM_SETCURSOR:
         if (LOWORD(lParam) == HTCLIENT) {
-            SetCursor(w32_current_cursor(portico_window_cursor_current(), pl ? pl->scale : 1.f));
+            SetCursor(pl && pl->pointer_locked ? nullptr
+                                               : w32_current_cursor(portico_window_cursor_current(),
+                                                                    pl ? pl->scale : 1.f));
             return TRUE;
         }
         break; /* non-client areas keep the default frame cursors */
+
+    case WM_INPUT:
+        if (pl && pl->pointer_locked) {
+            RAWINPUT ri = {};
+            UINT size = sizeof ri;
+            if (GetRawInputData((HRAWINPUT)lParam, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) !=
+                    (UINT)-1 &&
+                ri.header.dwType == RIM_TYPEMOUSE &&
+                !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+                if (ri.data.mouse.lLastX != 0 || ri.data.mouse.lLastY != 0)
+                    portico_window_emit_pointer_delta((double)ri.data.mouse.lLastX,
+                                                      (double)ri.data.mouse.lLastY);
+            }
+        }
+        break;
 
     case WM_MOUSEMOVE:
         if (pl) {
@@ -545,13 +609,13 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_RBUTTONDOWN:
     case WM_MBUTTONDOWN:
         if (pl)
-            on_mouse_button(pl, msg, lParam, true);
+            on_mouse_button(pl, msg, wParam, lParam, true);
         return 0;
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
     case WM_MBUTTONUP:
         if (pl)
-            on_mouse_button(pl, msg, lParam, false);
+            on_mouse_button(pl, msg, wParam, lParam, false);
         return 0;
     case WM_CAPTURECHANGED:
     case WM_CANCELMODE:
@@ -559,9 +623,12 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             cancel_buttons(pl);
         break;
     case WM_XBUTTONDOWN:
+        if (pl)
+            on_mouse_button(pl, msg, wParam, lParam, true);
+        return TRUE;
     case WM_XBUTTONUP:
-        /* X1/X2 have no ui slot (platform_input.h): dropped by mouse_index;
-         * returning TRUE for XBUTTON is the documented convention. */
+        if (pl)
+            on_mouse_button(pl, msg, wParam, lParam, false);
         return TRUE;
 
     case WM_MOUSEWHEEL:

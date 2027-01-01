@@ -8,6 +8,7 @@
 
 typedef struct pad_slot {
     portico_gamepad_state state;
+    portico_gamepad_info info;
     int key;
     /* Android and evdev can report one D-pad as both keys and hat axes. */
     uint32_t keys, hat;
@@ -16,6 +17,7 @@ typedef struct pad_slot {
     bool digital_left, digital_right;
 #elif defined(__linux__)
     int fd;
+    int ff_id;
     bool dropped;
     /* Raw key and axis changes since the last SYN_REPORT. */
     portico_gamepad_state pending;
@@ -46,9 +48,35 @@ static inline pad_slot *pad_find(portico_gamepad_manager *manager, int key) {
     return nullptr;
 }
 
+static inline pad_slot *pad_find_id(portico_gamepad_manager *manager, uint32_t id) {
+    if (!manager || !id)
+        return nullptr;
+    for (size_t i = 0; i < PORTICO_GAMEPAD_CAPACITY; ++i) {
+        pad_slot *slot = &manager->slots[i];
+        if (slot->state.id == id)
+            return slot;
+    }
+    return nullptr;
+}
+
+static inline portico_gamepad_kind pad_classify_vendor(uint16_t vendor_id) {
+    switch (vendor_id) {
+    case 0x054cu: /* Sony Interactive Entertainment */
+        return PORTICO_GAMEPAD_KIND_PLAYSTATION;
+    case 0x057eu: /* Nintendo */
+        return PORTICO_GAMEPAD_KIND_NINTENDO;
+    case 0x045eu: /* Microsoft */
+    case 0x28deu: /* Valve */
+        return PORTICO_GAMEPAD_KIND_XBOX;
+    default:
+        return PORTICO_GAMEPAD_KIND_GENERIC;
+    }
+}
+
 pad_slot *pad_connect(portico_gamepad_manager *manager, int key);
 void pad_backend_poll(portico_gamepad_manager *manager);
 void pad_backend_close(portico_gamepad_manager *manager);
+bool pad_backend_rumble(pad_slot *slot, float low, float high, uint32_t duration_ms);
 
 static inline void pad_buttons(portico_gamepad_state *state, uint32_t held) {
     state->pressed |= held & ~state->held;

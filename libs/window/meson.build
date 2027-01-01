@@ -119,6 +119,8 @@ if host_system == 'linux'
       # global; the bridge stays inert.
       wl.find_protocol('tablet', state : 'unstable', version : 2),
       wl.find_protocol('cursor-shape', state : 'staging', version : 1),
+      wl.find_protocol('pointer-constraints', state : 'unstable', version : 1),
+      wl.find_protocol('relative-pointer', state : 'unstable', version : 1),
     ]
     portico_window_proto_src = wl.scan_xml(window_protocols)
     window_sources += portico_window_proto_src

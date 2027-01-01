@@ -80,6 +80,22 @@ pub fn set_cursor(cursor: Cursor) {
     unsafe { sys::portico_window_set_cursor(cursor.raw()) }
 }
 
+/// Lock or unlock the pointer for unaccelerated relative motion
+/// ([`crate::event::pointer_delta`]). Call on the window thread.
+/// Returns `true` if the requested state is active after the call.
+#[must_use]
+pub fn set_pointer_lock(locked: bool) -> bool {
+    // SAFETY: thread-affine C call; safe no-op outside a native run.
+    unsafe { sys::portico_window_set_pointer_lock(locked) }
+}
+
+/// Return `true` while pointer lock is currently held by the active window.
+#[must_use]
+pub fn pointer_locked() -> bool {
+    // SAFETY: thread-affine pure query.
+    unsafe { sys::portico_window_pointer_locked() }
+}
+
 /// Replace one pointer image for this run, preserving widget hints.
 ///
 /// Supply 1–4 consecutive densities starting at 1×. Each slice contains

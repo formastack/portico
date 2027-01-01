@@ -35,7 +35,9 @@
 #include "frame/output.h"
 #include "frame/surface_geometry.h"
 #include "input/cursor_internal.h"
+#include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
 #include "ui_host.h"
 #include "viewporter-client-protocol.h"
 #include "wayland/pace_trace.h"
@@ -78,6 +80,7 @@ typedef struct wp_cursor_target {
     uint32_t serial;
     int32_t scale;
     bool focused;
+    bool locked;
 } wp_cursor_target;
 
 /* One wl_output binding so we can read its scale. */
@@ -206,6 +209,11 @@ typedef struct wp_platform {
 
     /* Pointer + keyboard + touch (touch is optional). */
     struct wl_pointer *pointer;
+    struct zwp_pointer_constraints_v1 *pointer_constraints;
+    struct zwp_relative_pointer_manager_v1 *relative_pointer_mgr;
+    struct zwp_locked_pointer_v1 *locked_pointer;
+    struct zwp_relative_pointer_v1 *relative_pointer;
+    bool pointer_lock_active;
     wp_scroll_frame scroll_frame;
     struct wl_keyboard *keyboard;
     struct wl_touch *touch;
@@ -441,6 +449,7 @@ void wp_presenter_on_present_aborted(wp_platform *pl);
 void wp_cursor_begin(void);
 /* A null tool identifies the mouse. Only cursor.c assigns surface roles. */
 void wp_cursor_focus(void *user, struct zwp_tablet_tool_v2 *tool, uint32_t serial, bool focused);
+void wp_cursor_set_locked(wp_platform *pl, bool locked);
 void wp_cursor_reset(wp_cursor_target *target);
 void wp_cursor_rescale(wp_platform *pl);
 void wp_cursor_drop_shm(wp_platform *pl);

@@ -403,6 +403,10 @@ int main(void) {
               PORTICO_WINDOW_BUTTON_RIGHT);
     OT_EXPECT(portico_window_pointer_button_index(PORTICO_WINDOW_POINTER_BUTTON_MIDDLE) ==
               PORTICO_WINDOW_BUTTON_MIDDLE);
+    OT_EXPECT(portico_window_pointer_button_index(PORTICO_WINDOW_POINTER_BUTTON_BACK) ==
+              PORTICO_WINDOW_BUTTON_BACK);
+    OT_EXPECT(portico_window_pointer_button_index(PORTICO_WINDOW_POINTER_BUTTON_FORWARD) ==
+              PORTICO_WINDOW_BUTTON_FORWARD);
     /* Unknown / native-only buttons have no ui slot; backends drop. */
     OT_EXPECT(portico_window_pointer_button_index(PORTICO_WINDOW_POINTER_BUTTON_UNKNOWN) == -1);
 

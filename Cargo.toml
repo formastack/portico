@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/portico-*"]
 # The rendering workspace has its own dependency graph and lockfile.
-exclude = ["crates/portico-render-sys", "crates/portico-app", "crates/portico-app-sys", "crates/portico-ui", "crates/portico-ui-sys"]
+exclude = ["crates/portico-render", "crates/portico-render-sys", "crates/portico-app", "crates/portico-app-sys", "crates/portico-ui", "crates/portico-ui-sys"]
 
 [workspace.package]
 version = "0.0.3"

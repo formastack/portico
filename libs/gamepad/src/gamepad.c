@@ -22,7 +22,10 @@ pad_slot *pad_connect(portico_gamepad_manager *manager, int key) {
         do {
             ++manager->last_id;
         } while (!manager->last_id || id_in_use(manager, manager->last_id));
-        *slot = (pad_slot){.key = key, .state.id = manager->last_id};
+        *slot = (pad_slot){.key = key, .state.id = manager->last_id, .info.id = manager->last_id};
+#if defined(__linux__) && !defined(__ANDROID__)
+        slot->ff_id = -1;
+#endif
         return slot;
     }
     return nullptr;
@@ -59,6 +62,35 @@ portico_gamepad_view portico_gamepad_poll(portico_gamepad_manager *manager) {
         state->pressed = state->released = 0;
     }
     return (portico_gamepad_view){manager->snapshot, count};
+}
+
+bool portico_gamepad_get_info(const portico_gamepad_manager *manager, uint32_t id,
+                              portico_gamepad_info *out) {
+    if (!manager || !id || !out)
+        return false;
+    for (size_t i = 0; i < PORTICO_GAMEPAD_CAPACITY; ++i) {
+        const pad_slot *slot = &manager->slots[i];
+        if (slot->state.id == id) {
+            *out = slot->info;
+            out->id = id;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool portico_gamepad_rumble(portico_gamepad_manager *manager,
+                            const portico_gamepad_rumble_opts *opts) {
+    if (!manager || !opts || !opts->id)
+        return false;
+    const float lo = opts->low_frequency;
+    const float hi = opts->high_frequency;
+    if (!(lo >= 0.0f && lo <= 1.0f) || !(hi >= 0.0f && hi <= 1.0f))
+        return false;
+    pad_slot *slot = pad_find_id(manager, opts->id);
+    if (!slot || !slot->info.has_rumble)
+        return false;
+    return pad_backend_rumble(slot, lo, hi, opts->duration_ms);
 }
 
 void portico_gamepad_close(portico_gamepad_manager *manager) {

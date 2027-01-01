@@ -83,6 +83,16 @@ portico_window_cursor_create(const portico_window_cursor_image_opts *opts);
  * Expired IDs are harmless. */
 PORTICO_WINDOW_API void portico_window_cursor_release(portico_window_cursor_id id);
 
+/* Lock the pointer to the active window and hide the system cursor, delivering
+ * unaccelerated relative motion through PORTICO_WINDOW_EVENT_POINTER_DELTA.
+ * Passing false releases the lock and restores normal cursor tracking.
+ * Returns true if the requested lock state is active after the call.
+ * Focus loss, surface leave or teardown releases the lock automatically. */
+[[nodiscard]] PORTICO_WINDOW_API bool portico_window_set_pointer_lock(bool locked);
+
+/* Return true while pointer lock is currently held by the active window. */
+[[nodiscard]] PORTICO_WINDOW_API bool portico_window_pointer_locked(void);
+
 #ifdef __cplusplus
 }
 #endif

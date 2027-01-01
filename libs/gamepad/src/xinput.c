@@ -1,4 +1,5 @@
 #include "internal.h"
+#include <stdio.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <xinput.h>
@@ -26,8 +27,15 @@ void pad_backend_poll(portico_gamepad_manager *manager) {
                 *slot = (pad_slot){};
             continue;
         }
-        if (!slot)
+        if (!slot) {
             slot = pad_connect(manager, i);
+            if (slot) {
+                slot->info.vendor_id = 0x045eu;
+                slot->info.kind = PORTICO_GAMEPAD_KIND_XBOX;
+                slot->info.has_rumble = true;
+                snprintf(slot->info.name, sizeof slot->info.name, "XInput Controller %d", i + 1);
+            }
+        }
         if (!slot)
             continue;
         portico_gamepad_state *state = &slot->state;
@@ -65,6 +73,20 @@ void pad_backend_poll(portico_gamepad_manager *manager) {
     }
 }
 
+bool pad_backend_rumble(pad_slot *slot, float low, float high, uint32_t duration_ms) {
+    if (!slot || slot->key < 0 || slot->key >= XUSER_MAX_COUNT)
+        return false;
+    XINPUT_VIBRATION vib = {};
+    if (duration_ms > 0) {
+        vib.wLeftMotorSpeed = (WORD)(low * 65535.0f + 0.5f);
+        vib.wRightMotorSpeed = (WORD)(high * 65535.0f + 0.5f);
+    }
+    return XInputSetState((DWORD)slot->key, &vib) == ERROR_SUCCESS;
+}
+
 void pad_backend_close(portico_gamepad_manager *manager) {
-    (void)manager;
+    for (size_t i = 0; i < PORTICO_GAMEPAD_CAPACITY; ++i) {
+        if (manager->slots[i].state.id)
+            (void)pad_backend_rumble(&manager->slots[i], 0.0f, 0.0f, 0);
+    }
 }

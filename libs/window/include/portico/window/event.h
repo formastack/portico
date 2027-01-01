@@ -48,8 +48,115 @@ typedef enum portico_window_button : uint32_t {
     PORTICO_WINDOW_BUTTON_LEFT = 0,
     PORTICO_WINDOW_BUTTON_RIGHT = 1,
     PORTICO_WINDOW_BUTTON_MIDDLE = 2,
+    PORTICO_WINDOW_BUTTON_BACK = 3,
+    PORTICO_WINDOW_BUTTON_FORWARD = 4,
 } portico_window_button;
-#define PORTICO_WINDOW_BUTTON_COUNT 3
+#define PORTICO_WINDOW_BUTTON_COUNT 5
+
+/* Layout-independent physical key positions (ADR-0005). Carried on every
+ * PORTICO_WINDOW_EVENT_KEY regardless of active keyboard layout or IME state. */
+typedef enum portico_window_scancode : uint32_t {
+    PORTICO_WINDOW_SCANCODE_NONE = 0,
+    PORTICO_WINDOW_SCANCODE_KEY_A,
+    PORTICO_WINDOW_SCANCODE_KEY_B,
+    PORTICO_WINDOW_SCANCODE_KEY_C,
+    PORTICO_WINDOW_SCANCODE_KEY_D,
+    PORTICO_WINDOW_SCANCODE_KEY_E,
+    PORTICO_WINDOW_SCANCODE_KEY_F,
+    PORTICO_WINDOW_SCANCODE_KEY_G,
+    PORTICO_WINDOW_SCANCODE_KEY_H,
+    PORTICO_WINDOW_SCANCODE_KEY_I,
+    PORTICO_WINDOW_SCANCODE_KEY_J,
+    PORTICO_WINDOW_SCANCODE_KEY_K,
+    PORTICO_WINDOW_SCANCODE_KEY_L,
+    PORTICO_WINDOW_SCANCODE_KEY_M,
+    PORTICO_WINDOW_SCANCODE_KEY_N,
+    PORTICO_WINDOW_SCANCODE_KEY_O,
+    PORTICO_WINDOW_SCANCODE_KEY_P,
+    PORTICO_WINDOW_SCANCODE_KEY_Q,
+    PORTICO_WINDOW_SCANCODE_KEY_R,
+    PORTICO_WINDOW_SCANCODE_KEY_S,
+    PORTICO_WINDOW_SCANCODE_KEY_T,
+    PORTICO_WINDOW_SCANCODE_KEY_U,
+    PORTICO_WINDOW_SCANCODE_KEY_V,
+    PORTICO_WINDOW_SCANCODE_KEY_W,
+    PORTICO_WINDOW_SCANCODE_KEY_X,
+    PORTICO_WINDOW_SCANCODE_KEY_Y,
+    PORTICO_WINDOW_SCANCODE_KEY_Z,
+    PORTICO_WINDOW_SCANCODE_DIGIT_0,
+    PORTICO_WINDOW_SCANCODE_DIGIT_1,
+    PORTICO_WINDOW_SCANCODE_DIGIT_2,
+    PORTICO_WINDOW_SCANCODE_DIGIT_3,
+    PORTICO_WINDOW_SCANCODE_DIGIT_4,
+    PORTICO_WINDOW_SCANCODE_DIGIT_5,
+    PORTICO_WINDOW_SCANCODE_DIGIT_6,
+    PORTICO_WINDOW_SCANCODE_DIGIT_7,
+    PORTICO_WINDOW_SCANCODE_DIGIT_8,
+    PORTICO_WINDOW_SCANCODE_DIGIT_9,
+    PORTICO_WINDOW_SCANCODE_ARROW_UP,
+    PORTICO_WINDOW_SCANCODE_ARROW_DOWN,
+    PORTICO_WINDOW_SCANCODE_ARROW_LEFT,
+    PORTICO_WINDOW_SCANCODE_ARROW_RIGHT,
+    PORTICO_WINDOW_SCANCODE_SPACE,
+    PORTICO_WINDOW_SCANCODE_ENTER,
+    PORTICO_WINDOW_SCANCODE_ESCAPE,
+    PORTICO_WINDOW_SCANCODE_TAB,
+    PORTICO_WINDOW_SCANCODE_BACKSPACE,
+    PORTICO_WINDOW_SCANCODE_DELETE,
+    PORTICO_WINDOW_SCANCODE_INSERT,
+    PORTICO_WINDOW_SCANCODE_HOME,
+    PORTICO_WINDOW_SCANCODE_END,
+    PORTICO_WINDOW_SCANCODE_PAGE_UP,
+    PORTICO_WINDOW_SCANCODE_PAGE_DOWN,
+    PORTICO_WINDOW_SCANCODE_SHIFT_LEFT,
+    PORTICO_WINDOW_SCANCODE_SHIFT_RIGHT,
+    PORTICO_WINDOW_SCANCODE_CONTROL_LEFT,
+    PORTICO_WINDOW_SCANCODE_CONTROL_RIGHT,
+    PORTICO_WINDOW_SCANCODE_ALT_LEFT,
+    PORTICO_WINDOW_SCANCODE_ALT_RIGHT,
+    PORTICO_WINDOW_SCANCODE_META_LEFT,
+    PORTICO_WINDOW_SCANCODE_META_RIGHT,
+    PORTICO_WINDOW_SCANCODE_MINUS,
+    PORTICO_WINDOW_SCANCODE_EQUAL,
+    PORTICO_WINDOW_SCANCODE_BRACKET_LEFT,
+    PORTICO_WINDOW_SCANCODE_BRACKET_RIGHT,
+    PORTICO_WINDOW_SCANCODE_BACKSLASH,
+    PORTICO_WINDOW_SCANCODE_SEMICOLON,
+    PORTICO_WINDOW_SCANCODE_QUOTE,
+    PORTICO_WINDOW_SCANCODE_BACKQUOTE,
+    PORTICO_WINDOW_SCANCODE_COMMA,
+    PORTICO_WINDOW_SCANCODE_PERIOD,
+    PORTICO_WINDOW_SCANCODE_SLASH,
+    PORTICO_WINDOW_SCANCODE_F1,
+    PORTICO_WINDOW_SCANCODE_F2,
+    PORTICO_WINDOW_SCANCODE_F3,
+    PORTICO_WINDOW_SCANCODE_F4,
+    PORTICO_WINDOW_SCANCODE_F5,
+    PORTICO_WINDOW_SCANCODE_F6,
+    PORTICO_WINDOW_SCANCODE_F7,
+    PORTICO_WINDOW_SCANCODE_F8,
+    PORTICO_WINDOW_SCANCODE_F9,
+    PORTICO_WINDOW_SCANCODE_F10,
+    PORTICO_WINDOW_SCANCODE_F11,
+    PORTICO_WINDOW_SCANCODE_F12,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_0,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_1,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_2,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_3,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_4,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_5,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_6,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_7,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_8,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_9,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_ADD,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_SUBTRACT,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_MULTIPLY,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_DIVIDE,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_DECIMAL,
+    PORTICO_WINDOW_SCANCODE_NUMPAD_ENTER,
+    PORTICO_WINDOW_SCANCODE_COUNT,
+} portico_window_scancode;
 
 /* Key ids, identical on every backend (ADR-0202). The values below name the
  * non-printing keys. Every other key's id is the character it produces with no
@@ -122,6 +229,7 @@ typedef enum portico_window_event_type : uint32_t {
      * can resume or pause repeatedly, independently of surface lifetime. */
     PORTICO_WINDOW_EVENT_RESUMED,
     PORTICO_WINDOW_EVENT_PAUSED,
+    PORTICO_WINDOW_EVENT_POINTER_DELTA, /* payload: pointer_delta (locked relative motion) */
 } portico_window_event_type;
 
 /* Event flags, OR'd into portico_window_event.flags. */
@@ -140,6 +248,10 @@ typedef enum portico_window_event_flag : uint32_t {
 typedef struct portico_window_event_pointer {
     float x, y; /* logical surface-local pixels */
 } portico_window_event_pointer;
+
+typedef struct portico_window_event_pointer_delta {
+    float dx, dy; /* unaccelerated relative motion while pointer lock is active */
+} portico_window_event_pointer_delta;
 
 typedef enum portico_window_touch_phase : uint32_t {
     PORTICO_WINDOW_TOUCH_DOWN,
@@ -175,10 +287,11 @@ typedef struct portico_window_event_scroll {
 } portico_window_event_scroll;
 
 typedef struct portico_window_event_keyboard {
-    int key;       /* PORTICO_WINDOW_KEY_* or printable ASCII      */
-    bool pressed;  /* down edge / up edge                         */
-    bool repeat;   /* synthesised auto-repeat press               */
-    uint32_t mods; /* PORTICO_WINDOW_MOD_* level state at the edge */
+    int key;                          /* PORTICO_WINDOW_KEY_* or printable ASCII, or 0 */
+    portico_window_scancode scancode; /* physical key position (ADR-0005)             */
+    bool pressed;                     /* down edge / up edge                          */
+    bool repeat;                      /* synthesised auto-repeat press                */
+    uint32_t mods;                    /* PORTICO_WINDOW_MOD_* level state at the edge */
 } portico_window_event_keyboard;
 
 typedef struct portico_window_event_modifiers {
@@ -239,6 +352,7 @@ typedef struct portico_window_event {
 
     union {
         portico_window_event_pointer pointer;
+        portico_window_event_pointer_delta pointer_delta;
         portico_window_event_touch touch;
         portico_window_event_button button;
         portico_window_event_scroll scroll;

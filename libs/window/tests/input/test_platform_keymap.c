@@ -192,5 +192,22 @@ int main(void) {
     OT_EXPECT(portico_window_key_from_android(157, '+', false) == '+');
     OT_EXPECT(portico_window_key_from_android(142, 0, false) == PORTICO_WINDOW_KEY_F12);
 
+    /* --- 4. physical scancodes (ADR-0005) ----------------------------- */
+    OT_EXPECT(portico_window_scancode_from_evdev(17) == PORTICO_WINDOW_SCANCODE_KEY_W);
+    OT_EXPECT(portico_window_scancode_from_win32(0x11, false) == PORTICO_WINDOW_SCANCODE_KEY_W);
+    OT_EXPECT(portico_window_scancode_from_mac(0x0d) == PORTICO_WINDOW_SCANCODE_KEY_W);
+    OT_EXPECT(portico_window_scancode_from_android(51) == PORTICO_WINDOW_SCANCODE_KEY_W);
+    OT_EXPECT(portico_window_scancode_from_evdev(42) == PORTICO_WINDOW_SCANCODE_SHIFT_LEFT);
+    OT_EXPECT(portico_window_scancode_from_win32(0x2a, false) ==
+              PORTICO_WINDOW_SCANCODE_SHIFT_LEFT);
+    OT_EXPECT(portico_window_scancode_from_mac(0x38) == PORTICO_WINDOW_SCANCODE_SHIFT_LEFT);
+    OT_EXPECT(portico_window_scancode_from_android(59) == PORTICO_WINDOW_SCANCODE_SHIFT_LEFT);
+    OT_EXPECT(portico_window_scancode_from_evdev(103) == PORTICO_WINDOW_SCANCODE_ARROW_UP);
+    OT_EXPECT(portico_window_scancode_from_win32(0x48, true) == PORTICO_WINDOW_SCANCODE_ARROW_UP);
+    OT_EXPECT(portico_window_scancode_from_win32(0x48, false) == PORTICO_WINDOW_SCANCODE_NUMPAD_8);
+    OT_EXPECT(portico_window_scancode_from_mac(0x7e) == PORTICO_WINDOW_SCANCODE_ARROW_UP);
+    OT_EXPECT(portico_window_scancode_from_android(19) == PORTICO_WINDOW_SCANCODE_ARROW_UP);
+    OT_EXPECT(portico_window_scancode_from_evdev(9999) == PORTICO_WINDOW_SCANCODE_NONE);
+
     return OT_REPORT();
 }

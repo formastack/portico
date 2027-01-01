@@ -481,6 +481,7 @@ impl<'a> HeadlessApp<'a> {
         down.type_ = wsys::portico_window_event_type::PORTICO_WINDOW_EVENT_KEY;
         down.__bindgen_anon_1.keyboard = wsys::portico_window_event_keyboard {
             key,
+            scancode: wsys::portico_window_scancode::PORTICO_WINDOW_SCANCODE_NONE,
             pressed: true,
             repeat: false,
             mods,
@@ -492,6 +493,7 @@ impl<'a> HeadlessApp<'a> {
         up.type_ = wsys::portico_window_event_type::PORTICO_WINDOW_EVENT_KEY;
         up.__bindgen_anon_1.keyboard = wsys::portico_window_event_keyboard {
             key,
+            scancode: wsys::portico_window_scancode::PORTICO_WINDOW_SCANCODE_NONE,
             pressed: false,
             repeat: false,
             mods,

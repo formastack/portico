@@ -113,6 +113,38 @@ pub fn trigger_held(value: f32, was_held: bool, press: f32, release: f32) -> boo
         && (value >= press || (was_held && value > release))
 }
 
+/// Controller hardware family inferred from USB/Bluetooth vendor metadata.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ControllerKind {
+    Generic,
+    Xbox,
+    PlayStation,
+    Nintendo,
+}
+
+impl ControllerKind {
+    fn from_raw(raw: sys::portico_gamepad_kind) -> Self {
+        use sys::portico_gamepad_kind::*;
+        match raw {
+            PORTICO_GAMEPAD_KIND_XBOX => Self::Xbox,
+            PORTICO_GAMEPAD_KIND_PLAYSTATION => Self::PlayStation,
+            PORTICO_GAMEPAD_KIND_NINTENDO => Self::Nintendo,
+            PORTICO_GAMEPAD_KIND_GENERIC => Self::Generic,
+        }
+    }
+}
+
+/// Static metadata for a connected controller.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ControllerInfo {
+    pub id: u32,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub kind: ControllerKind,
+    pub has_rumble: bool,
+    pub name: String,
+}
+
 /// Owns controller handles on one thread.
 pub struct Gamepads(NonNull<sys::portico_gamepad_manager>);
 
@@ -166,6 +198,48 @@ impl Gamepads {
         // initialized entries. State is transparent over the native state.
         // Exclusive borrowing prevents another poll or drop until released.
         unsafe { std::slice::from_raw_parts(view.states.cast(), view.count) }
+    }
+
+    /// Query static device metadata for a currently connected controller ID.
+    #[must_use]
+    pub fn info(&self, id: u32) -> Option<ControllerInfo> {
+        let mut raw = sys::portico_gamepad_info::default();
+        // SAFETY: self owns a live manager and raw is writable.
+        if !unsafe { sys::portico_gamepad_get_info(self.0.as_ptr(), id, &mut raw) } {
+            return None;
+        }
+        // SAFETY: C NUL-terminates raw.name within its fixed array.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(raw.name.as_ptr().cast::<u8>(), raw.name.len())
+        };
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        Some(ControllerInfo {
+            id: raw.id,
+            vendor_id: raw.vendor_id,
+            product_id: raw.product_id,
+            kind: ControllerKind::from_raw(raw.kind),
+            has_rumble: raw.has_rumble,
+            name: String::from_utf8_lossy(&bytes[..end]).into_owned(),
+        })
+    }
+
+    /// Trigger or stop dual-motor haptic feedback (`0.0..=1.0` intensities).
+    /// Passing `duration_ms == 0` or zero intensities stops active rumble.
+    pub fn rumble(
+        &mut self,
+        id: u32,
+        low_frequency: f32,
+        high_frequency: f32,
+        duration_ms: u32,
+    ) -> bool {
+        let opts = sys::portico_gamepad_rumble_opts {
+            id,
+            low_frequency,
+            high_frequency,
+            duration_ms,
+        };
+        // SAFETY: exclusive access on the manager thread; opts is borrowed for the call.
+        unsafe { sys::portico_gamepad_rumble(self.0.as_ptr(), &opts) }
     }
 }
 

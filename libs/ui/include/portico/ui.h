@@ -148,8 +148,10 @@ typedef enum portico_ui_mouse_button : uint32_t {
     PORTICO_UI_MOUSE_LEFT = 0,
     PORTICO_UI_MOUSE_RIGHT = 1,
     PORTICO_UI_MOUSE_MIDDLE = 2,
+    PORTICO_UI_MOUSE_BACK = 3,
+    PORTICO_UI_MOUSE_FORWARD = 4,
 } portico_ui_mouse_button;
-#define PORTICO_UI_MOUSE_COUNT 3
+#define PORTICO_UI_MOUSE_COUNT 5
 
 typedef enum portico_ui_node_phase : uint32_t {
     PORTICO_UI_NODE_ENTERING = 0, /* first frame this id was seen        */

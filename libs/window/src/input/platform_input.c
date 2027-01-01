@@ -61,14 +61,28 @@ void portico_window_emit_scroll(portico_window_accum *acc, double dx, double dy,
                                           ev.scroll.continuous);
 }
 
-void portico_window_emit_key(portico_window_accum *acc, int key, bool pressed, bool repeat) {
-    portico_window_event ev = {
-        .type = PORTICO_WINDOW_EVENT_KEY,
-        .keyboard = {.key = key, .pressed = pressed, .repeat = repeat, .mods = acc->mods}};
+void portico_window_emit_pointer_delta(double dx, double dy) {
+    portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_POINTER_DELTA,
+                               .pointer_delta = {.dx = (float)dx, .dy = (float)dy}};
+    (void)portico_window__event_seam_emit(&ev);
+}
+
+void portico_window_emit_key_physical(portico_window_accum *acc, int key,
+                                      portico_window_scancode scancode, bool pressed, bool repeat) {
+    portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_KEY,
+                               .keyboard = {.key = key,
+                                            .scancode = scancode,
+                                            .pressed = pressed,
+                                            .repeat = repeat,
+                                            .mods = acc->mods}};
     if (!portico_window__event_seam_emit(&ev))
         return;
     if (ev.keyboard.key != 0)
         portico_window_fold_key(acc->keys, &acc->key_count, &acc->key_state, ev.keyboard);
+}
+
+void portico_window_emit_key(portico_window_accum *acc, int key, bool pressed, bool repeat) {
+    portico_window_emit_key_physical(acc, key, PORTICO_WINDOW_SCANCODE_NONE, pressed, repeat);
 }
 
 void portico_window_emit_modifiers(portico_window_accum *acc, uint32_t mods) {

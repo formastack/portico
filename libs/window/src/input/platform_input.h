@@ -68,7 +68,10 @@ void portico_window_emit_button_with_kind(portico_window_accum *acc,
                                           portico_window_event_button button,
                                           portico_window_pointer_kind kind);
 void portico_window_emit_scroll(portico_window_accum *acc, double dx, double dy, bool continuous);
+void portico_window_emit_pointer_delta(double dx, double dy);
 void portico_window_emit_key(portico_window_accum *acc, int key, bool pressed, bool repeat);
+void portico_window_emit_key_physical(portico_window_accum *acc, int key,
+                                      portico_window_scancode scancode, bool pressed, bool repeat);
 void portico_window_emit_modifiers(portico_window_accum *acc, uint32_t mods);
 void portico_window_emit_text_cp(portico_window_accum *acc, uint32_t cp);
 void portico_window_emit_text(portico_window_accum *acc, const char *utf8, size_t len);
@@ -141,6 +144,8 @@ typedef enum portico_window_pointer_button : int32_t {
     PORTICO_WINDOW_POINTER_BUTTON_LEFT = 0,
     PORTICO_WINDOW_POINTER_BUTTON_RIGHT,
     PORTICO_WINDOW_POINTER_BUTTON_MIDDLE,
+    PORTICO_WINDOW_POINTER_BUTTON_BACK,
+    PORTICO_WINDOW_POINTER_BUTTON_FORWARD,
 } portico_window_pointer_button;
 
 /* portico_window_input mouse index for `button`, or -1 when the button has no ui
@@ -153,6 +158,10 @@ static inline int portico_window_pointer_button_index(portico_window_pointer_but
         return PORTICO_WINDOW_BUTTON_RIGHT;
     case PORTICO_WINDOW_POINTER_BUTTON_MIDDLE:
         return PORTICO_WINDOW_BUTTON_MIDDLE;
+    case PORTICO_WINDOW_POINTER_BUTTON_BACK:
+        return PORTICO_WINDOW_BUTTON_BACK;
+    case PORTICO_WINDOW_POINTER_BUTTON_FORWARD:
+        return PORTICO_WINDOW_BUTTON_FORWARD;
     case PORTICO_WINDOW_POINTER_BUTTON_UNKNOWN:
     default:
         return -1;

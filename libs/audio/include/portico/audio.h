@@ -75,6 +75,15 @@ portico_audio_output_queued(const portico_audio_output *output, uint32_t *frames
 [[nodiscard]] PORTICO_AUDIO_API portico_audio_result
 portico_audio_output_clear(portico_audio_output *output);
 
+/* Pause or resume playback without closing the device stream. While paused
+ * the audio callback outputs silence without advancing the ring queue. */
+[[nodiscard]] PORTICO_AUDIO_API portico_audio_result
+portico_audio_output_set_paused(portico_audio_output *output, bool paused);
+
+/* Query whether the stream is currently paused. */
+[[nodiscard]] PORTICO_AUDIO_API portico_audio_result
+portico_audio_output_is_paused(const portico_audio_output *output, bool *paused);
+
 /* Stop and join device callbacks, discard any pending audio, free the stream.
  * Passing nullptr is harmless. Do not use the stream after this call. */
 PORTICO_AUDIO_API void portico_audio_output_close(portico_audio_output *output);

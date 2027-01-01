@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # Only graphics clients resolve Optics dependencies.
-members = ["portico-render-sys", "portico-app", "portico-app-sys", "portico-ui", "portico-ui-sys"]
+members = ["portico-render", "portico-render-sys", "portico-app", "portico-app-sys", "portico-ui", "portico-ui-sys"]
 exclude = ["portico-window", "portico-window-sys", "portico-android", "portico-platform", "portico-build"]
 
 [workspace.package]

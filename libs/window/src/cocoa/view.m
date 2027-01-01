@@ -21,6 +21,12 @@ static int mouse_index_from_event(NSEvent *event) {
     case 2:
         b = PORTICO_WINDOW_POINTER_BUTTON_MIDDLE;
         break;
+    case 3:
+        b = PORTICO_WINDOW_POINTER_BUTTON_BACK;
+        break;
+    case 4:
+        b = PORTICO_WINDOW_POINTER_BUTTON_FORWARD;
+        break;
     default:
         b = PORTICO_WINDOW_POINTER_BUTTON_UNKNOWN;
         break;
@@ -28,9 +34,46 @@ static int mouse_index_from_event(NSEvent *event) {
     return portico_window_pointer_button_index(b);
 }
 
+static void cocoa_release_pointer_lock(PorticoWindowPlatform *pl) {
+    if (!pl || !pl->pointer_locked)
+        return;
+    pl->pointer_locked = false;
+    CGAssociateMouseAndMouseCursorPosition(true);
+    cocoa_apply_cursor(portico_window_cursor_current());
+}
+
+PORTICO_WINDOW_API bool portico_window_set_pointer_lock(bool locked) {
+    PorticoWindowPlatform *pl = cocoa_active_platform();
+    if (!locked) {
+        cocoa_release_pointer_lock(pl);
+        return true;
+    }
+    if (!pl || !pl->window || ![pl->window isKeyWindow])
+        return false;
+    if (pl->pointer_locked)
+        return true;
+    if (CGAssociateMouseAndMouseCursorPosition(false) != kCGErrorSuccess)
+        return false;
+    pl->pointer_locked = true;
+    if (pl->transparent_cursor)
+        [pl->transparent_cursor set];
+    return true;
+}
+
+PORTICO_WINDOW_API bool portico_window_pointer_locked(void) {
+    PorticoWindowPlatform *pl = cocoa_active_platform();
+    return pl && pl->pointer_locked;
+}
+
 static void update_cursor_pos(PorticoWindowPlatform *pl, NSEvent *event) {
     if (!pl->view)
         return;
+    if (pl->pointer_locked) {
+        CGFloat dx = [event deltaX], dy = [event deltaY];
+        if (dx != 0.0 || dy != 0.0)
+            portico_window_emit_pointer_delta((double)dx, (double)dy);
+        return;
+    }
     /* The view is flipped (isFlipped == YES), so the converted point is
      * already in ui's top-left-origin UI space — no Y inversion. */
     NSPoint p = [pl->view convertPoint:[event locationInWindow] fromView:nil];
@@ -333,8 +376,9 @@ static int key_id(NSEvent *event) {
         return;
 
     int fk = key_id(event);
-    if (fk)
-        portico_window_emit_key(&pl->acc, fk, true, [event isARepeat]);
+    portico_window_scancode sc = portico_window_scancode_from_mac((uint32_t)[event keyCode]);
+    if (fk || sc != PORTICO_WINDOW_SCANCODE_NONE)
+        portico_window_emit_key_physical(&pl->acc, fk, sc, true, [event isARepeat]);
 
     /* Committed text, only when the input context did not already deliver
      * it and no Command / Control chord is down (otherwise Cmd+C would
@@ -383,8 +427,9 @@ static int key_id(NSEvent *event) {
     if (!pl)
         return;
     int fk = key_id(event);
-    if (fk)
-        portico_window_emit_key(&pl->acc, fk, false, false);
+    portico_window_scancode sc = portico_window_scancode_from_mac((uint32_t)[event keyCode]);
+    if (fk || sc != PORTICO_WINDOW_SCANCODE_NONE)
+        portico_window_emit_key_physical(&pl->acc, fk, sc, false, false);
 }
 
 - (void)flagsChanged:(NSEvent *)event {
@@ -402,6 +447,31 @@ static int key_id(NSEvent *event) {
     if (f & NSEventModifierFlagCommand)
         m |= PORTICO_WINDOW_MOD_SUPER;
     portico_window_emit_modifiers(&pl->acc, m);
+    portico_window_scancode sc = portico_window_scancode_from_mac((uint32_t)[event keyCode]);
+    if (sc != PORTICO_WINDOW_SCANCODE_NONE) {
+        bool down = false;
+        switch (sc) {
+        case PORTICO_WINDOW_SCANCODE_SHIFT_LEFT:
+        case PORTICO_WINDOW_SCANCODE_SHIFT_RIGHT:
+            down = (m & PORTICO_WINDOW_MOD_SHIFT) != 0;
+            break;
+        case PORTICO_WINDOW_SCANCODE_CONTROL_LEFT:
+        case PORTICO_WINDOW_SCANCODE_CONTROL_RIGHT:
+            down = (m & PORTICO_WINDOW_MOD_CTRL) != 0;
+            break;
+        case PORTICO_WINDOW_SCANCODE_ALT_LEFT:
+        case PORTICO_WINDOW_SCANCODE_ALT_RIGHT:
+            down = (m & PORTICO_WINDOW_MOD_ALT) != 0;
+            break;
+        case PORTICO_WINDOW_SCANCODE_META_LEFT:
+        case PORTICO_WINDOW_SCANCODE_META_RIGHT:
+            down = (m & PORTICO_WINDOW_MOD_SUPER) != 0;
+            break;
+        default:
+            break;
+        }
+        portico_window_emit_key_physical(&pl->acc, 0, sc, down, false);
+    }
 }
 
 /* --- NSTextInputClient (IME) --------------------------------------- */
@@ -599,8 +669,10 @@ static uint32_t utf8_byte_offset(NSString *s, NSUInteger loc) {
 - (void)windowDidResignKey:(NSNotification *)notification {
     (void)notification;
     PorticoWindowPlatform *pl = _platform;
-    if (pl)
+    if (pl) {
+        cocoa_release_pointer_lock(pl);
         portico_window_clear_held_keys(&pl->acc.key_state, &pl->acc.mods);
+    }
     portico_window_emit_focus(false);
 }
 

@@ -122,19 +122,23 @@ bool portico_window_android_key(android_keyboard *keyboard, portico_window_accum
         mods |= PORTICO_WINDOW_MOD_SUPER;
     if (mods != input->mods)
         portico_window_emit_modifiers(input, mods);
+    const portico_window_scancode sc = portico_window_scancode_from_android((uint32_t)code);
+    const bool repeat = down && AKeyEvent_getRepeatCount(event) > 0;
     if (code == AKEYCODE_SHIFT_LEFT || code == AKEYCODE_SHIFT_RIGHT || code == AKEYCODE_ALT_LEFT ||
         code == AKEYCODE_ALT_RIGHT || code == AKEYCODE_CTRL_LEFT || code == AKEYCODE_CTRL_RIGHT ||
-        code == AKEYCODE_META_LEFT || code == AKEYCODE_META_RIGHT)
+        code == AKEYCODE_META_LEFT || code == AKEYCODE_META_RIGHT) {
+        if (sc != PORTICO_WINDOW_SCANCODE_NONE)
+            portico_window_emit_key_physical(input, 0, sc, down, repeat);
         return true;
+    }
 
     const bool num_lock = (meta & AMETA_NUM_LOCK_ON) != 0;
     int key = portico_window_key_from_android((uint32_t)code, 0, num_lock);
-    const bool repeat = down && AKeyEvent_getRepeatCount(event) > 0;
     /* Named keys never insert text. Handle them without attaching to ART. */
     if (key > 0x7e) {
         if (down)
             keyboard->accent = 0;
-        portico_window_emit_key(input, key, down, repeat);
+        portico_window_emit_key_physical(input, key, sc, down, repeat);
         return true;
     }
     uint32_t base, effective;
@@ -142,8 +146,8 @@ bool portico_window_android_key(android_keyboard *keyboard, portico_window_accum
         base = effective = 0;
     if (!key)
         key = portico_window_key_from_android((uint32_t)code, base, num_lock);
-    if (key)
-        portico_window_emit_key(input, key, down, repeat);
+    if (key || sc != PORTICO_WINDOW_SCANCODE_NONE)
+        portico_window_emit_key_physical(input, key, sc, down, repeat);
     if (down && effective && !(mods & (PORTICO_WINDOW_MOD_CTRL | PORTICO_WINDOW_MOD_SUPER)))
         commit(keyboard, input, effective);
     return key || base || effective;

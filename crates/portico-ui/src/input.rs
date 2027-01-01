@@ -39,6 +39,8 @@ pub enum MouseButton {
     Left,
     Right,
     Middle,
+    Back,
+    Forward,
 }
 
 impl MouseButton {
@@ -47,6 +49,8 @@ impl MouseButton {
             MouseButton::Left => sys::portico_ui_mouse_button::PORTICO_UI_MOUSE_LEFT as usize,
             MouseButton::Right => sys::portico_ui_mouse_button::PORTICO_UI_MOUSE_RIGHT as usize,
             MouseButton::Middle => sys::portico_ui_mouse_button::PORTICO_UI_MOUSE_MIDDLE as usize,
+            MouseButton::Back => sys::portico_ui_mouse_button::PORTICO_UI_MOUSE_BACK as usize,
+            MouseButton::Forward => sys::portico_ui_mouse_button::PORTICO_UI_MOUSE_FORWARD as usize,
         }
     }
 }

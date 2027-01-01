@@ -71,6 +71,14 @@ void portico_gamepad_android_cancel(portico_gamepad_manager *manager) {
     android_devices_cancel(manager);
 }
 
+bool pad_backend_rumble(pad_slot *slot, float low, float high, uint32_t duration_ms) {
+    (void)slot;
+    (void)low;
+    (void)high;
+    (void)duration_ms;
+    return false;
+}
+
 void pad_backend_close(portico_gamepad_manager *manager) {
     (void)manager;
 }

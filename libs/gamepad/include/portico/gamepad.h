@@ -80,6 +80,31 @@ typedef struct portico_gamepad_opts {
     void *android_vm;
 } portico_gamepad_opts;
 
+typedef enum portico_gamepad_kind : uint32_t {
+    PORTICO_GAMEPAD_KIND_GENERIC = 0,
+    PORTICO_GAMEPAD_KIND_XBOX = 1,
+    PORTICO_GAMEPAD_KIND_PLAYSTATION = 2,
+    PORTICO_GAMEPAD_KIND_NINTENDO = 3,
+} portico_gamepad_kind;
+
+#define PORTICO_GAMEPAD_NAME_MAX 128
+
+typedef struct portico_gamepad_info {
+    uint32_t id;
+    uint16_t vendor_id;
+    uint16_t product_id;
+    portico_gamepad_kind kind;
+    bool has_rumble;
+    char name[PORTICO_GAMEPAD_NAME_MAX];
+} portico_gamepad_info;
+
+typedef struct portico_gamepad_rumble_opts {
+    uint32_t id;
+    float low_frequency;  /* heavy motor intensity in [0, 1] */
+    float high_frequency; /* light motor intensity in [0, 1] */
+    uint32_t duration_ms; /* 0 stops any active rumble       */
+} portico_gamepad_rumble_opts;
+
 /* Open a manager, or return nullptr on allocation or initialization failure.
  * Desktop accepts nullptr for default options. No attached controller is fine.
  * On Linux only readable standard evdev gamepads can appear in the view. */
@@ -91,6 +116,18 @@ portico_gamepad_open(const portico_gamepad_opts *opts);
  * disconnected. Release all controls owned by that ID. Never rely on order. */
 [[nodiscard]] PORTICO_GAMEPAD_API portico_gamepad_view
 portico_gamepad_poll(portico_gamepad_manager *manager);
+
+/* Query static device metadata for a currently connected controller ID.
+ * Returns false if the manager is null, out is null, or the ID is not active. */
+[[nodiscard]] PORTICO_GAMEPAD_API bool
+portico_gamepad_get_info(const portico_gamepad_manager *manager, uint32_t id,
+                         portico_gamepad_info *out);
+
+/* Trigger or stop dual-motor haptic feedback on a connected controller.
+ * Strengths outside [0, 1] are rejected. Returns false if unsupported or not
+ * connected. Passing zero duration or zero intensities stops active rumble. */
+[[nodiscard]] PORTICO_GAMEPAD_API bool
+portico_gamepad_rumble(portico_gamepad_manager *manager, const portico_gamepad_rumble_opts *opts);
 
 /* Close all input handles and release the manager. Accepts nullptr. */
 PORTICO_GAMEPAD_API void portico_gamepad_close(portico_gamepad_manager *manager);

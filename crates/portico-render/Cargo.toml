@@ -1,0 +1,22 @@
+[package]
+workspace = ".."
+name = "portico-render"
+description = "Safe Rust adapter connecting Portico native windows and headless sessions to Optics"
+publish = false
+links = "portico_render_rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+optics-gfx.workspace = true
+portico-render-sys.workspace = true
+portico-window.workspace = true
+
+[build-dependencies]
+optics-build.workspace = true
+
+[features]
+static = ["portico-render-sys/static", "portico-window/static", "optics-gfx/static"]

@@ -23,6 +23,7 @@ bool portico_window_headless__active(void) {
 }
 /* No cursor surfaces or selection managers in this private connection. */
 void wp_cursor_focus(void *, struct zwp_tablet_tool_v2 *, uint32_t, bool) {}
+void wp_cursor_set_locked(wp_platform *, bool) {}
 void wp_cursor_reset(wp_cursor_target *) {}
 void wp_maybe_create_data_device(wp_platform *) {}
 void wp_maybe_create_primsel_device(wp_platform *) {}

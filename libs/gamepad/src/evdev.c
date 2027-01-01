@@ -143,7 +143,10 @@ static void scan(portico_gamepad_manager *manager) {
         long index = strtol(name + 5, &end, 10);
         if (errno || *end || index > INT_MAX || pad_find(manager, (int)index))
             continue;
-        int fd = openat(dirfd(dir), name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        int fd = openat(dirfd(dir), name, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        bool writable = fd >= 0;
+        if (fd < 0)
+            fd = openat(dirfd(dir), name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0)
             continue;
         key_map caps = {};
@@ -151,6 +154,23 @@ static void scan(portico_gamepad_manager *manager) {
             pad_slot *slot = pad_connect(manager, (int)index);
             if (slot) {
                 slot->fd = fd;
+                slot->ff_id = -1;
+                struct input_id dev_id = {};
+                if (ioctl(fd, EVIOCGID, &dev_id) >= 0) {
+                    slot->info.vendor_id = dev_id.vendor;
+                    slot->info.product_id = dev_id.product;
+                    slot->info.kind = pad_classify_vendor(dev_id.vendor);
+                }
+                if (ioctl(fd, EVIOCGNAME(sizeof slot->info.name), slot->info.name) < 0)
+                    slot->info.name[0] = '\0';
+                slot->info.name[PORTICO_GAMEPAD_NAME_MAX - 1] = '\0';
+                if (writable) {
+                    unsigned long ff_bits[(FF_CNT + WORD_BITS - 1) / WORD_BITS] = {};
+                    if (ioctl(fd, EVIOCGBIT(EV_FF, sizeof ff_bits), ff_bits) >= 0 &&
+                        (ff_bits[FF_RUMBLE / WORD_BITS] & (1ul << (FF_RUMBLE % WORD_BITS))) != 0) {
+                        slot->info.has_rumble = true;
+                    }
+                }
                 if (sync_state(slot))
                     continue;
                 *slot = (pad_slot){};
@@ -237,10 +257,44 @@ void pad_backend_poll(portico_gamepad_manager *manager) {
         scan(manager);
 }
 
+bool pad_backend_rumble(pad_slot *slot, float low, float high, uint32_t duration_ms) {
+    if (!slot || slot->fd < 0 || !slot->info.has_rumble)
+        return false;
+    if (duration_ms == 0 || (low <= 0.0f && high <= 0.0f)) {
+        if (slot->ff_id >= 0) {
+            struct input_event stop = {.type = EV_FF, .code = (uint16_t)slot->ff_id, .value = 0};
+            (void)write(slot->fd, &stop, sizeof stop);
+        }
+        return true;
+    }
+    struct ff_effect effect = {
+        .type = FF_RUMBLE,
+        .id = (int16_t)slot->ff_id,
+        .replay =
+            {
+                .length = (uint16_t)(duration_ms > UINT16_MAX ? UINT16_MAX : duration_ms),
+                .delay = 0,
+            },
+        .u.rumble =
+            {
+                .strong_magnitude = (uint16_t)(low * 65535.0f + 0.5f),
+                .weak_magnitude = (uint16_t)(high * 65535.0f + 0.5f),
+            },
+    };
+    if (ioctl(slot->fd, EVIOCSFF, &effect) < 0)
+        return false;
+    slot->ff_id = effect.id;
+    struct input_event play = {.type = EV_FF, .code = (uint16_t)effect.id, .value = 1};
+    return write(slot->fd, &play, sizeof play) == (ssize_t)sizeof play;
+}
+
 void pad_backend_close(portico_gamepad_manager *manager) {
     if (manager->watch_fd >= 0)
         close(manager->watch_fd);
     for (size_t i = 0; i < PORTICO_GAMEPAD_CAPACITY; ++i)
-        if (manager->slots[i].state.id)
+        if (manager->slots[i].state.id) {
+            if (manager->slots[i].ff_id >= 0)
+                (void)ioctl(manager->slots[i].fd, EVIOCRMFF, manager->slots[i].ff_id);
             close(manager->slots[i].fd);
+        }
 }

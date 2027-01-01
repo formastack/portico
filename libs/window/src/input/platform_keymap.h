@@ -32,6 +32,7 @@
 #ifndef PORTICO_WINDOW_PLATFORM_KEYMAP_H
 #define PORTICO_WINDOW_PLATFORM_KEYMAP_H
 
+#include <portico/window/event.h>
 #include <stdint.h>
 
 /* ------------------------------------------------------------------ */
@@ -185,5 +186,12 @@ typedef enum portico_window_android_keycode : uint32_t {
  * unmodified character. Num Lock selects keypad digits or navigation. */
 [[nodiscard]] int portico_window_key_from_android(uint32_t keycode, uint32_t unmodified_char,
                                                   bool num_lock);
+
+/* Physical scancodes (ADR-0005), layout-independent across every backend. */
+[[nodiscard]] portico_window_scancode portico_window_scancode_from_evdev(uint32_t code);
+[[nodiscard]] portico_window_scancode portico_window_scancode_from_win32(uint32_t scancode,
+                                                                         bool extended);
+[[nodiscard]] portico_window_scancode portico_window_scancode_from_mac(uint32_t keycode);
+[[nodiscard]] portico_window_scancode portico_window_scancode_from_android(uint32_t keycode);
 
 #endif /* PORTICO_WINDOW_PLATFORM_KEYMAP_H */

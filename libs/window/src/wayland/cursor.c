@@ -180,7 +180,7 @@ static void set_surface(wp_cursor_target *target, struct wl_surface *surface, in
 static void apply_target(wp_cursor_target *target, cursor_selection selection) {
     if (!target->focused)
         return;
-    if (selection.shape == PORTICO_WINDOW_CURSOR_HIDDEN) {
+    if ((!target->tool && target->locked) || selection.shape == PORTICO_WINDOW_CURSOR_HIDDEN) {
         set_surface(target, nullptr, 0, 0);
         return;
     }
@@ -269,6 +269,14 @@ void wp_cursor_focus(void *user, struct zwp_tablet_tool_v2 *tool, uint32_t seria
             tool ? wp_cursor_shape_manager_v1_get_tablet_tool_v2(pl->cursor_shape_mgr, tool)
                  : wp_cursor_shape_manager_v1_get_pointer(pl->cursor_shape_mgr, pl->pointer);
     apply_target(target, portico_window_cursor_current());
+}
+
+void wp_cursor_set_locked(wp_platform *pl, bool locked) {
+    if (!pl)
+        return;
+    pl->mouse.locked = locked;
+    if (pl->mouse.focused && pl->pointer)
+        apply_target(&pl->mouse, portico_window_cursor_current());
 }
 
 void wp_cursor_rescale(wp_platform *pl) {

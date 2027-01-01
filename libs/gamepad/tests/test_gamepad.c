@@ -11,6 +11,9 @@
     } while (false)
 
 static bool closed;
+static uint32_t rumble_calls;
+static float last_low, last_high;
+static uint32_t last_duration;
 
 void pad_backend_poll(portico_gamepad_manager *manager) {
     (void)manager;
@@ -19,6 +22,15 @@ void pad_backend_poll(portico_gamepad_manager *manager) {
 void pad_backend_close(portico_gamepad_manager *manager) {
     (void)manager;
     closed = true;
+}
+
+bool pad_backend_rumble(pad_slot *slot, float low, float high, uint32_t duration_ms) {
+    (void)slot;
+    ++rumble_calls;
+    last_low = low;
+    last_high = high;
+    last_duration = duration_ms;
+    return true;
 }
 
 int main(void) {
@@ -114,6 +126,25 @@ int main(void) {
     CHECK(!added->state.released && !other->state.released);
     pad_set(added, PORTICO_GAMEPAD_START, true);
     CHECK(added->state.pressed == PORTICO_GAMEPAD_START);
+    added->info.vendor_id = 0x054cu;
+    added->info.product_id = 0x0ce6u;
+    added->info.kind = pad_classify_vendor(added->info.vendor_id);
+    added->info.has_rumble = true;
+    portico_gamepad_info info = {};
+    CHECK(portico_gamepad_get_info(m, added_id, &info));
+    CHECK(info.id == added_id && info.kind == PORTICO_GAMEPAD_KIND_PLAYSTATION && info.has_rumble);
+    CHECK(!portico_gamepad_get_info(m, 999999u, &info));
+    CHECK(portico_gamepad_rumble(m, &(portico_gamepad_rumble_opts){.id = added_id,
+                                                                   .low_frequency = 0.5f,
+                                                                   .high_frequency = 0.25f,
+                                                                   .duration_ms = 120}));
+    CHECK(rumble_calls == 1 && last_low == 0.5f && last_high == 0.25f && last_duration == 120);
+    CHECK(!portico_gamepad_rumble(
+        m, &(portico_gamepad_rumble_opts){
+               .id = added_id, .low_frequency = 1.5f, .high_frequency = 0.0f, .duration_ms = 50}));
+    CHECK(!portico_gamepad_rumble(
+        m, &(portico_gamepad_rumble_opts){
+               .id = other_id, .low_frequency = 0.5f, .high_frequency = 0.5f, .duration_ms = 50}));
     portico_gamepad_close(m);
     CHECK(closed);
     portico_gamepad_close(nullptr);

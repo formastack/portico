@@ -53,6 +53,8 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_window_cursor_create` | Copy an independent tool image in the format above. |
 | `portico_window_set_custom_cursor` | Pin a tool until another selection or set_cursor call. |
 | `portico_window_cursor_release` | Free a tool and resume UI hints immediately if it was selected. |
+| `portico_window_set_pointer_lock` | Lock the pointer to the active window and hide the system cursor, delivering unaccelerated relative motion through PORTICO_WINDOW_EVENT_POINTER_DELTA. |
+| `portico_window_pointer_locked` | Return true while pointer lock is currently held by the active window. |
 
 ### `<portico/window/dnd.h>`
 
@@ -152,6 +154,8 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_audio_output_write` | Copy complete frames into the queue until full or the input is exhausted. |
 | `portico_audio_output_queued` | Return frames still in the application queue. |
 | `portico_audio_output_clear` | Discard queued frames at the next device callback. |
+| `portico_audio_output_set_paused` | Pause or resume playback without closing the device stream. |
+| `portico_audio_output_is_paused` | Query whether the stream is currently paused. |
 | `portico_audio_output_close` | Stop and join device callbacks, discard any pending audio, free the stream. |
 
 ## gamepad — gamepad discovery and input
@@ -166,6 +170,8 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_gamepad_version_string` |  |
 | `portico_gamepad_open` | Open a manager, or return nullptr on allocation or initialization failure. |
 | `portico_gamepad_poll` | Obtain all current connections, up to PORTICO_GAMEPAD_CAPACITY. |
+| `portico_gamepad_get_info` | Query static device metadata for a currently connected controller ID. |
+| `portico_gamepad_rumble` | Trigger or stop dual-motor haptic feedback on a connected controller. |
 | `portico_gamepad_close` | Close all input handles and release the manager. |
 | `portico_gamepad_android_input` | Forward borrowed controller events on the manager thread before dispatching keyboard and touch. |
 | `portico_gamepad_android_cancel` | Cancel input for all controllers on the manager thread. |

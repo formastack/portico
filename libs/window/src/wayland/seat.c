@@ -58,11 +58,113 @@ static int mouse_index(uint32_t button) {
     case BTN_MIDDLE:
         b = PORTICO_WINDOW_POINTER_BUTTON_MIDDLE;
         break;
+    case BTN_SIDE:
+        b = PORTICO_WINDOW_POINTER_BUTTON_BACK;
+        break;
+    case BTN_EXTRA:
+        b = PORTICO_WINDOW_POINTER_BUTTON_FORWARD;
+        break;
     default:
         b = PORTICO_WINDOW_POINTER_BUTTON_UNKNOWN;
         break;
     }
     return portico_window_pointer_button_index(b);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Relative pointer lock (ADR-0005)                                   */
+/* ------------------------------------------------------------------ */
+
+static void wp_pointer_lock_release(wp_platform *pl) {
+    if (!pl)
+        return;
+    if (pl->relative_pointer) {
+        zwp_relative_pointer_v1_destroy(pl->relative_pointer);
+        pl->relative_pointer = nullptr;
+    }
+    if (pl->locked_pointer) {
+        zwp_locked_pointer_v1_destroy(pl->locked_pointer);
+        pl->locked_pointer = nullptr;
+    }
+    if (pl->pointer_lock_active) {
+        pl->pointer_lock_active = false;
+        wp_cursor_set_locked(pl, false);
+    }
+}
+
+static void rel_ptr_motion(void *data, struct zwp_relative_pointer_v1 *rp, uint32_t utime_hi,
+                           uint32_t utime_lo, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t dx_unaccel,
+                           wl_fixed_t dy_unaccel) {
+    (void)rp;
+    (void)utime_hi;
+    (void)utime_lo;
+    (void)dx;
+    (void)dy;
+    wp_platform *pl = data;
+    if (!pl || !pl->pointer_lock_active)
+        return;
+    portico_window_emit_pointer_delta(wl_fixed_to_double(dx_unaccel),
+                                      wl_fixed_to_double(dy_unaccel));
+}
+
+static const struct zwp_relative_pointer_v1_listener relative_pointer_listener = {
+    .relative_motion = rel_ptr_motion,
+};
+
+static void locked_ptr_locked(void *data, struct zwp_locked_pointer_v1 *lp) {
+    (void)lp;
+    wp_platform *pl = data;
+    if (!pl)
+        return;
+    pl->pointer_lock_active = true;
+    wp_cursor_set_locked(pl, true);
+}
+
+static void locked_ptr_unlocked(void *data, struct zwp_locked_pointer_v1 *lp) {
+    (void)lp;
+    wp_pointer_lock_release(data);
+}
+
+static const struct zwp_locked_pointer_v1_listener locked_pointer_listener = {
+    .locked = locked_ptr_locked,
+    .unlocked = locked_ptr_unlocked,
+};
+
+PORTICO_WINDOW_API bool portico_window_set_pointer_lock(bool locked) {
+    wp_platform *pl = g_active_pl;
+    if (!locked) {
+        wp_pointer_lock_release(pl);
+        return true;
+    }
+    if (!pl || !pl->surface || !pl->pointer || !pl->pointer_constraints ||
+        !pl->relative_pointer_mgr || !pl->kb_focused || !pl->mouse.focused)
+        return false;
+    if (pl->locked_pointer && pl->relative_pointer) {
+        pl->pointer_lock_active = true;
+        wp_cursor_set_locked(pl, true);
+        return true;
+    }
+    wp_pointer_lock_release(pl);
+    pl->locked_pointer = zwp_pointer_constraints_v1_lock_pointer(
+        pl->pointer_constraints, pl->surface, pl->pointer, nullptr,
+        ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    if (!pl->locked_pointer)
+        return false;
+    zwp_locked_pointer_v1_add_listener(pl->locked_pointer, &locked_pointer_listener, pl);
+    pl->relative_pointer =
+        zwp_relative_pointer_manager_v1_get_relative_pointer(pl->relative_pointer_mgr, pl->pointer);
+    if (!pl->relative_pointer) {
+        wp_pointer_lock_release(pl);
+        return false;
+    }
+    zwp_relative_pointer_v1_add_listener(pl->relative_pointer, &relative_pointer_listener, pl);
+    pl->pointer_lock_active = true;
+    wp_cursor_set_locked(pl, true);
+    return true;
+}
+
+PORTICO_WINDOW_API bool portico_window_pointer_locked(void) {
+    return g_active_pl && g_active_pl->pointer_lock_active;
 }
 
 /* Several native devices share one UI cursor. Keep each chord with the
@@ -117,6 +219,7 @@ static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct 
     (void)p;
     (void)surf;
     wp_platform *pl = data;
+    wp_pointer_lock_release(pl);
     wp_cursor_focus(pl, nullptr, serial, false);
     if (!can_drive_pointer(pl, WP_SOURCE_POINTER))
         return;
@@ -382,8 +485,9 @@ static void kb_emit_text(wp_platform *pl, xkb_keycode_t code) {
  * deliberately bypass the compose state — a composed sequence completes on
  * the original press; the held key repeats its own character. */
 static void repeat_emit_one(wp_platform *pl) {
-    if (pl->rep_ui_key)
-        portico_window_emit_key(&pl->acc, pl->rep_ui_key, true, true);
+    const portico_window_scancode sc = portico_window_scancode_from_evdev(pl->rep_key);
+    if (pl->rep_ui_key || sc != PORTICO_WINDOW_SCANCODE_NONE)
+        portico_window_emit_key_physical(&pl->acc, pl->rep_ui_key, sc, true, true);
     kb_emit_text(pl, pl->rep_key + 8); /* evdev -> xkb */
 }
 
@@ -467,6 +571,7 @@ static void kb_lost_focus(wp_platform *pl) {
     bool focused = pl->kb_focused;
     pl->kb_focused = false;
     pl->enter_keys_pending = false;
+    wp_pointer_lock_release(pl);
     memset(pl->key_ids, 0, sizeof pl->key_ids);
     wp_repeat_cancel(pl);
     if (pl->compose_state)
@@ -500,16 +605,19 @@ static void kb_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t 
     int fk = !pressed && key < KEY_CNT && pl->key_ids[key] > 0 ? pl->key_ids[key] : kb_id(pl, code);
     if (key < KEY_CNT)
         pl->key_ids[key] = pressed ? fk : 0;
-    if (fk)
-        portico_window_emit_key(&pl->acc, fk, pressed, false);
+    const portico_window_scancode sc = portico_window_scancode_from_evdev(key);
+    if (fk || sc != PORTICO_WINDOW_SCANCODE_NONE)
+        portico_window_emit_key_physical(&pl->acc, fk, sc, pressed, false);
 
     /* Key repeat follows the newest press and dies on its release. The
      * timer arms even for unmappable keys (fk == 0): they can still repeat
-     * their text (e.g. a non-ASCII printable). */
+     * their text (e.g. a non-ASCII printable). Modifiers do not repeat. */
     if (pressed) {
-        pl->rep_key = key;
-        pl->rep_ui_key = fk;
-        wp_repeat_arm(pl);
+        if (!pl->xkb_keymap || xkb_keymap_key_repeats(pl->xkb_keymap, code)) {
+            pl->rep_key = key;
+            pl->rep_ui_key = fk;
+            wp_repeat_arm(pl);
+        }
     } else if (pl->rep_active && pl->rep_key == key) {
         wp_repeat_cancel(pl);
     }
@@ -705,6 +813,7 @@ static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps) {
         wl_pointer_add_listener(pl->pointer, &pointer_listener, pl);
     } else if (!has_ptr && pl->pointer) {
         /* The cursor-shape device is per-pointer: it dies with it. */
+        wp_pointer_lock_release(pl);
         wp_cursor_reset(&pl->mouse);
         wp_pointer_release(pl->pointer);
         pl->pointer = nullptr;
@@ -742,6 +851,7 @@ static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps) {
 void wp_seat_removed(wp_platform *pl) {
     kb_lost_focus(pl);
 
+    wp_pointer_lock_release(pl);
     wp_cursor_reset(&pl->mouse);
     portico_window_wayland__tablet_set_seat(nullptr);
     if (pl->pointer) {
@@ -858,6 +968,7 @@ bool wp_init_keyboard(wp_platform *pl) {
 /* On final shutdown the UI host has stopped. Release proxies without
  * dispatching the focus changes that a live seat removal would produce. */
 void wp_seat_shutdown(wp_platform *pl) {
+    wp_pointer_lock_release(pl);
     if (pl->xkb_state)
         xkb_state_unref(pl->xkb_state);
     if (pl->xkb_keymap)

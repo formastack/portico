@@ -77,6 +77,7 @@ static const portico_window_drag_actions cocoa_drag_actions = {
     bool a11y_running;
 
     bool cursor_inside;
+    bool pointer_locked;
     NSCursor *transparent_cursor;
 
     NSString *pending_paste; /* clipboard text awaiting async portico_ui_paste     */

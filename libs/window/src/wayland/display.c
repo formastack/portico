@@ -231,6 +231,12 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
         /* Optional. Application bitmaps use wl_pointer even without this global. */
         pl->cursor_shape_mgr =
             wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
+    } else if (strcmp(iface, zwp_pointer_constraints_v1_interface.name) == 0) {
+        pl->pointer_constraints =
+            wl_registry_bind(reg, name, &zwp_pointer_constraints_v1_interface, 1);
+    } else if (strcmp(iface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
+        pl->relative_pointer_mgr =
+            wl_registry_bind(reg, name, &zwp_relative_pointer_manager_v1_interface, 1);
     } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
         /* fractional-scale-v1 (wayland-protocols ≥ 1.31, staging). The
          * modern HiDPI signal for fractional scales (1.25x, 1.5x). Paired
@@ -515,6 +521,10 @@ void wp_disconnect(wp_platform *pl) {
         if (pl->outputs[i].wl)
             wl_output_destroy(pl->outputs[i].wl);
     wp_seat_shutdown(pl);
+    if (pl->relative_pointer_mgr)
+        zwp_relative_pointer_manager_v1_destroy(pl->relative_pointer_mgr);
+    if (pl->pointer_constraints)
+        zwp_pointer_constraints_v1_destroy(pl->pointer_constraints);
     if (pl->ime.manager)
         zwp_text_input_manager_v3_destroy(pl->ime.manager);
     if (pl->fractional_scale_mgr)

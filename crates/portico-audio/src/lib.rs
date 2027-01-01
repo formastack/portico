@@ -111,6 +111,21 @@ impl OutputStream {
         // SAFETY: self exclusively owns this stream.
         check(unsafe { sys::portico_audio_output_clear(self.raw.as_ptr()) })
     }
+
+    /// Pause or resume playback without closing the output stream.
+    /// While paused the device callback emits silence without advancing the ring queue.
+    pub fn set_paused(&mut self, paused: bool) -> Result<(), Error> {
+        // SAFETY: self exclusively owns this stream.
+        check(unsafe { sys::portico_audio_output_set_paused(self.raw.as_ptr(), paused) })
+    }
+
+    /// Query whether playback is currently paused.
+    pub fn is_paused(&self) -> Result<bool, Error> {
+        let mut paused = false;
+        // SAFETY: self owns this stream and paused is writable.
+        check(unsafe { sys::portico_audio_output_is_paused(self.raw.as_ptr(), &mut paused) })?;
+        Ok(paused)
+    }
 }
 
 impl Drop for OutputStream {

@@ -155,12 +155,30 @@ int main(void) {
     }
     OT_REQUIRE(portico_audio_output_write(out, source, 2, &frames) == PORTICO_AUDIO_OK &&
                frames == 2);
+    // Pause holds queued frames without advancing read, emitting silence.
+    bool paused = true;
+    OT_EXPECT(portico_audio_output_is_paused(out, &paused) == PORTICO_AUDIO_OK && !paused);
+    OT_EXPECT(portico_audio_output_set_paused(out, true) == PORTICO_AUDIO_OK);
+    OT_EXPECT(portico_audio_output_is_paused(out, &paused) == PORTICO_AUDIO_OK && paused);
+    memset(buffer, 0xff, sizeof buffer);
+    audio_render(out, buffer, 2);
+    OT_EXPECT(buffer[0] == 0 && buffer[1] == 0 && buffer[2] == 0 && buffer[3] == 0);
+    OT_EXPECT(portico_audio_output_queued(out, &frames) == PORTICO_AUDIO_OK && frames == 2);
+    OT_EXPECT(portico_audio_output_set_paused(out, false) == PORTICO_AUDIO_OK);
+    audio_render(out, buffer, 2);
+    OT_EXPECT(!memcmp(buffer, source, 4 * sizeof(float)));
+    OT_EXPECT(portico_audio_output_queued(out, &frames) == PORTICO_AUDIO_OK && !frames);
+
+    OT_REQUIRE(portico_audio_output_write(out, source, 2, &frames) == PORTICO_AUDIO_OK &&
+               frames == 2);
     audio_disconnect(out);
     audio_render(out, buffer, 2);
     OT_EXPECT(buffer[0] == 0 && buffer[1] == 0 && buffer[2] == 0 && buffer[3] == 0);
     OT_EXPECT(portico_audio_output_write(out, source, 2, &frames) == PORTICO_AUDIO_DISCONNECTED &&
               !frames);
     OT_EXPECT(portico_audio_output_clear(out) == PORTICO_AUDIO_DISCONNECTED);
+    OT_EXPECT(portico_audio_output_set_paused(out, true) == PORTICO_AUDIO_DISCONNECTED);
+    OT_EXPECT(portico_audio_output_is_paused(out, &paused) == PORTICO_AUDIO_DISCONNECTED);
     OT_EXPECT(portico_audio_output_queued(out, &frames) == PORTICO_AUDIO_DISCONNECTED);
     portico_audio_output_close(out);
     OT_EXPECT(stops == 1);

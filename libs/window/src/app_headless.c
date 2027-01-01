@@ -348,7 +348,7 @@ static void hl_cancel_touch(portico_window_headless *s) {
 PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headless *s,
                                                            const portico_window_event *in_ev) {
     if (!s || !in_ev || in_ev->type == PORTICO_WINDOW_EVENT_NONE ||
-        in_ev->type > PORTICO_WINDOW_EVENT_PAUSED)
+        in_ev->type > PORTICO_WINDOW_EVENT_POINTER_DELTA)
         return false;
 
     portico_window_event ev = *in_ev;
@@ -425,8 +425,10 @@ PORTICO_WINDOW_API bool portico_window_headless_push_event(portico_window_headle
         break;
     case PORTICO_WINDOW_EVENT_KEY:
         s->input.mods = ev.keyboard.mods;
-        portico_window_fold_key(s->input.keys, &s->input.key_count, &s->input.key_state,
-                                ev.keyboard);
+        if (ev.keyboard.key != 0) {
+            portico_window_fold_key(s->input.keys, &s->input.key_count, &s->input.key_state,
+                                    ev.keyboard);
+        }
         break;
     case PORTICO_WINDOW_EVENT_MODIFIERS:
         s->input.mods = ev.modifiers.mods;

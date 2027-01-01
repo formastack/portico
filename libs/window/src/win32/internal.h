@@ -114,6 +114,7 @@ typedef struct w32_platform {
 
     bool cursor_inside;        /* pointer currently over the client area */
     bool tracking_leave;       /* TrackMouseEvent(TME_LEAVE) armed       */
+    bool pointer_locked;       /* Raw Input relative pointer lock active */
     unsigned captured_buttons; /* native mouse chord before host interception */
 
     /* Fullscreen: style/placement saved on entry, restored on exit. */

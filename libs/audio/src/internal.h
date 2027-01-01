@@ -13,6 +13,7 @@ struct portico_audio_output {
     atomic_uint read;
     atomic_uint write;
     atomic_uint discard_until;
+    atomic_uint paused;
     atomic_uint disconnected;
     float samples[];
 };

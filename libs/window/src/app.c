@@ -201,6 +201,14 @@ PORTICO_WINDOW_API bool portico_window_dnd_is_active(void) {
 
 PORTICO_WINDOW_API void portico_window_dnd_cancel(void) {}
 
+PORTICO_WINDOW_API bool portico_window_set_pointer_lock(bool locked) {
+    return !locked;
+}
+
+PORTICO_WINDOW_API bool portico_window_pointer_locked(void) {
+    return false;
+}
+
 #ifndef PORTICO_WINDOW_BACKEND_ANDROID
 PORTICO_WINDOW_API void portico_window_close(void) {
     if (portico_window_headless__active())

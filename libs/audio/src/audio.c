@@ -69,6 +69,27 @@ portico_audio_result portico_audio_output_clear(portico_audio_output *out) {
     return PORTICO_AUDIO_OK;
 }
 
+portico_audio_result portico_audio_output_set_paused(portico_audio_output *out, bool paused) {
+    if (!out)
+        return PORTICO_AUDIO_INVALID_ARGUMENT;
+    if (atomic_load_explicit(&out->disconnected, memory_order_acquire))
+        return PORTICO_AUDIO_DISCONNECTED;
+    atomic_store_explicit(&out->paused, paused ? 1u : 0u, memory_order_release);
+    return PORTICO_AUDIO_OK;
+}
+
+portico_audio_result portico_audio_output_is_paused(const portico_audio_output *out, bool *paused) {
+    if (!paused)
+        return PORTICO_AUDIO_INVALID_ARGUMENT;
+    *paused = false;
+    if (!out)
+        return PORTICO_AUDIO_INVALID_ARGUMENT;
+    if (atomic_load_explicit(&out->disconnected, memory_order_acquire))
+        return PORTICO_AUDIO_DISCONNECTED;
+    *paused = atomic_load_explicit(&out->paused, memory_order_acquire) != 0u;
+    return PORTICO_AUDIO_OK;
+}
+
 portico_audio_result portico_audio_output_write(portico_audio_output *out, const float *samples,
                                                 uint32_t frames, uint32_t *written) {
     if (!written)
@@ -103,6 +124,10 @@ void audio_render(portico_audio_output *out, float *buffer, uint32_t frames) {
     // A backend can deliver another callback after reporting device loss.
     // Do not replay stale sound on a replacement route before close.
     if (atomic_load_explicit(&out->disconnected, memory_order_acquire)) {
+        memset(buffer, 0, (size_t)frames * channels * sizeof(float));
+        return;
+    }
+    if (atomic_load_explicit(&out->paused, memory_order_acquire)) {
         memset(buffer, 0, (size_t)frames * channels * sizeof(float));
         return;
     }
