@@ -7,6 +7,7 @@
 #include "android/back.h"
 #include "android/clipboard.h"
 #include "android/ime.h"
+#include "android/jni_scope.h"
 #include "android/keyboard.h"
 #include "android/presenter.h"
 #include "android/recovery.h"
@@ -27,6 +28,7 @@
 
 #include <android/choreographer.h>
 #include <android/log.h>
+#include <android/window.h>
 #include <android_native_app_glue.h>
 #include <limits.h>
 #include <math.h>
@@ -47,6 +49,7 @@ typedef struct android_window {
     ARect content;
     bool ui_started, started, closing, failed;
     bool resumed, focused, drawable, check_extent, resize, repaint, input_changed;
+    bool keep_screen_on, immersive;
     bool animate, skip, unchanged, pulse_pending;
     int64_t pulse_ns, last_ns, wake_ns;
 } android_window;
@@ -68,6 +71,40 @@ bool android_services_wake(void) {
 
 void portico_window_android_bind(const portico_window_android_opts *opts) {
     bound = opts ? *opts : (portico_window_android_opts){};
+}
+
+bool portico_window_android_set_keep_screen_on(bool enabled) {
+    android_window *w = active;
+    if (!w || (enabled && (!w->resumed || w->closing)))
+        return false;
+    if (w->keep_screen_on != enabled) {
+        ANativeActivity_setWindowFlags(w->app->activity, enabled ? AWINDOW_FLAG_KEEP_SCREEN_ON : 0,
+                                       enabled ? 0 : AWINDOW_FLAG_KEEP_SCREEN_ON);
+        w->keep_screen_on = enabled;
+    }
+    return true;
+}
+
+bool portico_window_android_set_immersive(bool enabled) {
+    android_window *w = active;
+    if (!w || (enabled && (!w->resumed || w->closing)))
+        return false;
+    if (w->immersive == enabled)
+        return true;
+    android_jni_scope scope;
+    ANativeActivity *activity = w->app->activity;
+    JNIEnv *env = android_jni_open(activity, &scope);
+    if (!env)
+        return false;
+    jclass cls = (*env)->GetObjectClass(env, activity->clazz);
+    jmethodID method = cls ? (*env)->GetMethodID(env, cls, "updateImmersive", "(Z)V") : nullptr;
+    if (method)
+        (*env)->CallVoidMethod(env, activity->clazz, method, (jboolean)enabled);
+    const bool ok = method && !(*env)->ExceptionCheck(env);
+    android_jni_close(&scope);
+    if (ok)
+        w->immersive = enabled;
+    return ok;
 }
 
 bool portico_window_android_content_rect(portico_window_rect *out) {
@@ -292,6 +329,8 @@ static void cancel_input(android_window *w) {
 static void pause_activity(android_window *w) {
     const bool resumed = w->resumed;
     w->resumed = false;
+    (void)portico_window_android_set_keep_screen_on(false);
+    (void)portico_window_android_set_immersive(false);
     w->last_ns = 0;
     /* End captured gestures before the host suspends its input handlers. */
     cancel_input(w);
@@ -761,6 +800,8 @@ int portico_window_run_android(const portico_window_opts *cfg, bool admitted) {
         w.failed = true;
     app->onAppCmd = nullptr;
     app->onInputEvent = nullptr;
+    (void)portico_window_android_set_keep_screen_on(false);
+    (void)portico_window_android_set_immersive(false);
     active = nullptr;
     portico_window__event_seam_clear();
     return w.failed ? 1 : 0;

@@ -39,6 +39,22 @@ public class PorticoActivity extends NativeActivity {
         });
     }
 
+    final void updateImmersive(boolean enabled) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            var controller = getWindow().getInsetsController();
+            if (controller == null) return;
+            if (enabled) {
+                controller.setSystemBarsBehavior(
+                        android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            } else {
+                controller.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_DEFAULT);
+                controller.show(WindowInsets.Type.systemBars());
+            }
+        });
+    }
+
     private void clearBack() {
         if (backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);

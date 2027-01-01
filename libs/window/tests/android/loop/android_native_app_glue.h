@@ -83,6 +83,7 @@ enum : int {
     ACONFIGURATION_DENSITY_ANY = 0xfffe,
 };
 
+void ANativeActivity_setWindowFlags(ANativeActivity *activity, uint32_t add, uint32_t remove);
 void ANativeActivity_finish(ANativeActivity *activity);
 #define ANativeWindow_getWidth(window) ((window)->width)
 #define ANativeWindow_getHeight(window) ((window)->height)

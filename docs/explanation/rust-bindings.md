@@ -50,6 +50,7 @@ and pass it to `draw_display_list`.
 | `portico-window` | Events, native window controls, input, pacing and host services | `sys` | `libportico_window` |
 | `portico-audio` | Queued PCM playback | `sys` | `libportico_audio` |
 | `portico-gamepad` | Controller state and connection changes | `sys` | `libportico_gamepad` |
+| [`portico-input`](../../crates/portico-input/src/lib.rs) | Viewport mapping and relative motion | None | Pure Rust |
 | `portico-render-sys` | Raw Optics presenter and readback bindings | Window and Optics types | `libportico_render` |
 | `portico-ui` | Layout, widgets, semantics, immutable snapshots and motion | `gfx`, `sys` | `libportico_ui` |
 | `portico-app` | Bind UI frames to the window host | `gfx`, `ui`, `window`, `sys` | `libportico_app` |
@@ -67,7 +68,7 @@ Portico callback from acquiring a separate Rust type. Use the wrapper's
 `sys` export only where the caller can enforce the native lifetime and
 threading requirements.
 
-All Portico bindings use `portico-build` to select a native package.
+Native Portico bindings use `portico-build` to select a native package.
 When building from source, each `-sys` crate configures Meson with
 `-Dcomponent=<name>` and builds its own library in Cargo's output
 directory. Cargo passes upstream pkg-config paths to the next build

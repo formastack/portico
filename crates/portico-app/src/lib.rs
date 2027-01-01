@@ -46,7 +46,7 @@ pub use portico_window as window;
 
 /// UI types that appear directly in `portico-app` function signatures.
 pub use portico_ui::{
-    AnnouncementPriority, CursorHint, FeedbackEvent, FeedbackKind, Frame, Input, Ui,
+    AnnouncementPriority, CursorHint, FeedbackEvent, FeedbackKind, Frame, Input, Ui, UiContext,
 };
 
 /// Version of the native headers used to generate these bindings.
@@ -123,6 +123,20 @@ impl<'a> StartHost<'a> {
     }
 
     /// Borrow the live UI context during startup or shutdown.
+    /// Helpers that also work with owned headless contexts should accept
+    /// [`UiContext`] with the lifetime supplied by the caller.
+    ///
+    /// ```no_run
+    /// use portico_app::{StartHost, Ui, UiContext, ui::{IconId, VectorIcon}};
+    /// fn register(ui: &mut UiContext<'_>, icon: &VectorIcon) -> Option<IconId> {
+    ///     ui.register_icon(icon)
+    /// }
+    /// fn start(mut host: StartHost<'_>, icon: &VectorIcon) {
+    ///     let _ = register(host.ui(), icon);
+    ///     let _ = register(&mut Ui::headless().unwrap(), icon);
+    /// }
+    /// ```
+    ///
     /// An owned [`Ui`] cannot be swapped in to take the host's context.
     ///
     /// ```compile_fail
@@ -131,7 +145,7 @@ impl<'a> StartHost<'a> {
     ///     std::mem::replace(host.ui(), Ui::headless().unwrap())
     /// }
     /// ```
-    pub fn ui(&mut self) -> &mut ui::UiContext<'a> {
+    pub fn ui(&mut self) -> &mut UiContext<'a> {
         &mut self.ui
     }
 

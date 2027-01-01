@@ -3,6 +3,7 @@
 #include "android/keyboard.h"
 #include "optics_test.h"
 #include <android/choreographer.h>
+#include <android/window.h>
 #include <android_native_app_glue.h>
 #include <portico/window/android.h>
 #include <portico/window/state.h>
@@ -59,6 +60,16 @@ static void vsync(void) {
     OT_REQUIRE(clock.pulse);
     state.clock = (AChoreographer){};
     clock.pulse(state.now, clock.user);
+}
+
+static unsigned flag_changes;
+
+void ANativeActivity_setWindowFlags(ANativeActivity *activity, uint32_t add, uint32_t remove) {
+    OT_EXPECT(activity != nullptr);
+    const bool enable = flag_changes % 2 == 0;
+    OT_EXPECT(add == (enable ? AWINDOW_FLAG_KEEP_SCREEN_ON : 0));
+    OT_EXPECT(remove == (enable ? 0 : AWINDOW_FLAG_KEEP_SCREEN_ON));
+    ++flag_changes;
 }
 
 void ANativeActivity_finish(ANativeActivity *activity) {
@@ -186,6 +197,10 @@ static void lifecycle(struct android_app *app, unsigned step) {
         app->onAppCmd(app, APP_CMD_INIT_WINDOW);
         break;
     case 2:
+        OT_EXPECT(portico_window_android_set_keep_screen_on(true));
+        OT_EXPECT(portico_window_android_set_keep_screen_on(true));
+        OT_EXPECT(flag_changes == 1);
+        OT_EXPECT(!portico_window_android_set_immersive(true)); /* no Java bridge */
         OT_EXPECT(state.frames == 1);
         OT_EXPECT(app->onInputEvent(app, &down) == 1);
         break;
@@ -197,6 +212,8 @@ static void lifecycle(struct android_app *app, unsigned step) {
         OT_EXPECT(state.frames == 2 && state.last.mouse_pressed[0] && state.last.mouse_down[0]);
         OT_EXPECT_NEAR(state.last.dt_seconds, 0.020, 1e-6);
         app->onAppCmd(app, APP_CMD_PAUSE);
+        OT_EXPECT(flag_changes == 2);
+        OT_EXPECT(!portico_window_android_set_keep_screen_on(true));
         app->onAppCmd(app, APP_CMD_STOP);
         OT_EXPECT(app->onInputEvent(app, &down) == 0);
         vsync();
@@ -213,6 +230,10 @@ static void lifecycle(struct android_app *app, unsigned step) {
         break;
     }
     case 6:
+        OT_EXPECT(portico_window_android_set_keep_screen_on(true));
+        OT_EXPECT(portico_window_android_set_keep_screen_on(false));
+        OT_EXPECT(portico_window_android_set_keep_screen_on(false));
+        OT_EXPECT(flag_changes == 4);
         if (state.frames == 2)
             vsync();
         break;
@@ -262,6 +283,7 @@ static void lifecycle(struct android_app *app, unsigned step) {
         app->onAppCmd(app, APP_CMD_INIT_WINDOW);
         break;
     case 12:
+        OT_EXPECT(portico_window_android_set_keep_screen_on(true));
         OT_EXPECT(state.frames == 5 && state.attaches == 2 && state.detaches == 1);
         OT_EXPECT(app->onInputEvent(app, &down) == 1);
         destroy(app);
@@ -306,7 +328,9 @@ static void run(void (*advance)(struct android_app *, unsigned), const portico_w
 }
 
 int main(void) {
+    OT_EXPECT(!portico_window_android_set_keep_screen_on(true));
     run(lifecycle, nullptr);
+    OT_EXPECT(flag_changes == 6);
     OT_EXPECT(state.resumes == 2 && state.attaches == 2);
     run(close_during_startup, nullptr);
     OT_EXPECT(state.resumes == 1 && state.attaches == 1);

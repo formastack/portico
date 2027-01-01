@@ -14,6 +14,7 @@ hosts are Wayland on Linux, Win32 on Windows and NativeActivity on Android.
 | --- | --- | --- |
 | A window and events for your own renderer | [`portico_window_run`](libs/window/include/portico/window/loop.h) | Your choice |
 | PCM playback or controller polling, even without a window | [portico-audio](libs/audio/include/portico/audio.h) or [portico-gamepad](libs/gamepad/include/portico/gamepad.h) | None |
+| Map a letterboxed framebuffer to window coordinates or accumulate captured mouse deltas | [portico-input](crates/portico-input/src/lib.rs) | None |
 | Private storage paths or a Rust NativeActivity entry point | [portico-platform](docs/how-to/application-directories.md) or [portico-android](docs/how-to/run-on-android.md#start-a-rust-application) | None |
 | A Canvas or custom passes in a native window | [`portico_render_run`](libs/render/include/portico/render.h) | optics-gfx |
 | Widgets in an existing host | [portico-ui](libs/ui/include/portico/ui.h) | optics-gfx and optics-text |
@@ -101,8 +102,22 @@ ignore a patch whose version fails the exact requirement. Run graphics
 Cargo commands from `portico-local/crates/`. Keep the generated `crates/Cargo.lock`
 changes local. Cargo reads the patch from the working directory hierarchy.
 A command from the root with `--manifest-path` misses this override.
-Commit dependency updates from the primary checkout.
-The root platform workspace remains independent of Optics.
+
+Before committing platform changes, review the files from the Portico root.
+The root `Cargo.lock` tracks platform crates, including `portico-input`.
+Cargo drops the Optics Git sources from `crates/Cargo.lock` when it
+selects the local patch.
+
+```sh
+git ls-files --others --exclude-standard
+git diff --cached --name-status
+git diff --cached --exit-code -- crates/Cargo.lock
+```
+
+The last check fails if the graphics lockfile is staged. Commit graphics
+dependency updates from the primary checkout, where
+`python3 -B tools/optics_revision.py --locked` verifies the Git sources.
+Follow the [release checks](docs/dev/guides/release.md) there.
 
 ## Migrate an existing client
 

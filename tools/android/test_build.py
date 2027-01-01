@@ -368,6 +368,7 @@ launchable-activity: name='{ACTIVITY}'
 
         ui = (dex_class("PorticoActivity", "android/app/NativeActivity",
                         ("nativeBack", "(J)V", "0x010a"), ("updateBack", "(J)V", "0x0010"),
+                        ("updateImmersive", "(Z)V", "0x0010"),
                         ("porticoEditor", "Lorg/portico/window/PorticoEditor;", "0x0010"),
                         ("porticoAccessibility", "Lorg/portico/window/PorticoAccessibility;", "0x0010")) +
               dex_class("PorticoEditor", "java/lang/Object",
@@ -384,6 +385,7 @@ launchable-activity: name='{ACTIVITY}'
             with self.subTest(name=name), self.assertRaisesRegex(SystemExit, name):
                 verify_dex(ui.replace(name, name + "$Nested"), checks=False)
         for old, new in (("nativeBack", "removed"), ("updateBack", "removed"),
+                         ("updateImmersive", "removed"),
                          ("porticoEditor", "removed"), ("(JIII[B[BIIII)Z", "(JII[B[BIIII)Z"),
                          ("0x010a", "0x0102"), ("(J[B)V", "(J)V"), ("(JJI)Z", "(JJI)V"),
                          ("(II)Z", "(II)V"), ("(Z)V", "(I)V")):

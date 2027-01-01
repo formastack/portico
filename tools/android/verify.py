@@ -198,6 +198,7 @@ def verify_dex(report, checks):
     member(ACTIVITY, "porticoAccessibility", descriptor(ACCESSIBILITY))
     member(ACTIVITY, "nativeBack", "(J)V", 0x108)
     member(ACTIVITY, "updateBack", "(J)V")
+    member(ACTIVITY, "updateImmersive", "(Z)V")
     member(EDITOR, "nativeEdit", "(JIII[B[BIIII)Z", 0x108)
     member(EDITOR, "update", "(JI[BIIIZZZIII)V")
     member(ACCESSIBILITY, "request", "(JJI)Z", 0x100)

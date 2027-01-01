@@ -93,6 +93,23 @@ pub fn set_back_as_escape(enabled: bool) -> bool {
     unsafe { sys::portico_window_android_set_back_as_escape(enabled) }
 }
 
+/// Prevent automatic screen timeout while the activity is visible.
+/// Call on the window thread. Pause clears the request, so reapply on
+/// resumed frames. Returns false outside the loop or if enabling while
+/// paused or closing. Repeating the same value is inexpensive.
+#[must_use]
+pub fn set_keep_screen_on(enabled: bool) -> bool {
+    unsafe { sys::portico_window_android_set_keep_screen_on(enabled) }
+}
+
+/// Hide system bars until a transient swipe or an explicit restore.
+/// Uses PorticoActivity. Same thread and pause policy as [set_keep_screen_on].
+/// Returns false when the bridge cannot post a change.
+#[must_use]
+pub fn set_immersive(enabled: bool) -> bool {
+    unsafe { sys::portico_window_android_set_immersive(enabled) }
+}
+
 /// Query NativeActivity's visible content rectangle in upright logical pixels.
 ///
 /// Returns `None` until the OS reports a non-empty rectangle, or outside a live window.

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- The pure Rust [`portico-input`](crates/portico-input/src/lib.rs) crate
+  maps absolute pointer positions through a fitted viewport and accumulates
+  fractional relative motion independently of display scale.
+- Android hosts can [keep the screen on and hide system bars](docs/how-to/run-on-android.md)
+  through independent C and Rust controls. Pause clears both requests.
+- `portico-app` re-exports `UiContext` so shared helpers can accept a UI
+  borrowed from `StartHost` or an owned headless UI.
+
 ## [0.0.2] - 2026-12-31
 
 - The graphics packages now require Optics 0.0.139. Renderer-only Rust

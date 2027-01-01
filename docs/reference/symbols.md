@@ -33,6 +33,8 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_window_android_bind` | Call from the NDK native_app_glue android_main before portico_window_run or portico_app_run. |
 | `portico_window_android_content_rect` | NativeActivity's visible content rectangle in upright logical pixels. |
+| `portico_window_android_set_keep_screen_on` | Request that the visible activity prevent automatic screen timeout. |
+| `portico_window_android_set_immersive` | Hide system bars with transient swipe access on PorticoActivity. |
 | `portico_window_android_set_back_as_escape` | Route committed system Back gestures through the Escape key event seam. |
 
 ### `<portico/window/capability.h>`

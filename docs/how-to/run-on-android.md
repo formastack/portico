@@ -463,6 +463,17 @@ modality so widgets suppress desktop hover and hover tooltips, and
 `Settings.Global.animator_duration_scale`, and
 `Settings.Secure.high_text_contrast_enabled`.
 
+To prevent automatic screen timeout while showing a timer or other
+long-lived content, call `portico_window_android_set_keep_screen_on(true)`
+on the resumed window thread. This sets the activity's
+`AWINDOW_FLAG_KEEP_SCREEN_ON` without a wake lock. Pass `false` when the
+content stops. Independently, `portico_window_android_set_immersive(true)`
+asks PorticoActivity to hide system bars until a swipe temporarily reveals
+them. Pass `false` to restore them. Pause clears both requests. Repeating
+the desired values every frame is inexpensive and restores them on resume.
+The Rust equivalents are `portico_window::android::set_keep_screen_on` and
+`portico_window::android::set_immersive`.
+
 For screens that already handle Escape, opt into
 [Android Back](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)
 with `android:enableOnBackInvokedCallback="true"` on `PorticoActivity`.

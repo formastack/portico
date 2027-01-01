@@ -15,6 +15,33 @@ Implement `portico_window::Handler` and pass it to `Window::run`.
 [The platform example](../../crates/portico-android/examples/platform_probe.rs)
 shows NativeActivity, audio lifecycle and controller forwarding.
 
+If your host already delivers pointer events, you can use
+[`portico-input`](../../crates/portico-input/src/lib.rs) alone. It needs
+only Rust.
+
+```toml
+[dependencies]
+portico-input = { path = "../portico/crates/portico-input" }
+```
+
+For a centered, letterboxed image, convert the rendered viewport to the
+window units used by absolute pointer events.
+
+```rust
+use portico_input::Viewport;
+
+let pixels = (1600, 1200);
+let window = (800, 600);
+let view = Viewport::fit(pixels, (960, 540)).in_window(window, pixels);
+assert_eq!(view.normalized([400., 300.]), Some([0.5, 0.5]));
+assert_eq!(view.normalized([400., 20.]), None); // Top letterbox bar.
+```
+
+Recompute the viewport after resizing or moving between displays. For
+captured motion, feed device deltas directly to `RelativeMotion::push`
+without applying window scale. Read `delta()` and reset the accumulator
+after each sample, on capture changes and on focus loss.
+
 For the UI application below, start in `projects/` with the Portico
 source in `projects/portico/`. Cargo fetches the matching Optics crates
 through `portico-app`.

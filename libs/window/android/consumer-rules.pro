@@ -4,6 +4,7 @@
     org.portico.window.PorticoAccessibility porticoAccessibility;
     native static void nativeBack(long);
     void updateBack(long);
+    void updateImmersive(boolean);
 }
 -keep class org.portico.window.PorticoEditor { *; }
 -keep class org.portico.window.PorticoAccessibility { *; }

@@ -44,6 +44,17 @@ PORTICO_WINDOW_API void portico_window_android_bind(const portico_window_android
  * the OS reports a nonempty rectangle, or outside a live window. */
 [[nodiscard]] PORTICO_WINDOW_API bool portico_window_android_content_rect(portico_window_rect *out);
 
+/* Request that the visible activity prevent automatic screen timeout.
+ * Call on the window thread while resumed. Repeated requests are coalesced.
+ * Pause releases the request. Reapply when rendering resumes. Returns false
+ * outside the loop or when enabling on a paused or closing activity. */
+[[nodiscard]] PORTICO_WINDOW_API bool portico_window_android_set_keep_screen_on(bool enabled);
+
+/* Hide system bars with transient swipe access on PorticoActivity.
+ * Same thread and pause policy as keep_screen_on. Returns false if
+ * the Java bridge cannot post the change. */
+[[nodiscard]] PORTICO_WINDOW_API bool portico_window_android_set_immersive(bool enabled);
+
 /* Route committed system Back gestures through the Escape key event seam.
  * Call on the window thread with PorticoActivity. Disabled by default. The
  * keyboard keeps priority. Safe to repeat each frame. Returns false outside
