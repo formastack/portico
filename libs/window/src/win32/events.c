@@ -10,7 +10,7 @@
 
 /* Win32 button message → ui mouse index, via the shared portico_window_pointer_button
  * layer (platform_input.h) so the Win32-only codes stay inside this file.
- * X1/X2 (WM_XBUTTON*) and anything unknown return -1 and are ignored. */
+ * X1/X2 map to back/forward. Unknown buttons return -1 and are ignored. */
 static int mouse_index(UINT msg, WPARAM wp) {
     portico_window_pointer_button b;
     switch (msg) {

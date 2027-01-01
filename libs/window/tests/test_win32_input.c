@@ -133,9 +133,25 @@ static void check_cancel(session *s, HWND wnd) {
     SendMessageW(wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(8, 8));
     OT_EXPECT(!s->button.pressed && s->buttons == 8);
     s->cancel_on_press = false;
+
+    /* Both side buttons share capture. Cancellation must release each
+     * exactly once, even when the physical ups arrive afterwards. */
+    const LPARAM point = MAKELPARAM(8, 8);
+    OT_EXPECT(SendMessageW(wnd, WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), point) == TRUE);
+    OT_EXPECT(s->button.pressed && s->button.button == PORTICO_WINDOW_BUTTON_BACK);
+    OT_EXPECT(SendMessageW(wnd, WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1 | MK_XBUTTON2, XBUTTON2),
+                           point) == TRUE);
+    OT_EXPECT(s->button.pressed && s->button.button == PORTICO_WINDOW_BUTTON_FORWARD);
+    OT_EXPECT(GetCapture() == wnd && s->buttons == 10);
+    SendMessageW(wnd, WM_CANCELMODE, 0, 0);
+    OT_EXPECT(GetCapture() != wnd && !s->button.pressed && s->buttons == 12);
+    OT_EXPECT(SendMessageW(wnd, WM_XBUTTONUP, MAKEWPARAM(MK_XBUTTON2, XBUTTON1), point) == TRUE);
+    OT_EXPECT(SendMessageW(wnd, WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON2), point) == TRUE);
+    OT_EXPECT(s->buttons == 12);
+
     SendMessageW(wnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(8, 8));
     SendMessageW(wnd, WM_KILLFOCUS, 0, 0);
-    OT_EXPECT(GetCapture() != wnd && !s->button.pressed && s->buttons == 10);
+    OT_EXPECT(GetCapture() != wnd && !s->button.pressed && s->buttons == 14);
 }
 
 static bool frame(void *user, const portico_window_surface *surface,
@@ -156,6 +172,8 @@ static bool frame(void *user, const portico_window_surface *surface,
         OT_EXPECT(in->mouse_released[PORTICO_WINDOW_BUTTON_LEFT]);
         OT_EXPECT(!in->mouse_pressed[PORTICO_WINDOW_BUTTON_RIGHT]);
         OT_EXPECT(!in->mouse_released[PORTICO_WINDOW_BUTTON_RIGHT]);
+        OT_EXPECT(!in->mouse_released[PORTICO_WINDOW_BUTTON_BACK]);
+        OT_EXPECT(!in->mouse_released[PORTICO_WINDOW_BUTTON_FORWARD]);
         OT_EXPECT(in->scroll_y == 1 && in->scroll_pixels_y == 0);
         OT_EXPECT(in->scroll_pixels_x == -20 && in->scroll_x == 0);
         check_cancel(s, surface->window);
