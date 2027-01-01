@@ -22,7 +22,7 @@ JOB = LANE["jobs"]["device"]
 
 class AndroidDeviceCI(unittest.TestCase):
     def test_hosted_android_cross_compiles_both_native_test_profiles_without_adb(self):
-        steps = load(WORKFLOWS / "ci.yml")["jobs"]["android"]["steps"]
+        steps = load(WORKFLOWS / "android.yml")["jobs"]["android"]["steps"]
         profiles = set()
         packages = set()
         for step in steps:
@@ -82,7 +82,7 @@ class AndroidDeviceCI(unittest.TestCase):
                         self.assertRegex(target, r"^(?:ubuntu-\d\d\.\d\d(?:-arm)?|windows-\d{4})$")
 
     def test_lint_covers_workflows_and_standalone_template(self):
-        steps = load(WORKFLOWS / "ci.yml")["jobs"]["workflow-lint"]["steps"]
+        steps = load(WORKFLOWS / "checks.yml")["jobs"]["workflow-lint"]["steps"]
         lint = [s for s in steps if s.get("uses", "").startswith("docker://rhysd/actionlint:")]
         args = [s["with"]["args"].split() for s in lint if "if" not in s and "continue-on-error" not in s]
         self.assertTrue(any(all(arg.startswith("-") for arg in call) for call in args))

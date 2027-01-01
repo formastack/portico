@@ -27,7 +27,7 @@ extern "C" {
 
 #define PORTICO_WINDOW_VERSION_MAJOR 0
 #define PORTICO_WINDOW_VERSION_MINOR 0
-#define PORTICO_WINDOW_VERSION_PATCH 7
+#define PORTICO_WINDOW_VERSION_PATCH 8
 
 /* Version fields occupy bits 16–23, 8–15 and 0–7. */
 #define PORTICO_WINDOW_VERSION_NUMBER                                                              \

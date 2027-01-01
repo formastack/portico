@@ -1,4 +1,4 @@
-name: ci
+name: Linux
 
 permissions:
   contents: read
@@ -14,50 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  format:
-    name: clang-format
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install clang-format
-        run: |
-          pipx install 'clang-format==22.1.8'
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Check tracked sources
-        shell: bash
-        run: |
-          git ls-files -z -- '*.c' '*.h' '*.m' '*.cpp' |
-            xargs -0 -r clang-format --dry-run --Werror --
-
-  workflow-lint:
-    name: workflow lint (actionlint)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Lint GitHub Actions workflows
-        uses: docker://rhysd/actionlint:1.7.12
-        with:
-          args: -color -shellcheck= -pyflakes=
-
-      - name: Lint the private Android controller template
-        uses: docker://rhysd/actionlint:1.7.12
-        with:
-          args: -color -shellcheck= -pyflakes= tools/android/ci-android-device.yml
-
-      - name: Check tracked shell scripts
-        shell: bash
-        run: git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --
-
-      - name: Test device runner isolation without credentials
-        run: |
-          sudo apt-get install -y --no-install-recommends python3-yaml
-          /usr/bin/python3 -B tests/project/test_android_ci.py
-
   build-and-test:
-    name: build & test (${{ matrix.runner }}, ${{ matrix.compiler }}, ${{ matrix.config }})
+    name: Build and test ${{ matrix.arch }} (${{ matrix.compiler }}, ${{ matrix.config }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -69,12 +27,18 @@ jobs:
         config: [release, asan-ubsan]
         compiler: [clang-19]
         include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
           - runner: ubuntu-26.04
+            arch: x86_64
             compiler: clang-22
             config: release
             consumer_cc: gcc-15
             consumer_cxx: g++-15
           - runner: ubuntu-26.04
+            arch: x86_64
             compiler: gcc-15
             config: release
             consumer_cc: clang-22
@@ -230,7 +194,7 @@ jobs:
           if-no-files-found: error
 
   platform:
-    name: standalone native platform
+    name: Test native services without Optics
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
@@ -293,7 +257,7 @@ jobs:
           compression-level: 0
 
   feature-matrix:
-    name: canvas-only static build
+    name: Verify static canvas build without text
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -332,153 +296,3 @@ jobs:
 
       - name: Exercise Wayland failure injection with static linking
         run: python3 -B tools/ci/wayland.py conformance build --no-rebuild 'wayland_frame_failure_*'
-
-  android:
-    name: Android arm64-v8a (Vulkan SDK and NativeActivity APKs)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env:
-      NDK_VERSION: '29.0.14206865'
-    defaults:
-      run:
-        working-directory: portico
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: portico
-          persist-credentials: false
-      - uses: ./portico/.github/actions/checkout-optics
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - name: Prepare NDK, SDK build tools and Slang
-        run: |
-          bash tools/ci/setup-linux.sh cross
-          sudo apt-get install -y --no-install-recommends libclang-19-dev
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            "ndk;$NDK_VERSION" 'platforms;android-36' 'build-tools;36.0.0'
-          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-
-      - name: Package the reusable Android host
-        run: |
-          python3 -B tools/android/aar.py build-android
-          test -s build-android/portico-window.aar
-
-      - name: Check the staged Android SDK and native test plans
-        env:
-          LIBCLANG_PATH: /usr/lib/llvm-19/lib
-        run: python3 -B tools/android/check_sdk.py build-android --build --rust-tests
-
-      - name: Check unsigned release APKs before creating any debug key
-        run: |
-          python3 -B -m unittest discover -s tools/android
-          python3 -B tools/android/build.py build-android --release
-          python3 -B tools/android/build.py build-android --release --canvas
-          test -s build-android/release/ui/portico-unsigned.apk
-          test -s build-android/release/canvas/portico-unsigned.apk
-          test -z "$(find build-android -name '*.keystore' -print -quit)"
-
-      - name: Check signed debug APKs with and without Java
-        run: |
-          python3 -B tools/android/build.py build-android
-          python3 -B tools/android/build.py build-android --canvas
-          python3 -B tests/project/test_install_plan.py build-android/ui
-
-      - name: Inspect the Rust NativeActivity example
-        env:
-          LIBCLANG_PATH: /usr/lib/llvm-19/lib
-        run: |
-          python3 -B tools/android/check_rust.py build-android --aar build-android/portico-window.aar
-          python3 -B tools/android/check_sdk.py build-android --platform-only --build --rust-tests
-          python3 -B tools/android/check_rust.py build-android --aar build-android/portico-window.aar --platform-only
-
-  rust-crates:
-    name: rust crates (workspace)
-    runs-on: ubuntu-24.04
-    env:
-      DEBIAN_FRONTEND: noninteractive
-    defaults:
-      run:
-        working-directory: portico
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: portico
-          persist-credentials: false
-      - uses: ./portico/.github/actions/checkout-optics
-      - name: Prepare the native toolchain
-        run: bash tools/ci/setup-linux.sh clang-19
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Build the C libraries for Cargo
-        run: |
-          meson setup ../optics/build ../optics --buildtype=release
-          meson compile -C ../optics/build
-          meson setup build -Drender=enabled -Dpkg_config_path="$PWD/../optics/build/meson-uninstalled" --buildtype=release
-          meson compile -C build
-
-      - name: cargo fmt + clippy + test (dynamic & static)
-        env:
-          VK_LOADER_DRIVERS_SELECT: 'lvp_icd.*'
-          OPTICS_GFX_ALLOW_SOFTWARE_DEVICE: 1
-          OPTICS_TEST_REQUIRE_GPU: 1
-          OPTICS_BUILD_DIR: ${{ github.workspace }}/optics/build
-          PORTICO_BUILD_DIR: ${{ github.workspace }}/portico/build
-          PKG_CONFIG_PATH: ${{ github.workspace }}/optics/build/meson-uninstalled
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
-          cargo test --workspace --locked
-          OPTICS_STATIC=1 cargo test --workspace --locked
-          cargo fmt --manifest-path crates/Cargo.toml --all -- --check
-          cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets --locked -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path crates/Cargo.toml --workspace --locked --no-deps
-          cargo test --manifest-path crates/Cargo.toml --workspace --locked
-          OPTICS_STATIC=1 cargo test --manifest-path crates/Cargo.toml --workspace --locked
-
-      - name: Test an external Rust application with both installed SDKs
-        run: python3 -B tools/ci/check-rust-consumer.py build ../optics/build
-
-  rust-crates-msrv:
-    name: rust crates (MSRV 1.85.0)
-    runs-on: ubuntu-24.04
-    env:
-      DEBIAN_FRONTEND: noninteractive
-    defaults:
-      run:
-        working-directory: portico
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: portico
-          persist-credentials: false
-      - uses: ./portico/.github/actions/checkout-optics
-      - name: Prepare the native toolchain
-        run: bash tools/ci/setup-linux.sh clang-19
-
-      - name: Install Rust 1.85.0
-        run: rustup toolchain install 1.85.0 --profile minimal
-
-      - name: Install C libraries into a private prefix
-        run: |
-          meson setup ../optics/build ../optics --buildtype=release --prefix "$RUNNER_TEMP/sdk" --libdir lib
-          meson install -C ../optics/build
-          PKG_CONFIG_PATH="$RUNNER_TEMP/sdk/lib/pkgconfig" meson setup build -Drender=enabled --buildtype=release --prefix "$RUNNER_TEMP/sdk" --libdir lib
-          meson install -C build
-
-      - name: Check workspace on MSRV
-        env:
-          OPTICS_USE_INSTALLED: 1
-          PORTICO_USE_INSTALLED: 1
-          PKG_CONFIG_PATH: ${{ runner.temp }}/sdk/lib/pkgconfig
-        run: |
-          cargo +1.85.0 check --workspace --all-targets --locked
-          cargo +1.85.0 check --manifest-path crates/Cargo.toml --workspace --all-targets --locked

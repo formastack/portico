@@ -92,7 +92,7 @@ use [the Rust environment variables](../../how-to/use-portico-from-rust.md#4-poi
 
 Use the repository's [.editorconfig](../../../.editorconfig) and
 [.clang-format](../../../.clang-format). Match the formatter version pinned
-in the [CI workflow](../../../.github/workflows/ci.yml). Run the tracked
+in the [Checks workflow](../../../.github/workflows/checks.yml). Run the tracked
 source check from the Portico root in Bash with GNU xargs.
 
 ```bash

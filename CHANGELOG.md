@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.0.8] - 2027-01-02
+
+- Split continuous integration into repository checks, Linux, Windows,
+  Android and Rust workflows so contributors can identify which platform
+  needs attention. Fuzzing and Wayland soak tests run separately.
+- Graphics builds continue to use Optics 0.0.143. Rebuild native libraries
+  and Rust bindings together.
+
 ## [0.0.7] - 2027-01-01
 
 - Graphics builds use [Optics 0.0.143](https://github.com/formastack/optics/releases/tag/v0.0.143)

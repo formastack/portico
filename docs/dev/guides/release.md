@@ -31,9 +31,9 @@ Include user-visible changes in the [changelog](../../../CHANGELOG.md).
 ## Source publication
 
 Run the pull request checks and the Wayland workloads below. After the
-squash merge, require successful Linux and cross-platform workflows on
-the exact main commit. Use the `portico-source` artifact from that main
-[CI run](../../../.github/workflows/ci.yml). The standalone platform job
+squash merge, require Checks, Linux, Windows, Android and Rust to pass
+on the exact main commit. Use the `portico-source` artifact from that main
+[CI run](../../../.github/workflows/linux.yml). The standalone platform job
 builds and tests from the extracted archive. The archive includes both
 lockfiles. Install the pinned Optics SDK separately for graphics builds.
 
@@ -98,7 +98,7 @@ Do not claim device conformance without hardware evidence.
 
 ## Wayland stability in CI
 
-The [Wayland soak workflow](../../../.github/workflows/ci-wayland-soak.yml)
+The [Wayland soak workflow](../../../.github/workflows/wayland.yml)
 runs two 30-minute workloads in parallel on isolated Ubuntu runners.
 Both run `default_theme --pace-label` with Sway, Lavapipe and synchronization
 validation. One continuously updates a small label. The other also resizes

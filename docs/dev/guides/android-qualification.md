@@ -14,7 +14,7 @@ physical devices to verify audible output and controller hotplug. The platform r
 | --- | --- |
 | Window or input | Run the desktop service and recovery tests. Exercise the real Activity on a device for changes involving Java, JNI or the looper. |
 | Vulkan | Run the desktop Vulkan suite and the Android native suite. Compare the same pixels and shaders on the intended drivers. |
-| Build, SDK or package | Run the Python tooling tests and the [hosted Android job](../../../.github/workflows/ci.yml). Inspect the staged SDK and final APKs. |
+| Build, SDK or package | Run the Python tooling tests and the [hosted Android job](../../../.github/workflows/android.yml). Inspect the staged SDK and final APKs. |
 | Candidate revision | Run the complete device procedure below on each target. Complete [release qualification](https://github.com/formastack/optics/blob/main/docs/dev/guides/release.md#android-device-qualification) separately. |
 
 ## Check changes without a phone

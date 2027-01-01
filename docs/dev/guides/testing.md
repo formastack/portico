@@ -152,7 +152,7 @@ The private compositor has a virtual output. For display timing, follow
 #### Windows verification
 
 In an MSYS2 CLANG64 or UCRT64 shell, build the two checkouts as in
-[Windows CI](../../../.github/workflows/ci-cross.yml). Put the Optics
+[Windows CI](../../../.github/workflows/windows.yml). Put the Optics
 graphics and text DLL directories on `PATH`. Exercise Win32 input and
 pixel capture with the D3D12 software adapter first.
 
@@ -206,7 +206,7 @@ process restart, use [Android qualification](android-qualification.md).
 
 #### macOS verification status
 
-[ci-macos](../../../.github/workflows/ci-macos.yml) runs only by manual
+[macOS](../../../.github/workflows/ci-macos.yml) runs only by manual
 dispatch. Obtain the repository owner's explicit permission for each run
 as required by `AGENTS.md`, then select the revision and confirm
 `owner_approved` (off by default). Retries require a new dispatch.

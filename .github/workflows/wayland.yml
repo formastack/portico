@@ -1,4 +1,4 @@
-name: Wayland soak
+name: Wayland
 
 # Run separately from push and PR checks. Both workloads use a private display.
 on:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   soak:
-    name: Headless Wayland (${{ matrix.workload }})
+    name: Run headless soak test (${{ matrix.workload }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
