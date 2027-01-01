@@ -114,6 +114,7 @@ fn window_calls_without_an_active_app_are_safe_noops() {
     // degradation. Calling them must not crash.
     window_close();
     window_start_move();
+    window_set_caption_regions(&[], None);
     window_start_resize(ResizeEdge::BottomRight);
     assert_eq!(window_state(), WindowState::default());
     window_minimize();

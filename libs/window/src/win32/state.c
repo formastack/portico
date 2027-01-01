@@ -67,12 +67,12 @@ PORTICO_WINDOW_API void portico_window_fullscreen(void) {
     MONITORINFO mi = {};
     mi.cbSize = sizeof mi;
     GetMonitorInfoW(MonitorFromWindow(pl->hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    pl->fullscreen = true;
     SetWindowLongW(pl->hwnd, GWL_STYLE, pl->saved_style & ~(DWORD)WS_OVERLAPPEDWINDOW);
     SetWindowLongW(pl->hwnd, GWL_EXSTYLE, pl->saved_ex_style & ~(DWORD)WS_EX_WINDOWEDGE);
     SetWindowPos(pl->hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
                  mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
                  SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
-    pl->fullscreen = true;
 }
 
 PORTICO_WINDOW_API void portico_window_unfullscreen(void) {
@@ -122,7 +122,9 @@ PORTICO_WINDOW_API portico_window_state portico_window_get_state(void) {
     if (!pl || !pl->hwnd || portico_window_headless__active())
         return (portico_window_state){};
     return (portico_window_state){
-        .decoration = PORTICO_WINDOW_DECORATION_NATIVE,
+        .decoration =
+            pl->client_frame ? PORTICO_WINDOW_DECORATION_CLIENT : PORTICO_WINDOW_DECORATION_NATIVE,
+        .resizing = pl->resizing,
         .maximized = IsZoomed(pl->hwnd) != 0,
         .fullscreen = pl->fullscreen,
         .activated = GetActiveWindow() == pl->hwnd,
@@ -131,12 +133,101 @@ PORTICO_WINDOW_API portico_window_state portico_window_get_state(void) {
     };
 }
 
-PORTICO_WINDOW_API void portico_window_start_move(void) {
+PORTICO_WINDOW_API portico_window_frame_hints portico_window_get_frame_hints(void) {
+    const portico_window_state state = portico_window_get_state();
     w32_platform *pl = w32_active_platform();
-    if (!pl || !pl->hwnd)
+    return (portico_window_frame_hints){
+        .suspended = pl && pl->minimized,
+        .can_fullscreen = state.decoration != PORTICO_WINDOW_DECORATION_NONE,
+        .can_show_window_menu =
+            state.decoration == PORTICO_WINDOW_DECORATION_CLIENT && !state.fullscreen,
+    };
+}
+
+PORTICO_WINDOW_API void
+portico_window_set_caption_regions(const portico_window_set_caption_regions_opts *opts) {
+    w32_platform *pl = w32_active_platform();
+    if (!pl || !pl->client_frame || portico_window_headless__active())
         return;
-    ReleaseCapture();
-    SendMessageW(pl->hwnd, WM_SYSCOMMAND, (WPARAM)(0xF010 /* SC_MOVE + HTCAPTION */ | 0x0002), 0);
+    w32_frame *f = &pl->frame;
+    f->drag_count = 0;
+    f->maximize = (portico_window_rect){};
+    if (!opts || pl->fullscreen)
+        return;
+    f->maximize = opts->maximize;
+    if (!opts->drag || !opts->drag_count || opts->drag_count > SIZE_MAX / sizeof *f->drag)
+        return;
+    const size_t bytes = opts->drag_count * sizeof *f->drag;
+    if (opts->drag_count > f->drag_capacity) {
+        portico_window_rect *next = realloc(f->drag, bytes);
+        if (!next)
+            return;
+        f->drag = next;
+        f->drag_capacity = opts->drag_count;
+    }
+    memcpy(f->drag, opts->drag, bytes);
+    f->drag_count = opts->drag_count;
+}
+
+int w32_resize_hit(portico_window_resize_edge edge) {
+    switch (edge) {
+    case PORTICO_WINDOW_RESIZE_TOP:
+        return HTTOP;
+    case PORTICO_WINDOW_RESIZE_BOTTOM:
+        return HTBOTTOM;
+    case PORTICO_WINDOW_RESIZE_LEFT:
+        return HTLEFT;
+    case PORTICO_WINDOW_RESIZE_RIGHT:
+        return HTRIGHT;
+    case PORTICO_WINDOW_RESIZE_TOP_LEFT:
+        return HTTOPLEFT;
+    case PORTICO_WINDOW_RESIZE_TOP_RIGHT:
+        return HTTOPRIGHT;
+    case PORTICO_WINDOW_RESIZE_BOTTOM_LEFT:
+        return HTBOTTOMLEFT;
+    case PORTICO_WINDOW_RESIZE_BOTTOM_RIGHT:
+        return HTBOTTOMRIGHT;
+    default:
+        return HTNOWHERE;
+    }
+}
+
+/* Capture alone is insufficient. Chords and cancelled clicks must not
+ * authorize unrelated requests or start multiple modal loops. */
+static bool can_grab(w32_platform *pl, UINT message) {
+    return pl && pl->hwnd && !pl->fullscreen && !portico_window_headless__active() &&
+           pl->caption_press && pl->caption_press->message == message && !pl->caption_press->hit &&
+           GetCapture() == pl->hwnd;
+}
+
+static void start_grab(w32_platform *pl, int hit) {
+    POINT pt;
+    if (!hit || !can_grab(pl, WM_LBUTTONDOWN) || !GetCursorPos(&pt))
+        return;
+    pl->caption_press->hit = hit;
+    pl->caption_press->screen_point = MAKELPARAM(pt.x, pt.y);
+}
+
+PORTICO_WINDOW_API void portico_window_start_move(void) {
+    start_grab(w32_active_platform(), HTCAPTION);
+}
+
+PORTICO_WINDOW_API void portico_window_start_resize(portico_window_resize_edge edge) {
+    w32_platform *pl = w32_active_platform();
+    if (pl && pl->client_frame && pl->hwnd && !IsZoomed(pl->hwnd))
+        start_grab(pl, w32_resize_hit(edge));
+}
+
+PORTICO_WINDOW_API bool portico_window_show_window_menu(int32_t x, int32_t y) {
+    w32_platform *pl = w32_active_platform();
+    if (!can_grab(pl, WM_RBUTTONDOWN) || !pl->client_frame)
+        return false;
+    POINT pt = {lroundf((float)x * pl->scale), lroundf((float)y * pl->scale)};
+    if (!ClientToScreen(pl->hwnd, &pt))
+        return false;
+    pl->caption_press->hit = HTCAPTION;
+    pl->caption_press->screen_point = MAKELPARAM(pt.x, pt.y);
+    return true;
 }
 
 PORTICO_WINDOW_API void portico_window_set_title(const char *title) {

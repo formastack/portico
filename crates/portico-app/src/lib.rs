@@ -261,7 +261,7 @@ impl Config {
         self
     }
 
-    /// Keep window controls in the application's layout on Wayland.
+    /// Keep window controls in the application's layout on Wayland and Win32.
     /// This opts out of server decoration negotiation for this window.
     /// Other platforms retain their native frames.
     pub fn client_side_decorations(mut self) -> Self {

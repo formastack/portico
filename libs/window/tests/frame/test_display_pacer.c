@@ -691,7 +691,32 @@ static void test_canvas_redraw_replaces_only_a_bufferless_grant(void) {
     OT_EXPECT(d.action == PORTICO_WINDOW_PACE_PAINT && !d.paint_deferred);
 }
 
+/* Win32 drains resize and UI damage once. Its timer must carry a deferred
+ * repaint into the next build even if the application becomes static. */
+static void test_timer_deferred_resize(void) {
+    portico_window_pacer pacer;
+    portico_window_pacer_init(&pacer);
+    portico_window_pace_inputs in = base_inputs(NS_PER_S);
+    in.have_pulse_source = false;
+    in.has_host_content = true;
+    in.refresh_ns = HZ60_NS;
+    in.surface_needs_paint = true;
+    portico_window_pace_decision d = portico_window_pacer_tick(&pacer, &in);
+    OT_REQUIRE(d.action == PORTICO_WINDOW_PACE_SKIP && d.paint_deferred);
+    in.now_ns += d.wait_timeout_ns;
+    in.surface_needs_paint = d.paint_deferred;
+    in.host_static = true;
+    in.host_skip_render = true;
+    d = portico_window_pacer_tick(&pacer, &in);
+    OT_EXPECT(d.action == PORTICO_WINDOW_PACE_PAINT && !d.paint_deferred);
+    in.now_ns += d.wait_timeout_ns;
+    in.surface_needs_paint = false;
+    d = portico_window_pacer_tick(&pacer, &in);
+    OT_EXPECT(d.action == PORTICO_WINDOW_PACE_SKIP && !d.paint_deferred);
+}
+
 int main(void) {
+    test_timer_deferred_resize();
     test_canvas_redraw_replaces_only_a_bufferless_grant();
     test_motion_coalescing_while_pulse_pending();
     test_time_source_is_named();

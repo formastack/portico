@@ -196,16 +196,30 @@ static void on_mouse_button(w32_platform *pl, UINT msg, WPARAM wp, LPARAM lp, bo
         pl->captured_buttons &= ~bit;
     }
     update_mods(pl);
+    w32_caption_press press = {.message = msg};
+    w32_caption_press *previous = pl->caption_press;
+    pl->caption_press = down_edge ? &press : nullptr;
     portico_window_emit_button(&pl->acc,
                                (portico_window_event_button){.x = GET_X_LPARAM(lp) / pl->scale,
                                                              .y = GET_Y_LPARAM(lp) / pl->scale,
                                                              .button = i,
                                                              .pressed = down_edge});
-    /* An on_event callback can synchronously lose capture, e.g. by
-     * starting a window move, before this press has been folded. */
+    pl->caption_press = previous;
+    /* A queued WM_NCLBUTTONDOWN could arrive after a cancelled press and
+     * enter a modal drag with no matching release. Consume this request
+     * now, only if the original press still owns capture. */
+    if (press.hit && pl->running && !pl->fullscreen && (pl->captured_buttons & bit) &&
+        GetCapture() == pl->hwnd) {
+        ReleaseCapture();
+        DefWindowProcW(pl->hwnd, msg == WM_RBUTTONDOWN ? WM_NCRBUTTONUP : WM_NCLBUTTONDOWN,
+                       (WPARAM)press.hit, press.screen_point);
+        return;
+    }
+    /* An on_event callback can synchronously lose capture before this
+     * press has been folded. */
     if (down_edge && !pl->captured_buttons)
         clear_cancelled_buttons(pl);
-    if (!pl->captured_buttons && GetCapture() == pl->hwnd)
+    if (!pl->captured_buttons && !pl->maximize_command && GetCapture() == pl->hwnd)
         ReleaseCapture();
 }
 
@@ -213,8 +227,9 @@ static void on_mouse_button(w32_platform *pl, UINT msg, WPARAM wp, LPARAM lp, bo
  * window so the interruption cannot activate a widget under the cursor. */
 static void cancel_buttons(w32_platform *pl) {
     unsigned held = pl->captured_buttons;
-    if (!held)
+    if (!held && !pl->maximize_command)
         return;
+    pl->maximize_command = 0;
     pl->captured_buttons = 0;
     if (GetCapture() == pl->hwnd)
         ReleaseCapture();
@@ -399,9 +414,59 @@ void w32_sync_client(w32_platform *pl, HWND hwnd) {
     const int w = (int)lround(fmax(1.0, pw / (double)pl->scale));
     const int h = (int)lround(fmax(1.0, ph / (double)pl->scale));
     if (pl->width != w || pl->height != h) {
+        /* Old logical hit rectangles cannot outlive a layout change. */
+        pl->frame.drag_count = 0;
+        pl->frame.maximize = (portico_window_rect){};
         pl->width = w;
         pl->height = h;
         portico_window_emit_resize((uint32_t)w, (uint32_t)h);
+    }
+}
+
+static LRESULT frame_hit(w32_platform *pl, HWND hwnd, LPARAM pos) {
+    POINT pt = {GET_X_LPARAM(pos), GET_Y_LPARAM(pos)};
+    RECT bounds;
+    if (!ScreenToClient(hwnd, &pt) || !GetClientRect(hwnd, &bounds))
+        return HTCLIENT;
+    w32_frame *frame = &pl->frame;
+    const UINT dpi = (UINT)lroundf(pl->scale * 96.0f);
+    const int extra = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    frame->width = bounds.right;
+    frame->height = bounds.bottom;
+    frame->border_x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + extra;
+    frame->border_y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + extra;
+    frame->scale = pl->scale;
+    frame->maximized = IsZoomed(hwnd) != 0;
+    frame->fullscreen = pl->fullscreen;
+    portico_window_resize_edge edge = {};
+    switch (w32_frame_hit_test(frame, pt.x, pt.y, &edge)) {
+    case W32_FRAME_MAXIMIZE:
+        return HTMAXBUTTON;
+    case W32_FRAME_DRAG:
+        return HTCAPTION;
+    case W32_FRAME_RESIZE:
+        return w32_resize_hit(edge);
+    case W32_FRAME_CLIENT:
+        return HTCLIENT;
+    }
+    return HTCLIENT;
+}
+
+/* Unlike the client input accumulator, native caption clicks must survive
+ * a non-client leave and a press/release pair between two UI frames. The
+ * client paints this button and receives its hover, never a second click. */
+static void finish_maximize(w32_platform *pl, HWND hwnd, LPARAM screen) {
+    const UINT command = pl->maximize_command;
+    pl->maximize_command = 0;
+    if (GetCapture() != hwnd)
+        return;
+    const bool inside = frame_hit(pl, hwnd, screen) == HTMAXBUTTON;
+    if (!pl->captured_buttons)
+        ReleaseCapture();
+    if (inside && pl->running && !pl->fullscreen && !pl->minimized &&
+        command == (IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE)) {
+        SendMessageW(hwnd, WM_SYSCOMMAND, command, screen);
+        pl->force_paint = true;
     }
 }
 
@@ -413,6 +478,91 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         /* Publish pl for every later message; lpCreateParams carries it. */
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lParam)->lpCreateParams);
         return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+    case WM_NCCALCSIZE:
+        /* With WS_OVERLAPPEDWINDOW intact, DWM still owns shadow, corners,
+         * the system menu and snap eligibility. Only the inset changes. */
+        if (pl && pl->client_frame) {
+            /* A maximized HWND may extend beyond rcWork by its invisible
+             * resize border even after WM_GETMINMAXINFO. Constrain the
+             * proposed client, using the destination monitor on moves. */
+            if (!pl->fullscreen && IsZoomed(hwnd) && lParam) {
+                RECT *client = wParam ? &((NCCALCSIZE_PARAMS *)lParam)->rgrc[0] : (RECT *)lParam;
+                MONITORINFO mi = {.cbSize = sizeof mi};
+                RECT clipped;
+                if (GetMonitorInfoW(MonitorFromRect(client, MONITOR_DEFAULTTONEAREST), &mi) &&
+                    IntersectRect(&clipped, client, &mi.rcWork))
+                    *client = clipped;
+            }
+            return 0;
+        }
+        break;
+    case WM_NCACTIVATE:
+        if (pl && pl->client_frame) {
+            pl->force_paint = true;
+            return DefWindowProcW(hwnd, msg, wParam, -1);
+        }
+        break;
+    case WM_NCHITTEST:
+        if (pl && pl->client_frame)
+            return frame_hit(pl, hwnd, lParam);
+        break;
+    case WM_NCMOUSEMOVE:
+        if (pl && pl->client_frame && wParam == HTMAXBUTTON) {
+            /* Windows needs the native hover for Snap Layouts. Mirror it
+             * into client space for the app's own rollover and tooltip. */
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (ScreenToClient(hwnd, &pt)) {
+                const bool enter = !pl->maximize_hover && !pl->cursor_inside;
+                pl->maximize_hover = true;
+                portico_window_emit_pointer(&pl->acc,
+                                            enter ? PORTICO_WINDOW_EVENT_POINTER_ENTER
+                                                  : PORTICO_WINDOW_EVENT_POINTER_MOVE,
+                                            pt.x / (double)pl->scale, pt.y / (double)pl->scale);
+                TRACKMOUSEEVENT tme = {sizeof tme, TME_LEAVE | TME_NONCLIENT, hwnd, 0};
+                TrackMouseEvent(&tme);
+            }
+            break;
+        }
+        /* Moving directly to a draggable strip stays non-client, so no
+         * WM_NCMOUSELEAVE is guaranteed for the button itself. */
+        [[fallthrough]];
+    case WM_NCMOUSELEAVE:
+        if (pl && pl->maximize_hover) {
+            pl->maximize_hover = false;
+            portico_window_emit_pointer(&pl->acc, PORTICO_WINDOW_EVENT_POINTER_LEAVE, -100000.0,
+                                        -100000.0);
+        }
+        break;
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONDBLCLK:
+        if (pl && pl->client_frame && wParam == HTMAXBUTTON) {
+            if (!pl->captured_buttons && frame_hit(pl, hwnd, lParam) == HTMAXBUTTON) {
+                SetCapture(hwnd);
+                if (GetCapture() == hwnd)
+                    pl->maximize_command = IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE;
+            }
+            return 0;
+        }
+        break;
+    case WM_NCLBUTTONUP:
+        if (pl && pl->maximize_command) {
+            finish_maximize(pl, hwnd, lParam);
+            return 0;
+        }
+        if (pl && pl->client_frame && wParam == HTMAXBUTTON)
+            return 0;
+        break;
+    case WM_SIZING:
+        if (pl)
+            pl->resizing = true;
+        break;
+    case WM_EXITSIZEMOVE:
+        if (pl) {
+            pl->resizing = false;
+            pl->force_paint = true;
+        }
+        break;
 
     case WM_CLOSE:
         /* The window object outlives the loop; teardown destroys it. */
@@ -453,7 +603,8 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     }
 
     case WM_SIZE:
-        if (!pl)
+        /* The hidden CW_USEDEFAULT rectangle is only a suggestion. */
+        if (!pl || !pl->hwnd)
             break;
         if (wParam == SIZE_MINIMIZED)
             pl->minimized = true;
@@ -529,12 +680,22 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         UINT dpi = (UINT)lroundf(pl->scale * 96.0f);
         DWORD style = (DWORD)GetWindowLongW(hwnd, GWL_STYLE);
         DWORD exstyle = (DWORD)GetWindowLongW(hwnd, GWL_EXSTYLE);
+        if (pl->client_frame && !pl->fullscreen) {
+            MONITORINFO mi = {.cbSize = sizeof mi};
+            if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+                mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+            }
+        }
         /* Track sizes are window (not client) sizes: grow the logical
          * client bound by the frame at the current DPI. */
         if (pl->min_w > 0 || pl->min_h > 0) {
             RECT r = {0, 0, (LONG)lroundf(pl->min_w * pl->scale),
                       (LONG)lroundf(pl->min_h * pl->scale)};
-            AdjustWindowRectExForDpi(&r, style, FALSE, exstyle, dpi);
+            if (!pl->client_frame)
+                AdjustWindowRectExForDpi(&r, style, FALSE, exstyle, dpi);
             if (pl->min_w > 0)
                 mmi->ptMinTrackSize.x = r.right - r.left;
             if (pl->min_h > 0)
@@ -543,7 +704,8 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (pl->max_w > 0 || pl->max_h > 0) {
             RECT r = {0, 0, (LONG)lroundf(pl->max_w * pl->scale),
                       (LONG)lroundf(pl->max_h * pl->scale)};
-            AdjustWindowRectExForDpi(&r, style, FALSE, exstyle, dpi);
+            if (!pl->client_frame)
+                AdjustWindowRectExForDpi(&r, style, FALSE, exstyle, dpi);
             if (pl->max_w > 0)
                 mmi->ptMaxTrackSize.x = r.right - r.left;
             if (pl->max_h > 0)
@@ -578,6 +740,7 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
     case WM_MOUSEMOVE:
         if (pl) {
+            pl->maximize_hover = false;
             POINT point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             portico_window_event_type type = PORTICO_WINDOW_EVENT_POINTER_MOVE;
             if (!pl->cursor_inside) {
@@ -600,8 +763,9 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (pl) {
             pl->tracking_leave = false;
             pl->cursor_inside = false;
-            portico_window_emit_pointer(&pl->acc, PORTICO_WINDOW_EVENT_POINTER_LEAVE, -100000.0,
-                                        -100000.0);
+            if (!pl->maximize_hover)
+                portico_window_emit_pointer(&pl->acc, PORTICO_WINDOW_EVENT_POINTER_LEAVE, -100000.0,
+                                            -100000.0);
         }
         return 0;
 
@@ -612,6 +776,16 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             on_mouse_button(pl, msg, wParam, lParam, true);
         return 0;
     case WM_LBUTTONUP:
+        if (pl && pl->maximize_command) {
+            /* Capture normally changes the release to a client message. */
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (ClientToScreen(hwnd, &pt))
+                finish_maximize(pl, hwnd, MAKELPARAM(pt.x, pt.y));
+            else
+                cancel_buttons(pl);
+            return 0;
+        }
+        [[fallthrough]];
     case WM_RBUTTONUP:
     case WM_MBUTTONUP:
         if (pl)

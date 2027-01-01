@@ -112,6 +112,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_window_get_state` | Return the applied frame owner, state and available controls for the active window. |
 | `portico_window_get_frame_hints` | Return the active window's applied edge, suspension and control hints. |
+| `portico_window_set_caption_regions` | Publish the painted caption geometry on each build, or pass nullptr to clear it. |
 | `portico_window_show_window_menu` | Only during a secondary pointer press, in surface-local logical pixels. |
 | `portico_window_start_resize` | Start a client-frame resize on a primary pointer press. |
 | `portico_window_minimize` | Minimize (iconify) the active window. |

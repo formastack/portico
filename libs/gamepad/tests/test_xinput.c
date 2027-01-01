@@ -7,12 +7,21 @@
 
 static DWORD status[XUSER_MAX_COUNT];
 static XINPUT_STATE samples[XUSER_MAX_COUNT];
+static XINPUT_VIBRATION motors[XUSER_MAX_COUNT];
 
 DWORD WINAPI XInputGetState(DWORD index, XINPUT_STATE *sample) {
     OT_REQUIRE(index < XUSER_MAX_COUNT);
     if (status[index] != ERROR_SUCCESS)
         return status[index];
     *sample = samples[index];
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI XInputSetState(DWORD index, XINPUT_VIBRATION *vibration) {
+    OT_REQUIRE(index < XUSER_MAX_COUNT && vibration);
+    if (status[index] != ERROR_SUCCESS)
+        return status[index];
+    motors[index] = *vibration;
     return ERROR_SUCCESS;
 }
 
@@ -66,6 +75,14 @@ int main(void) {
     OT_REQUIRE(view.count == 2);
     OT_EXPECT(view.states[0].id != first.id && !view.states[0].held && !view.states[0].released);
     OT_EXPECT(view.states[1].id == other);
+
+    /* The second live pad occupies XInput slot 3, not its snapshot index. */
+    const portico_gamepad_rumble_opts rumble = {
+        .id = other, .low_frequency = 0.5f, .high_frequency = 1.0f, .duration_ms = 1000};
+    OT_EXPECT(portico_gamepad_rumble(manager, &rumble));
+    OT_EXPECT(motors[3].wLeftMotorSpeed == 32768 && motors[3].wRightMotorSpeed == 65535);
+    OT_EXPECT(!motors[0].wLeftMotorSpeed && !motors[0].wRightMotorSpeed);
     portico_gamepad_close(manager);
+    OT_EXPECT(!motors[3].wLeftMotorSpeed && !motors[3].wRightMotorSpeed);
     return OT_REPORT();
 }

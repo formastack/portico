@@ -16,3 +16,4 @@ New Portico decisions are recorded here. Follow the
 | 0004 | [Keep drag negotiation in window and drop targeting in UI](0004-native-drag-negotiation.md) | Draft |  |
 | 0005 | [Physical scancodes, extended mouse buttons, and relative pointer lock](0005-physical-scancodes-extended-buttons-and-pointer-lock.md) | Accepted |  |
 | 0006 | [Audio pause control, gamepad haptics/metadata, and safe portico-render Rust crate](0006-audio-pause-gamepad-haptics-and-rust-render-crate.md) | Accepted |  |
+| 0007 | [Client caption regions and native window interaction](0007-client-caption-regions.md) | Draft |  |

@@ -53,6 +53,7 @@ int main(void) {
     /* Safe outside a running app; the dispatcher/backend seam treats this
      * exactly like a request made after the window has closed. */
     portico_window_request_animation_frame();
+    portico_window_set_caption_regions(nullptr);
     portico_window_minimize();
     portico_window_maximize();
     portico_window_unmaximize();

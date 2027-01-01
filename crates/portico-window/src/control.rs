@@ -99,6 +99,29 @@ pub enum ResizeEdge {
     BottomRight,
 }
 
+/// A client-owned caption rectangle in surface-local logical pixels.
+pub use sys::portico_window_rect as CaptionRect;
+
+/// Publish the current non-interactive drag areas and optional maximize button.
+/// Win32 uses these for native menus, dragging, double-click and Snap Layouts.
+/// It consumes non-client pointer clicks in the maximize region and sends
+/// the system command. Keep keyboard activation in the client.
+/// The rectangles are copied. An empty slice with `None` clears the regions.
+pub fn window_set_caption_regions(drag: &[CaptionRect], maximize: Option<CaptionRect>) {
+    let opts = sys::portico_window_set_caption_regions_opts {
+        drag: drag.as_ptr(),
+        drag_count: drag.len(),
+        maximize: maximize.unwrap_or(CaptionRect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        }),
+    };
+    // SAFETY: the borrow covers the call and the backend retains no pointers.
+    unsafe { sys::portico_window_set_caption_regions(&opts) };
+}
+
 /// Send a system menu request during a secondary press in logical coordinates.
 #[must_use]
 pub fn window_show_window_menu(x: i32, y: i32) -> bool {

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+- Win32 now honors the client-decoration request. Applications that
+  already request it should draw their own window controls. Native frames
+  remain the default.
+- Publish [caption regions](docs/how-to/window-decorations.md#publish-a-win32-caption)
+  with `portico_window_set_caption_regions` in C or
+  `window_set_caption_regions` in Rust. Win32 handles dragging, resize
+  edges, the system menu, double-click and Windows 11 Snap Layouts.
+  The maximize region consumes pointer clicks. Applications keep painting
+  the button and handling keyboard activation.
+- Win32 keeps the maximized client inside the monitor work area. Oversized
+  initial dimensions use the shell's suggested restore size. Resize and
+  title-bar changes survive deferred repaints.
+- Graphics packages continue to target Optics 0.0.142. Rebuild consumers
+  against the matching Portico headers and libraries.
+
+Windows 11 VM checks covered repeated maximize and restore cycles.
+Physical multi-monitor transitions, display timing, audio and controller
+hardware, Android devices and macOS Metal 4 rendering remain unverified.
+
 ## [0.0.5] - 2027-01-01
 
 - Graphics packages now target Optics 0.0.142. The input, audio and

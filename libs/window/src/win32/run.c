@@ -7,10 +7,10 @@
 #include <wchar.h>
 
 /* portico_window_set_cursor / portico_window_* are public, context-free APIs; they reach
- * the active app's platform through this single static pointer. Set at the
+ * the active app's platform through thread-local storage. Set at the
  * top of portico_window_run_win32, cleared before teardown. Documented as
  * thread-affine: callers must drive them from the portico_window_run thread. */
-static w32_platform *g_active_pl = nullptr;
+static thread_local w32_platform *g_active_pl = nullptr;
 
 w32_platform *w32_active_platform(void) {
     return g_active_pl;
@@ -256,6 +256,28 @@ static portico_window_surface w32_surface(const w32_platform *pl) {
     };
 }
 
+/* Choose the restore rectangle once on the actual monitor, before output
+ * attachment or ShowWindow. CW_USEDEFAULT provided the shell's suggestion. */
+static bool initial_placement(w32_platform *pl, UINT dpi, DWORD style, DWORD exstyle) {
+    MONITORINFO mi = {.cbSize = sizeof mi};
+    RECT suggested, frame = {};
+    if (!GetWindowRect(pl->hwnd, &suggested) ||
+        !GetMonitorInfoW(MonitorFromWindow(pl->hwnd, MONITOR_DEFAULTTONEAREST), &mi))
+        return false;
+    if (!pl->client_frame && !AdjustWindowRectExForDpi(&frame, style, FALSE, exstyle, dpi))
+        return false;
+    const RECT work = mi.rcWork;
+    const w32_span x =
+        w32_initial_span((w32_span){work.left, work.right - work.left},
+                         (w32_span){suggested.left, suggested.right - suggested.left},
+                         pl->width * (double)pl->scale + frame.right - frame.left);
+    const w32_span y = w32_initial_span((w32_span){work.top, work.bottom - work.top},
+                                        (w32_span){suggested.top, suggested.bottom - suggested.top},
+                                        pl->height * (double)pl->scale + frame.bottom - frame.top);
+    return SetWindowPos(pl->hwnd, nullptr, x.origin, y.origin, x.size, y.size,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
+}
+
 int portico_window_run_win32(const portico_window_opts *cfg) {
     const portico_window_ui_host *ui = cfg->ui;
     bool attached = false;
@@ -263,6 +285,7 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
 
     w32_platform pl = {
         .running = true,
+        .client_frame = cfg->client_side_decorations,
         .width = cfg->width > 0 ? cfg->width : 960,
         .height = cfg->height > 0 ? cfg->height : 720,
         .scale = 1.0f,
@@ -297,6 +320,9 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
         .style = CS_HREDRAW | CS_VREDRAW,
         .lpfnWndProc = w32_wnd_proc,
         .hInstance = pl.hinstance,
+        /* The host may embed a group icon at resource 1. LoadIconW returns
+         * a shared handle, or nullptr to retain the default system icon. */
+        .hIcon = LoadIconW(pl.hinstance, MAKEINTRESOURCEW(1)),
         .hCursor = LoadCursorW(nullptr, IDC_ARROW),
         .hbrBackground = nullptr, /* no GDI background: WM_ERASEBKGND returns 1 */
         .lpszClassName = PORTICO_WINDOW_WNDCLASS_NAME,
@@ -312,14 +338,10 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
 
     const DWORD style = WS_OVERLAPPEDWINDOW;
     const DWORD exstyle = WS_EX_APPWINDOW; /* guarantee a taskbar button */
-    RECT want = {0, 0, (LONG)lroundf((float)pl.width * pl.scale),
-                 (LONG)lroundf((float)pl.height * pl.scale)};
-    AdjustWindowRectExForDpi(&want, style, FALSE, exstyle, sys_dpi);
-
     WCHAR *title_w = w32_wide_from_utf8(cfg->title ? cfg->title : "window");
     pl.hwnd = CreateWindowExW(exstyle, PORTICO_WINDOW_WNDCLASS_NAME, title_w ? title_w : L"window",
-                              style, CW_USEDEFAULT, CW_USEDEFAULT, want.right - want.left,
-                              want.bottom - want.top, nullptr, nullptr, pl.hinstance, &pl);
+                              style, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                              nullptr, nullptr, pl.hinstance, &pl);
     free(title_w);
     if (!pl.hwnd) {
         fprintf(stderr, "CreateWindowExW failed (%lu)\n", GetLastError());
@@ -336,13 +358,14 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
     if (wnd_dpi == 0)
         wnd_dpi = sys_dpi;
     pl.scale = (float)wnd_dpi / 96.0f;
-    if (wnd_dpi != sys_dpi) {
-        RECT r = {0, 0, (LONG)lroundf((float)pl.width * pl.scale),
-                  (LONG)lroundf((float)pl.height * pl.scale)};
-        AdjustWindowRectExForDpi(&r, style, FALSE, exstyle, wnd_dpi);
-        SetWindowPos(pl.hwnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (pl.client_frame) {
+        /* Keep the DWM shadow and native window style. The client owns the
+         * full area, including the topmost scanline. */
+        const MARGINS glass = {.cyTopHeight = 1};
+        DwmExtendFrameIntoClientArea(pl.hwnd, &glass);
     }
+    if (!initial_placement(&pl, wnd_dpi, style, exstyle))
+        goto fail;
 
     w32_sync_client(&pl, pl.hwnd);
     if (!pl.pixel_width || !pl.pixel_height)
@@ -596,6 +619,11 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
                     goto fail;
             }
             surface_needs_paint = false;
+        } else if (d.paint_deferred) {
+            /* A resize or chrome change can arrive between two timer ticks.
+             * Its one-frame flags are drained already. Keep the debt until
+             * output_publish accepts a frame with the current geometry. */
+            surface_needs_paint = true;
         }
 
         if (quiesced) {
@@ -653,6 +681,7 @@ fail:
             RevokeDragDrop(pl.hwnd);
         DestroyWindow(pl.hwnd);
     }
+    free(pl.frame.drag);
     if (pl.ole_initialized)
         OleUninitialize();
     return rc;

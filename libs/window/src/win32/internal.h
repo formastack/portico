@@ -38,6 +38,7 @@
 #include "platform_wakeup.h"
 #include "theme_watch_internal.h"
 #include "ui_host.h"
+#include "win32/frame.h"
 
 #include <portico/window/a11y.h>
 #include <portico/window/a11y_prefs.h>
@@ -78,11 +79,22 @@ void portico_window_theme_win32__notify_setting_change(void);
  * forward declaration keeps the WndProc's call site self-describing. */
 void portico_window_a11y_prefs_win32__notify_setting_change(void);
 
+/* The same table drives native hit tests and explicit resize requests. */
+int w32_resize_hit(portico_window_resize_edge edge);
+
 #define PORTICO_WINDOW_WNDCLASS_NAME L"portico_window_window"
 
 /* ------------------------------------------------------------------ */
 /*  Platform state                                                     */
 /* ------------------------------------------------------------------ */
+
+/* Owned by the current mouse press callback. A native gesture must start
+ * after folding that press and before accepting another input message. */
+typedef struct w32_caption_press {
+    UINT message;
+    int hit;
+    LPARAM screen_point;
+} w32_caption_press;
 
 typedef struct w32_platform {
     HINSTANCE hinstance;
@@ -97,6 +109,10 @@ typedef struct w32_platform {
     float scale;                        /* device pixels per logical pixel (dpi / 96) */
     uint32_t pixel_width, pixel_height; /* exact extent matching the logical size */
 
+    bool client_frame, resizing, maximize_hover;
+    UINT maximize_command; /* captured caption press, zero once cancelled or released */
+    w32_caption_press *caption_press;
+    w32_frame frame;
     bool running;
     bool resized;                     /* size or scale changed -> resize swapchain */
     bool minimized;                   /* SIZE_MINIMIZED: no valid render target    */

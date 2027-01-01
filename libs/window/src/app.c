@@ -23,7 +23,14 @@
 #error "Select exactly one window backend or the headless shell"
 #endif
 
-#if !defined(PORTICO_WINDOW_BACKEND_WAYLAND)
+#if !defined(PORTICO_WINDOW_BACKEND_WIN32)
+PORTICO_WINDOW_API void
+portico_window_set_caption_regions(const portico_window_set_caption_regions_opts *opts) {
+    (void)opts;
+}
+#endif
+
+#if !defined(PORTICO_WINDOW_BACKEND_WAYLAND) && !defined(PORTICO_WINDOW_BACKEND_WIN32)
 PORTICO_WINDOW_API portico_window_frame_hints portico_window_get_frame_hints(void) {
     return (portico_window_frame_hints){
         .can_fullscreen = portico_window_get_state().decoration == PORTICO_WINDOW_DECORATION_NATIVE,
@@ -40,6 +47,9 @@ PORTICO_WINDOW_API void portico_window_start_resize(portico_window_resize_edge e
     (void)edge;
 }
 
+#endif
+
+#if !defined(PORTICO_WINDOW_BACKEND_WAYLAND)
 PORTICO_WINDOW_API int
 portico_window_create_activation_token(const portico_window_create_activation_token_opts *opts) {
     (void)opts;

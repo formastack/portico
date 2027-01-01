@@ -18,6 +18,7 @@
 #define PORTICO_WINDOW_STATE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <portico/window/loop.h>
@@ -79,6 +80,23 @@ typedef struct portico_window_frame_hints {
 
 /* Return the active window's applied edge, suspension and control hints. */
 PORTICO_WINDOW_API portico_window_frame_hints portico_window_get_frame_hints(void);
+
+/* Client-owned caption in surface-local logical pixels. Each drag rectangle
+ * must exclude interactive content. A zero-size maximize rectangle disables
+ * the native snap target. The platform copies the data before returning. */
+typedef struct portico_window_set_caption_regions_opts {
+    const portico_window_rect *drag;
+    size_t drag_count;
+    portico_window_rect maximize;
+} portico_window_set_caption_regions_opts;
+
+/* Publish the painted caption geometry on each build, or pass nullptr to
+ * clear it. Win32 handles native drag, double-click, menu and snap hit
+ * tests. A non-client pointer click in the maximize region triggers a
+ * system command and is consumed. Keep keyboard activation in the client.
+ * Other platforms keep delivering the ordinary client gestures. */
+PORTICO_WINDOW_API void
+portico_window_set_caption_regions(const portico_window_set_caption_regions_opts *opts);
 
 /* Only during a secondary pointer press, in surface-local logical pixels.
  * Returns true if a request was sent. */
