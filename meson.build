@@ -11,7 +11,7 @@ pkg = import('pkgconfig')
 m_dep = cc.find_library('m', required : false)
 portico_version_parts = meson.project_version().split('.')
 # Graphics packages pin the Optics ABI independently of the Portico version.
-optics_pkg_version = '=0.0.142'
+optics_pkg_version = '=0.0.143'
 portico_pkg_version = '=' + meson.project_version()
 threads_dep = dependency('threads')
 fs = import('fs')

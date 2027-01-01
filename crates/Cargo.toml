@@ -13,9 +13,9 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 # The Rust and native dependencies must target the same Optics revision.
-optics-build = { git = "https://github.com/formastack/optics", rev = "4f2099d7f506d001dafac4f19b07c25862a8614d", version = "=0.0.142" }
-optics-gfx = { git = "https://github.com/formastack/optics", rev = "4f2099d7f506d001dafac4f19b07c25862a8614d", version = "=0.0.142" }
-optics-gfx-sys = { git = "https://github.com/formastack/optics", rev = "4f2099d7f506d001dafac4f19b07c25862a8614d", version = "=0.0.142", default-features = false }
+optics-build = { git = "https://github.com/formastack/optics", rev = "e54b6cdd6109df9f6e8c737e78c2bdd4557855b0", version = "=0.0.143" }
+optics-gfx = { git = "https://github.com/formastack/optics", rev = "e54b6cdd6109df9f6e8c737e78c2bdd4557855b0", version = "=0.0.143" }
+optics-gfx-sys = { git = "https://github.com/formastack/optics", rev = "e54b6cdd6109df9f6e8c737e78c2bdd4557855b0", version = "=0.0.143", default-features = false }
 
 portico-build = { path = "portico-build", version = "0.0.6" }
 portico-render-sys = { path = "portico-render-sys", version = "0.0.6" }
