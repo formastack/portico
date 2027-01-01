@@ -93,7 +93,7 @@ git worktree add -b local ../portico-local main
 cd ../portico-local
 cd crates
 mkdir -p .cargo
-cp ../.cargo/graphics-local.toml .cargo/config.toml
+cp ../.cargo/local.toml.example .cargo/config.toml
 cargo tree -p portico-app --prefix none | grep '^optics-'
 ```
 

@@ -1,5 +1,14 @@
 # Local Development
 
+## Isolate the graphics workspace
+
+Keep the primary checkout on the pinned SDK. In the linked Portico worktree,
+copy [the shared template](../../../.cargo/local.toml.example) to
+`crates/.cargo/config.toml` only if absent. Adjust paths in that ignored
+copy. Run Cargo from `crates/` so it loads the override. From the repository
+root, review `git diff --cached -- Cargo.lock crates/Cargo.lock` and keep
+path-based changes to the graphics lockfile out of release commits.
+
 ## 1. One Build Tree, One Source of Truth
 
 Start with [setup](setup.md#configure). For native services alone, use

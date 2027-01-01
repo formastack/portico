@@ -40,3 +40,8 @@ subprojects/*
 
 # Linked worktree overrides
 /crates/.cargo/config.toml
+
+# Worktree-specific Cargo overrides
+/.cargo/local.toml
+/.cargo/graphics-local.toml
+/.cargo/config.toml

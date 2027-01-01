@@ -126,7 +126,7 @@ For installed packages, add both pkg-config directories to
 `PKG_CONFIG_PATH`. Cargo fetches the pinned Optics crates by default.
 Cargo reads patches from the application workspace or its configuration,
 so a patch in a Portico dependency checkout does not affect `hello/`.
-For local co-development, copy the [patch table](../../.cargo/graphics-local.toml)
+For local co-development, copy the [patch table](../../.cargo/local.toml.example)
 to `hello/.cargo/config.toml` and adjust its paths for the application.
 Use one source identity for any direct Optics dependencies as well.
 To disable Meson auto-build for both
