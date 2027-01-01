@@ -152,7 +152,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "portico-android"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "cc",
  "portico-audio",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "portico-audio"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "portico-audio-sys",
  "portico-build",
@@ -171,14 +171,14 @@ dependencies = [
 
 [[package]]
 name = "portico-audio-sys"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "portico-build",
 ]
 
 [[package]]
 name = "portico-build"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "bindgen",
  "pkg-config",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "portico-gamepad"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "portico-build",
  "portico-gamepad-sys",
@@ -194,22 +194,22 @@ dependencies = [
 
 [[package]]
 name = "portico-gamepad-sys"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "portico-build",
 ]
 
 [[package]]
 name = "portico-input"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "portico-platform"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "portico-window"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "portico-build",
  "portico-window-sys",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "portico-window-sys"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "portico-build",
 ]

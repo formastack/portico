@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.0.6] - 2027-01-01
+
 - Win32 now honors the client-decoration request. Applications that
   already request it should draw their own window controls. Native frames
   remain the default.

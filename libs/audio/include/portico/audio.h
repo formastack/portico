@@ -23,7 +23,7 @@ extern "C" {
 
 #define PORTICO_AUDIO_VERSION_MAJOR 0
 #define PORTICO_AUDIO_VERSION_MINOR 0
-#define PORTICO_AUDIO_VERSION_PATCH 5
+#define PORTICO_AUDIO_VERSION_PATCH 6
 #define PORTICO_AUDIO_VERSION_NUMBER                                                               \
     (((uint32_t)PORTICO_AUDIO_VERSION_MAJOR << 16) |                                               \
      ((uint32_t)PORTICO_AUDIO_VERSION_MINOR << 8) | (uint32_t)PORTICO_AUDIO_VERSION_PATCH)
