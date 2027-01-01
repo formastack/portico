@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.0.7] - 2027-01-01
+
 - Graphics builds use [Optics 0.0.143](https://github.com/formastack/optics/releases/tag/v0.0.143)
   for Direct3D 12 storage kernels and optional WARP fallback. Rebuild the
   native libraries and Rust bindings together. Standalone platform services

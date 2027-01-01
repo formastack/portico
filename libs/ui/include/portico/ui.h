@@ -47,7 +47,7 @@ extern "C" {
 
 #define PORTICO_UI_VERSION_MAJOR 0
 #define PORTICO_UI_VERSION_MINOR 0
-#define PORTICO_UI_VERSION_PATCH 6
+#define PORTICO_UI_VERSION_PATCH 7
 
 /* Expand macro arguments before stringification. */
 #define PORTICO_UI_STRINGIFY_(x) #x
