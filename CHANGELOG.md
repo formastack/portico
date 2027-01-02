@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.0.10] - 2027-01-02
+
+- Graphics builds use [Optics 0.0.145](https://github.com/formastack/optics/releases/tag/v0.0.145),
+  adding safe Rust Vulkan bindless compute, storage buffers, `HOST_CACHED`
+  synchronous DMA readback, and `RGBA32_SFLOAT` uploads. Rebuild native
+  libraries and Rust bindings together.
+- Request optional `OPTICS_GFX_DEVICE_FEATURE_DMABUF` on Linux in `render`
+  device creation so downstream applications can perform DMA-BUF zero-copy
+  interop when supported by the Vulkan driver.
+- Expose `PrepareHost<'a>` and `AppBuilder::on_prepare` in `portico-app` so
+  applications can execute host/GPU compute work on Portico's shared Optics
+  device immediately before each UI build.
+
+Physical display timing, audio and controller hardware, Android devices
+and macOS Metal 4 were not verified for this release.
+
 ## [0.0.9] - 2027-01-02
 
 - Graphics builds use [Optics 0.0.144](https://github.com/formastack/optics/releases/tag/v0.0.144)
