@@ -481,6 +481,73 @@ static void test_slider_never_hijacks_ancestor_scroll(void) {
     portico_ui_release(ui);
 }
 
+static void test_slider_custom_paint_and_knob_size(void) {
+    portico_ui *ui = nullptr;
+    OT_EXPECT(portico_ui_create(&(portico_ui_desc){}, &ui) == OPTICS_GFX_OK);
+
+    float value = 0.0f;
+    const portico_ui_slider_opts opts = {
+        .box = {.id = "fader", .width = 120.0f, .height = 24.0f},
+        .label = "Gain",
+        .value = &value,
+        .min = 0.0f,
+        .max = 1.0f,
+        .knob_size = 20.0f,
+        .custom_paint = true,
+    };
+
+    /* Warm-up frame: zero draw commands emitted, semantics intact. */
+    portico_ui_begin(ui, &IN0);
+    portico_ui_response r0 = portico_ui_slider(ui, &opts);
+    portico_ui_test_end(ui);
+    const portico_ui_node *n = portico_ui_find(ui, r0.id);
+    OT_REQUIRE(n != nullptr);
+    OT_EXPECT(n->cmd_count == 0);
+    portico_ui_semantics sem = {};
+    OT_EXPECT(portico_ui_node_semantics(n, &sem) && sem.role == PORTICO_UI_ROLE_SLIDER);
+
+    /* Hover eases hover_t even under custom_paint. */
+    portico_ui_input hover = IN0;
+    hover.cursor = (optics_gfx_point){60.0f, 12.0f};
+    portico_ui_begin(ui, &hover);
+    portico_ui_response rh = portico_ui_slider(ui, &opts);
+    portico_ui_test_end(ui);
+    OT_EXPECT(rh.hovered && rh.hover_t > 0.0f);
+
+    /* Drag math honours knob_size = 20 (knob_r = 10, travel = 120 - 20 = 100):
+     * x = 10 + 0.25 * 100 = 35 -> value = 0.25. */
+    portico_ui_input drag = IN0;
+    drag.cursor = (optics_gfx_point){35.0f, 12.0f};
+    drag.mouse_pressed[PORTICO_UI_MOUSE_LEFT] = true;
+    drag.mouse_down[PORTICO_UI_MOUSE_LEFT] = true;
+    portico_ui_begin(ui, &drag);
+    portico_ui_response rd = portico_ui_slider(ui, &opts);
+    portico_ui_test_end(ui);
+    OT_EXPECT(rd.changed && rd.focused);
+    OT_EXPECT_NEAR(value, 0.25f, 0.001f);
+    OT_EXPECT(portico_ui_focused_role(ui) == PORTICO_UI_ROLE_SLIDER);
+    n = portico_ui_find(ui, rd.id);
+    OT_REQUIRE(n != nullptr);
+    OT_EXPECT(n->cmd_count == 0);
+
+    /* Negative knob_size selects zero inset: travel = 120, x = 30 -> 0.25. */
+    float zero_val = 0.0f;
+    portico_ui_slider_opts zero_opts = opts;
+    zero_opts.box.id = "zero_knob";
+    zero_opts.value = &zero_val;
+    zero_opts.knob_size = -1.0f;
+    portico_ui_begin(ui, &IN0);
+    portico_ui_slider(ui, &zero_opts);
+    portico_ui_test_end(ui);
+    drag.cursor = (optics_gfx_point){30.0f, 12.0f};
+    portico_ui_begin(ui, &drag);
+    portico_ui_slider(ui, &zero_opts);
+    portico_ui_test_end(ui);
+    OT_EXPECT_NEAR(zero_val, 0.25f, 0.001f);
+
+    portico_ui_release(ui);
+}
+
 int main(void) {
     test_slider_drag();
     test_slider_disabled();
@@ -490,5 +557,6 @@ int main(void) {
     test_slider_flush_alignment_and_hit_mapping();
     test_slider_drag_without_prev_rect_preserves_value();
     test_slider_never_hijacks_ancestor_scroll();
+    test_slider_custom_paint_and_knob_size();
     return OT_REPORT();
 }

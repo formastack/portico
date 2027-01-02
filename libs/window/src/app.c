@@ -23,7 +23,7 @@
 #error "Select exactly one window backend or the headless shell"
 #endif
 
-#if !defined(PORTICO_WINDOW_BACKEND_WIN32)
+#if !defined(PORTICO_WINDOW_BACKEND_WIN32) && !defined(PORTICO_WINDOW_BACKEND_WAYLAND)
 PORTICO_WINDOW_API void
 portico_window_set_caption_regions(const portico_window_set_caption_regions_opts *opts) {
     (void)opts;
@@ -95,35 +95,42 @@ PORTICO_WINDOW_API void portico_window_schedule_wake_ms(uint32_t delay_ms) {
 #endif
 }
 
-PORTICO_WINDOW_API void portico_window_record_mark_static(void) {
+PORTICO_WINDOW_API void portico_window_set_frame_policy(portico_window_frame_policy policy) {
+    if (policy > PORTICO_WINDOW_FRAME_STATIC)
+        policy = PORTICO_WINDOW_FRAME_PRESENT;
     if (portico_window_headless__active()) {
-        portico_window_headless__record_mark_static();
+        portico_window_headless__set_frame_policy(policy);
         return;
     }
 #if defined(PORTICO_WINDOW_BACKEND_WAYLAND)
-    portico_window_record_mark_static_wayland();
+    portico_window_set_frame_policy_wayland(policy);
 #elif defined(PORTICO_WINDOW_BACKEND_WIN32)
-    portico_window_record_mark_static_win32();
+    portico_window_set_frame_policy_win32(policy);
 #elif defined(PORTICO_WINDOW_BACKEND_COCOA)
-    portico_window_record_mark_static_cocoa();
+    portico_window_set_frame_policy_cocoa(policy);
 #elif defined(PORTICO_WINDOW_BACKEND_ANDROID)
-    portico_window_record_mark_static_android();
+    portico_window_set_frame_policy_android(policy);
+#else
+    (void)policy;
 #endif
 }
 
-PORTICO_WINDOW_API void portico_window_request_frame_skip_render(void) {
-    if (portico_window_headless__active()) {
-        portico_window_headless__request_frame_skip_render();
-        return;
-    }
+PORTICO_WINDOW_API bool portico_window_get_native_surface(portico_window_surface *out) {
+    if (!out)
+        return false;
+    *out = (portico_window_surface){};
+    if (portico_window_headless__active())
+        return false;
 #if defined(PORTICO_WINDOW_BACKEND_WAYLAND)
-    portico_window_request_frame_skip_render_wayland();
+    return portico_window_get_native_surface_wayland(out);
 #elif defined(PORTICO_WINDOW_BACKEND_WIN32)
-    portico_window_request_frame_skip_render_win32();
+    return portico_window_get_native_surface_win32(out);
 #elif defined(PORTICO_WINDOW_BACKEND_COCOA)
-    portico_window_request_frame_skip_render_cocoa();
+    return portico_window_get_native_surface_cocoa(out);
 #elif defined(PORTICO_WINDOW_BACKEND_ANDROID)
-    portico_window_request_frame_skip_render_android();
+    return portico_window_get_native_surface_android(out);
+#else
+    return false;
 #endif
 }
 

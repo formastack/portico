@@ -15,16 +15,27 @@ void portico_window_schedule_wake_ms_wayland(uint32_t delay_ms) {
         portico_window_wake_merge(pl->wake_deadline_ns, portico_window_now_ns(), delay_ms);
 }
 
-void portico_window_record_mark_static_wayland(void) {
+void portico_window_set_frame_policy_wayland(portico_window_frame_policy policy) {
     wp_platform *pl = g_active_pl;
     if (pl)
-        pl->record_static = true;
+        pl->frame_policy = policy;
 }
 
-void portico_window_request_frame_skip_render_wayland(void) {
+bool portico_window_get_native_surface_wayland(portico_window_surface *out) {
     wp_platform *pl = g_active_pl;
-    if (pl)
-        pl->frame_skip_render = true;
+    if (!pl || !pl->display || !pl->surface)
+        return false;
+    const portico_window_surface_geometry geom = portico_window_surface_geometry_for(
+        pl->width, pl->height, pl->scale, pl->viewport && pl->has_fractional_scale);
+    *out = (portico_window_surface){
+        .kind = PORTICO_WINDOW_SURFACE_WAYLAND,
+        .display = pl->display,
+        .window = pl->surface,
+        .width = geom.buffer_w,
+        .height = geom.buffer_h,
+        .scale = pl->scale,
+    };
+    return true;
 }
 
 /* ------------------------------------------------------------------ */

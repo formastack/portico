@@ -32,6 +32,7 @@ impl ImageFit {
 pub struct ImageBuilder<'a, 'frame> {
     frame: &'a mut Frame<'frame>,
     image: &'a optics_gfx::Image,
+    revision: u64,
     id: Option<&'a str>,
     tooltip: Option<&'a str>,
     style: Option<Style>,
@@ -47,6 +48,7 @@ impl<'a, 'frame> ImageBuilder<'a, 'frame> {
         Self {
             frame,
             image,
+            revision: 0,
             id: None,
             tooltip: None,
             style: None,
@@ -56,6 +58,16 @@ impl<'a, 'frame> ImageBuilder<'a, 'frame> {
             tint: Color::TRANSPARENT,
             fit: ImageFit::Fill,
         }
+    }
+
+    /// Monotonic content revision for damage/cache hashing (`0` = 64-bit
+    /// image pointer identity, ADR-0008). Equal non-zero revisions promise
+    /// identical pixels; bumping the revision invalidates caches even when
+    /// allocator address reuse yields the same image pointer.
+    #[inline]
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
     }
 
     #[inline]
@@ -154,6 +166,7 @@ impl<'a, 'frame> ImageBuilder<'a, 'frame> {
         let opts = sys::portico_ui_image_opts {
             box_: self.box_,
             image: self.image.as_raw(),
+            revision: self.revision,
             width: self.width,
             height: self.height,
             tint: self.tint.raw(),

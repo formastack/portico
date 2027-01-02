@@ -159,6 +159,14 @@ static void log_raw(const portico_window_input *in) {
                 in->keys[k].pressed ? "down" : "up  ", in->keys[k].repeat ? " (repeat)" : "");
 }
 
+static void cocoa_drain_input(PorticoWindowPlatform *pl, portico_window_input *in, float dt,
+                              bool log) {
+    const portico_window_point size = {(float)pl->width, (float)pl->height};
+    portico_window_input_drain(&pl->acc, in, size, dt);
+    if (log)
+        log_raw(in);
+}
+
 /* Query display refresh rate via Cocoa / CoreGraphics / ProMotion (ADR-0122). */
 int64_t cocoa_query_refresh_ns(NSWindow *window) {
     NSScreen *screen = window ? [window screen] : [NSScreen mainScreen];
@@ -391,6 +399,7 @@ int portico_window_run_cocoa(const portico_window_opts *cfg) {
         long long last_sim_ns = 0;
         double prev_cx = pl->acc.cx, prev_cy = pl->acc.cy;
         const bool has_host_content = output_content(cfg);
+        const bool frame_only = output_frame_only(cfg);
 
         /* Live colour-scheme watching: only when not forcing dark. The KVO
          * callback fires on this thread and updates the ui theme in place
@@ -477,12 +486,14 @@ int portico_window_run_cocoa(const portico_window_opts *cfg) {
 
                 long long now = portico_window_now_ns();
                 const bool host_wake_due = portico_window_wake_take_due(&pl->wake_deadline_ns, now);
-                bool input_active = portico_window_input_active(&pl->acc, &prev_cx, &prev_cy);
+                const bool input_changed =
+                    portico_window_input_changed(&pl->acc, &prev_cx, &prev_cy);
+                const bool input_held = portico_window_input_held(&pl->acc);
 
                 /* Quiescent fast-path: when completely idle with no pending events or
                  * input, evaluate idle pacer tick and sleep until external event. */
-                if (quiesced && !surface_needs_paint && !input_active && !woke_on_event &&
-                    !host_wake_due && !pl->animation_frame_requested) {
+                if (quiesced && !surface_needs_paint && !input_held && !input_changed &&
+                    !woke_on_event && !host_wake_due && !pl->animation_frame_requested) {
                     portico_window_pace_inputs idle_in = {
                         .now_ns = now,
                         .refresh_ns = pl->refresh_ns,
@@ -526,15 +537,12 @@ int portico_window_run_cocoa(const portico_window_opts *cfg) {
                     if (dt > 0.25f)
                         dt = 0.25f;
                 }
-                last_sim_ns = sim_ns;
-
                 portico_window_input in;
-                portico_window_input_drain(
-                    &pl->acc, &in, (portico_window_point){(float)pl->width, (float)pl->height}, dt);
-                if (cfg->log_raw)
-                    log_raw(&in);
-
-                portico_window__ui_frame(ui, &in, &pl->ui_frame);
+                if (!frame_only) {
+                    last_sim_ns = sim_ns;
+                    cocoa_drain_input(pl, &in, dt, cfg->log_raw);
+                }
+                portico_window__ui_frame(ui, frame_only ? nullptr : &in, &pl->ui_frame);
 
                 /* Push the live semantic tree to the NSAccessibility bridge only
                  * when the UI tree actually changed (ADR-0103). */
@@ -559,18 +567,16 @@ int portico_window_run_cocoa(const portico_window_opts *cfg) {
                     .refresh_ns = pl->refresh_ns,
                     .have_pulse_source = false,
                     .time_source = PORTICO_WINDOW_TIME_WALL,
-                    .input_active = input_active,
+                    .input_held = input_held,
+                    .input_changed = input_changed,
                     .host_animating = host_animating,
-                    .host_skip_render = pl->frame_skip_render,
-                    .host_static = pl->record_static,
+                    .frame_policy = portico_window_take_frame_policy(&pl->frame_policy),
                     .has_host_content = has_host_content,
                     .chrome_damaged = chrome_damaged,
                     .caret_ticking = pl->ui_frame.caret_ticking,
                     .surface_needs_paint = surface_forced,
                     .ui_animating = pl->ui_frame.animating,
                 };
-                pl->frame_skip_render = false;
-                pl->record_static = false;
 
                 portico_window_pace_decision d = portico_window_pacer_tick(&pacer, &pace_in);
                 quiesced = (d.action == PORTICO_WINDOW_PACE_QUIESCE);
@@ -579,6 +585,10 @@ int portico_window_run_cocoa(const portico_window_opts *cfg) {
                 if (d.action == PORTICO_WINDOW_PACE_PAINT) {
                     surface_needs_paint = true;
 
+                    if (frame_only) {
+                        last_sim_ns = sim_ns;
+                        cocoa_drain_input(pl, &in, dt, cfg->log_raw);
+                    }
                     const portico_window_ticket ticket = {
                         .surface = surface,
                         .width = pl->width,
@@ -599,6 +609,10 @@ int portico_window_run_cocoa(const portico_window_opts *cfg) {
                             goto fail;
                     }
                     surface_needs_paint = false;
+                } else if (d.paint_deferred) {
+                    /* Keep one-frame input, resize and damage invalidations
+                     * pending until the timer permits a real paint. */
+                    surface_needs_paint = true;
                 }
 
                 if (quiesced) {

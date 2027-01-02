@@ -20,6 +20,9 @@ typedef struct cursor_backend {
 void portico_window_cursor_begin(cursor_backend backend);
 void portico_window_cursor_end(void);
 void portico_window_cursor_follow(portico_window_cursor hint);
+/* Highest-precedence cursor layer for framework-managed client window frames
+ * (e.g. Wayland CSD resize edges). Passing DEFAULT releases the override. */
+void portico_window_cursor_frame(portico_window_cursor shape);
 cursor_selection portico_window_cursor_current(void);
 
 #endif

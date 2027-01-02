@@ -63,6 +63,7 @@
 #ifndef PORTICO_WINDOW_DISPLAY_PACER_H
 #define PORTICO_WINDOW_DISPLAY_PACER_H
 
+#include <portico/window/loop.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -87,6 +88,22 @@ typedef enum portico_window_time_source : uint32_t {
     PORTICO_WINDOW_TIME_COMPOSITOR = 1,
     PORTICO_WINDOW_TIME_PRESENT = 2,
 } portico_window_time_source;
+
+/* Consume a declaration even if a platform subsequently discards the build. */
+[[nodiscard]] static inline portico_window_frame_policy
+portico_window_take_frame_policy(portico_window_frame_policy *slot) {
+    const portico_window_frame_policy policy = *slot;
+    *slot = PORTICO_WINDOW_FRAME_PRESENT;
+    return policy;
+}
+
+/* Both live and headless hosts use the same precedence. A fresh animation
+ * overrides STATIC but can accompany SKIP to maintain active cadence. */
+static inline bool portico_window_frame_can_skip(portico_window_frame_policy policy, bool animating,
+                                                 bool invalidated) {
+    return !invalidated && (policy == PORTICO_WINDOW_FRAME_SKIP ||
+                            (policy == PORTICO_WINDOW_FRAME_STATIC && !animating));
+}
 
 /* One iteration's worth of platform/application observations. */
 typedef struct portico_window_pace_inputs {
@@ -121,9 +138,10 @@ typedef struct portico_window_pace_inputs {
      * display-aligned timer, which preserves the no-spin invariant. */
     bool have_pulse_source;
 
-    /* Genuine user input (pointer/keyboard/scroll/IME) since the last tick.
-     * Frame-callback and buffer-release traffic must NOT set this. */
-    bool input_active;
+    /* Input activity includes held buttons. Only new input invalidates
+     * custom content. Compositor traffic is neither. */
+    bool input_held;
+    bool input_changed;
 
     /* The host asked for another frame (portico_window_request_animation_frame). */
     bool host_animating;
@@ -133,12 +151,8 @@ typedef struct portico_window_pace_inputs {
      * force a paint — the chrome damage the build reports does. */
     bool ui_animating;
 
-    /* The host declared this frame a zero-render skip
-     * (portico_window_request_frame_skip_render): canvas unchanged, cadence continues. */
-    bool host_skip_render;
-
-    /* The host declared this frame's canvas static (portico_window_record_mark_static). */
-    bool host_static;
+    /* A single declaration per frame, consumed by the pacer. */
+    portico_window_frame_policy frame_policy;
 
     /* The host supplies canvas or frame content via cfg->record / cfg->prepare.
      * Hosts without one only ever paint on ui chrome damage. */
@@ -155,7 +169,7 @@ typedef struct portico_window_pace_inputs {
      *
      * This is a *level*, and it deliberately does not force a paint. Its only
      * job is to keep the low idle tick alive, because ui advances the blink
-     * clock by `dt_seconds` — a contexthat stopped receiving frames could
+     * clock by `dt_seconds` — a context that stopped receiving frames could
      * never reach its next phase, and the caret would freeze mid-blink. The
      * paint itself is owed by `chrome_damaged` on the frame a flip lands.
      *
@@ -225,7 +239,7 @@ void portico_window_pacer_set_refresh(portico_window_pacer *p, int64_t refresh_n
 int64_t portico_window_pacer_refresh_ns(const portico_window_pacer *p);
 
 /* Advance one iteration. Called by the backend after it has drained platform
- * events (so `pulse_fired` / `input_active` reflect this iteration) and before
+ * events (so `pulse_fired` / `input_changed` reflect this iteration) and before
  * it decides whether to render. */
 [[nodiscard]] portico_window_pace_decision
 portico_window_pacer_tick(portico_window_pacer *p, const portico_window_pace_inputs *in);

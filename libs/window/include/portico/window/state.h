@@ -81,20 +81,25 @@ typedef struct portico_window_frame_hints {
 /* Return the active window's applied edge, suspension and control hints. */
 PORTICO_WINDOW_API portico_window_frame_hints portico_window_get_frame_hints(void);
 
-/* Client-owned caption in surface-local logical pixels. Each drag rectangle
- * must exclude interactive content. A zero-size maximize rectangle disables
- * the native snap target. The platform copies the data before returning. */
+/* Client-owned caption in surface-local logical pixels (ADR-0007). Each drag
+ * rectangle must exclude interactive content. A zero-size maximize rectangle
+ * disables the Win32 Snap Layouts target (ignored on other platforms where the
+ * client button handles clicks directly). resize_border <= 0 selects the
+ * platform default (system frame metrics on Win32, 6.0 logical px on Wayland).
+ * The platform copies the data before returning. */
 typedef struct portico_window_set_caption_regions_opts {
     const portico_window_rect *drag;
     size_t drag_count;
     portico_window_rect maximize;
+    float resize_border;
 } portico_window_set_caption_regions_opts;
 
 /* Publish the painted caption geometry on each build, or pass nullptr to
- * clear it. Win32 handles native drag, double-click, menu and snap hit
- * tests. A non-client pointer click in the maximize region triggers a
- * system command and is consumed. Keep keyboard activation in the client.
- * Other platforms keep delivering the ordinary client gestures. */
+ * clear it and opt out of framework-managed caption gestures. Both Win32 and
+ * Wayland handle resize borders, drag-to-move, double-click maximize, and
+ * secondary-click window menu natively when regions are published. On Win32,
+ * a non-client click in the maximize region triggers a system command and is
+ * consumed; keep keyboard activation in the client. */
 PORTICO_WINDOW_API void
 portico_window_set_caption_regions(const portico_window_set_caption_regions_opts *opts);
 
@@ -175,6 +180,13 @@ PORTICO_WINDOW_API void portico_window_set_max_size(const portico_window_set_max
 /* Snapshot of the active window's logical geometry. Out params are
  * optional (pass nullptr to skip). Returns false when no app is active. */
 PORTICO_WINDOW_API bool portico_window_get_geometry(int32_t *out_width, int32_t *out_height);
+
+/* Query the active window's borrowed native surface handles on the window
+ * event thread (ADR-0008). Handles remain valid only while the current native
+ * portico_window_run session is live and attached. Returns false outside an
+ * active native run, in headless sessions, or when out is nullptr. */
+[[nodiscard]] PORTICO_WINDOW_API bool
+portico_window_get_native_surface(portico_window_surface *out);
 
 /* Query the user's preferred system locale as a NUL-terminated BCP-47 tag
  * (e.g. "zh-CN", "en-US").

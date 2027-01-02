@@ -29,7 +29,6 @@ __pycache__/
 *.pyc
 
 # Local agents cache
-.muta/
 .nuo/
 
 # Meson subprojects: only the .wrap recipes are tracked; downloaded

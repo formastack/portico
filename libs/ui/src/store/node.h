@@ -54,6 +54,7 @@ struct portico_ui_node {
     /* layout inputs (per frame) */
     bool is_container;
     bool is_scroll;
+    portico_ui_scrollbar_policy scroll_bar_policy;
     bool scroll_anchor_end; /* PORTICO_UI_SCROLL_ANCHOR_END (scroll.c) */
     bool is_grid;
     bool is_stack;
@@ -133,6 +134,8 @@ struct portico_ui_node {
 
     /* accessibility semantics (per frame; ADR-0035) */
     portico_ui_semantics semantics;
+    /* Persistent role across frame resets for portico_ui_focused_role (ADR-0008). */
+    portico_ui_role last_role;
 
     /* animation (persistent) */
     float hover_t;

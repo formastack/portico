@@ -308,6 +308,16 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
      * the app simply stays system-DPI-scaled by DWM. */
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+    /* Bind process identity (taskbar grouping, jump lists, SMTC / toast
+     * attribution) before creating the first top-level window (ADR-0008). */
+    if (cfg->app_id && cfg->app_id[0]) {
+        WCHAR *app_id_w = w32_wide_from_utf8(cfg->app_id);
+        if (app_id_w) {
+            (void)SetCurrentProcessExplicitAppUserModelID(app_id_w);
+            free(app_id_w);
+        }
+    }
+
     pl.hinstance = GetModuleHandleW(nullptr);
     pl.wake_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!pl.wake_event)
@@ -486,12 +496,13 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
 
         long long now = portico_window_now_ns();
         const bool host_wake_due = portico_window_wake_take_due(&pl.wake_deadline_ns, now);
-        bool input_active = portico_window_input_active(&pl.acc, &prev_cx, &prev_cy);
+        const bool input_changed = portico_window_input_changed(&pl.acc, &prev_cx, &prev_cy);
+        const bool input_held = portico_window_input_held(&pl.acc);
 
         /* Quiescent fast-path: when completely idle with no pending events or
          * input, evaluate idle pacer tick and sleep until external message. */
-        if (quiesced && !pl.resized && !pl.force_paint && !surface_needs_paint && !input_active &&
-            !woke_on_event && !host_wake_due && !pl.animation_frame_requested) {
+        if (quiesced && !pl.resized && !pl.force_paint && !surface_needs_paint && !input_held &&
+            !input_changed && !woke_on_event && !host_wake_due && !pl.animation_frame_requested) {
             portico_window_pace_inputs idle_in = {
                 .now_ns = now,
                 .refresh_ns = pl.refresh_ns,
@@ -554,6 +565,9 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
             surface_needs_paint = true;
         }
 
+        const portico_window_frame_policy policy =
+            portico_window_take_frame_policy(&pl.frame_policy);
+
         /* Host callbacks can synchronously change the client rectangle.
          * Never publish the previous layout with the new surface extent. */
         if (!pl.running || pl.minimized || pl.resized)
@@ -575,18 +589,16 @@ int portico_window_run_win32(const portico_window_opts *cfg) {
             .refresh_ns = pl.refresh_ns,
             .have_pulse_source = false,
             .time_source = PORTICO_WINDOW_TIME_WALL,
-            .input_active = input_active,
+            .input_held = input_held,
             .host_animating = host_animating,
-            .host_skip_render = pl.frame_skip_render && !(frame_only && input_active),
-            .host_static = pl.record_static && !(frame_only && input_active),
+            .input_changed = input_changed,
+            .frame_policy = policy,
             .has_host_content = has_host_content,
             .chrome_damaged = chrome_damaged,
             .caret_ticking = pl.ui_frame.caret_ticking,
             .surface_needs_paint = surface_forced,
             .ui_animating = pl.ui_frame.animating,
         };
-        pl.frame_skip_render = false;
-        pl.record_static = false;
 
         portico_window_pace_decision d = portico_window_pacer_tick(&pacer, &pace_in);
         quiesced = (d.action == PORTICO_WINDOW_PACE_QUIESCE);

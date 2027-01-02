@@ -338,6 +338,19 @@ impl<'frame> Frame<'frame> {
         max: f32,
         opts: &SliderOpts,
     ) -> bool {
+        self.slider_response(label, value, min, max, opts).changed
+    }
+
+    /// Build a slider and return its full [`Response`] (including `hovered`,
+    /// `pressed`, `focused`, `changed`, `hover_t`, `active_t`, and `rect`).
+    pub fn slider_response(
+        &mut self,
+        label: &str,
+        value: &mut f32,
+        min: f32,
+        max: f32,
+        opts: &SliderOpts,
+    ) -> Response {
         let c = cstr(label);
         let raw = sys::portico_ui_slider_opts {
             label: c.as_ptr(),
@@ -354,9 +367,15 @@ impl<'frame> Frame<'frame> {
             } else {
                 sys::portico_ui_axis::PORTICO_UI_ROW
             },
+            knob_size: if opts.knob_size.is_finite() {
+                opts.knob_size
+            } else {
+                0.0
+            },
+            custom_paint: opts.custom_paint,
             ..Default::default()
         };
-        unsafe { sys::portico_ui_slider(self.ui, &raw).changed }
+        Response::from_raw(unsafe { sys::portico_ui_slider(self.ui, &raw) })
     }
 
     pub fn dropdown(&mut self, label: &str, selected: &mut i32, items: &[&str]) -> bool {

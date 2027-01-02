@@ -1,5 +1,39 @@
-use crate::sys;
+use crate::{Handles, Surface, sys};
 use std::ffi::CString;
+
+/// Snapshot of the active window's borrowed native surface handles and physical
+/// pixel geometry, returned by [`native_surface`] (ADR-0008).
+///
+/// The raw handles inside [`Self::handles`] remain valid only while the current
+/// native window loop is live and attached; never destroy them or retain them
+/// past shutdown / detach.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NativeSurface {
+    pub handles: Handles,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+}
+
+/// Query the active window's borrowed native surface handles on the window
+/// event thread (ADR-0008). Returns `None` outside an active native run or in
+/// headless sessions.
+#[must_use]
+pub fn native_surface() -> Option<NativeSurface> {
+    let mut raw = sys::portico_window_surface::default();
+    // SAFETY: `raw` is a writable output struct; C writes borrowed handles only
+    // when returning true on the active window thread.
+    if !unsafe { sys::portico_window_get_native_surface(&mut raw) } {
+        return None;
+    }
+    let view = Surface::from_raw(&raw);
+    Some(NativeSurface {
+        handles: view.handles(),
+        width: raw.width,
+        height: raw.height,
+        scale: raw.scale,
+    })
+}
 
 /// Owner of the configured frame. Native includes compositor decorations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -102,12 +136,26 @@ pub enum ResizeEdge {
 /// A client-owned caption rectangle in surface-local logical pixels.
 pub use sys::portico_window_rect as CaptionRect;
 
-/// Publish the current non-interactive drag areas and optional maximize button.
-/// Win32 uses these for native menus, dragging, double-click and Snap Layouts.
-/// It consumes non-client pointer clicks in the maximize region and sends
-/// the system command. Keep keyboard activation in the client.
-/// The rectangles are copied. An empty slice with `None` clears the regions.
+/// Publish the current non-interactive drag areas and optional maximize button
+/// (ADR-0007). Both Win32 and Wayland handle resize borders, drag-to-move,
+/// double-click maximize, and secondary-click window menu natively once regions
+/// are published. On Win32, a non-client click in the maximize region triggers
+/// Snap Layouts / system maximize and is consumed; keep keyboard activation in
+/// the client. Uses the platform default resize border width (`resize_border = 0`).
+/// An empty slice with `None` clears drag/maximize targets while keeping resize
+/// borders active; call [`window_clear_caption_regions`] to opt out completely.
 pub fn window_set_caption_regions(drag: &[CaptionRect], maximize: Option<CaptionRect>) {
+    window_set_caption_regions_with_border(drag, maximize, 0.0);
+}
+
+/// Like [`window_set_caption_regions`] with an explicit logical resize border
+/// width (`<= 0.0` selects the platform default: system frame metrics on Win32,
+/// `6.0` logical px on Wayland).
+pub fn window_set_caption_regions_with_border(
+    drag: &[CaptionRect],
+    maximize: Option<CaptionRect>,
+    resize_border: f32,
+) {
     let opts = sys::portico_window_set_caption_regions_opts {
         drag: drag.as_ptr(),
         drag_count: drag.len(),
@@ -117,9 +165,21 @@ pub fn window_set_caption_regions(drag: &[CaptionRect], maximize: Option<Caption
             w: 0.0,
             h: 0.0,
         }),
+        resize_border: if resize_border.is_finite() && resize_border > 0.0 {
+            resize_border
+        } else {
+            0.0
+        },
     };
     // SAFETY: the borrow covers the call and the backend retains no pointers.
     unsafe { sys::portico_window_set_caption_regions(&opts) };
+}
+
+/// Clear published caption regions and opt out of framework-managed CSD
+/// gestures (ADR-0007).
+pub fn window_clear_caption_regions() {
+    // SAFETY: nullptr is the documented opt-out sentinel.
+    unsafe { sys::portico_window_set_caption_regions(std::ptr::null()) };
 }
 
 /// Send a system menu request during a secondary press in logical coordinates.

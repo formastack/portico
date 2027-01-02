@@ -27,7 +27,7 @@ extern "C" {
 
 #define PORTICO_WINDOW_VERSION_MAJOR 0
 #define PORTICO_WINDOW_VERSION_MINOR 0
-#define PORTICO_WINDOW_VERSION_PATCH 8
+#define PORTICO_WINDOW_VERSION_PATCH 9
 
 /* Version fields occupy bits 16–23, 8–15 and 0–7. */
 #define PORTICO_WINDOW_VERSION_NUMBER                                                              \
@@ -118,49 +118,27 @@ PORTICO_WINDOW_API void portico_window_request_animation_frame(void);
  * spins. Consumed once reached; thread-affine to portico_window_run. */
 PORTICO_WINDOW_API void portico_window_schedule_wake_ms(uint32_t delay_ms);
 
-/* Declare the current frame's recorded host canvas content static.
- *
- * Recorded host content is opaque to ui, so backends normally keep
- * presenting every scheduled frame — including a full clear to the
- * background. When the host knows its scene is pixel-identical to what is
- * already on screen (a paused animation, a settled audio visualizer), this
- * call lets the backend skip the entire record → clear → submit → present
- * cycle for this frame: no swapchain image is committed and the GPU does no
- * host work, which unloads the compositor exactly like a host without a
- * record callback.
- *
- * The declaration covers one frame only. Any user input, a resize or buffer
- * scale change, a following portico_window_request_animation_frame, or UI damage
- * forces the next frame to present again; hosts should keep
- * calling this every frame their scene is still static. Recording content
- * after declaring it static is contradictory — the recording is skipped along
- * with the pass. No-op without an active app or without a record callback. */
-PORTICO_WINDOW_API void portico_window_record_mark_static(void);
-/* Zero-render skip for hosts with a record callback: after a build in which
- * the host knows the canvas content is unchanged *and* it still wants the
- * active-rate cadence to continue, call this instead of (not in addition
- * to) portico_window_record_mark_static. The frame's begin_frame → clear → record →
- * snapshot publication → present sequence is skipped entirely — no swapchain image
- * is acquired and the previous buffer stays on screen — but the *scheduling*
- * branch sees an animation request as usual, so the loop keeps running at
- * the active rate. This is exactly the "present at the media cadence while
- * build continues at display cadence" shape: one render per stage tick,
- * zero-render static in-between frames, no idle-drop to ~4 Hz.
- *
- * Semantics per frame, mutually exclusive:
- *   record           → present this frame (default when neither is called)
- *   mark_static      → skip this frame AND decay toward idle pacing
- *   request+skip     → skip this frame AND keep active pacing
- *
- * Precedence note for the request+skip pattern: a fresh
- * portico_window_request_animation_frame does NOT veto a same-frame skip — the skip
- * wins for rendering, while the request re-arms the active deadline. Any
- * input, resize/scale change, or UI damage forces a real
- * present regardless of both declarations; those events invalidate what is
- * on screen and neither per-frame declaration can have accounted for them.
- * The flag is consumed once and must be re-issued every frame. No-op
- * without an active app or without a record callback. */
-PORTICO_WINDOW_API void portico_window_request_frame_skip_render(void);
+/* Per-frame rendering and pacing policy for hosts with custom frame content
+ * (ADR-0008). Consumed once per frame and reset to PRESENT; re-issue on every
+ * frame that should skip rendering. Any user input, resize or scale change, or
+ * UI damage overrides SKIP and STATIC and forces a real present. */
+typedef enum portico_window_frame_policy : uint32_t {
+    /* Render and present this frame normally (default). */
+    PORTICO_WINDOW_FRAME_PRESENT = 0,
+    /* Skip rendering and presentation for this frame while keeping active-rate
+     * cadence alive (e.g. a host pacing at media cadence without dropping to
+     * idle). A fresh portico_window_request_animation_frame does not veto SKIP. */
+    PORTICO_WINDOW_FRAME_SKIP = 1,
+    /* Skip rendering and presentation for this frame and allow the pacer to
+     * decay toward idle / quiescent cadence. A fresh
+     * portico_window_request_animation_frame overrides STATIC. */
+    PORTICO_WINDOW_FRAME_STATIC = 2,
+} portico_window_frame_policy;
+
+/* Declare the rendering and pacing policy for the current frame (ADR-0008).
+ * Thread-affine to portico_window_run; no-op outside an active app or for
+ * hosts without custom frame content. */
+PORTICO_WINDOW_API void portico_window_set_frame_policy(portico_window_frame_policy policy);
 
 /* ================================================================== */
 /*  Cross-thread delivery                                             */

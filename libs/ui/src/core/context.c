@@ -225,6 +225,14 @@ portico_ui_id portico_ui_active(const portico_ui *ui) {
 bool portico_ui_focused(const portico_ui *ui, portico_ui_id id) {
     return ui && ui->focused_id == id;
 }
+portico_ui_role portico_ui_focused_role(const portico_ui *ui) {
+    if (!ui || ui->focused_id == 0)
+        return PORTICO_UI_ROLE_NONE;
+    const portico_ui_node *n = portico_ui__store_find(ui, ui->focused_id);
+    if (!n || n->phase == PORTICO_UI_NODE_LEAVING)
+        return PORTICO_UI_ROLE_NONE;
+    return n->semantics.role != PORTICO_UI_ROLE_NONE ? n->semantics.role : n->last_role;
+}
 portico_ui_response portico_ui_get_response(const portico_ui *ui) {
     return ui ? ui->last_response : (portico_ui_response){};
 }

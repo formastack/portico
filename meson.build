@@ -1,5 +1,5 @@
 project('portico', 'c',
-  version : '0.0.8',
+  version : '0.0.9',
   license : 'MIT',
   meson_version : '>=1.8.0',
   default_options : ['c_std=c23', 'warning_level=3', 'default_library=both', 'b_ndebug=if-release'],
@@ -11,7 +11,7 @@ pkg = import('pkgconfig')
 m_dep = cc.find_library('m', required : false)
 portico_version_parts = meson.project_version().split('.')
 # Graphics packages pin the Optics ABI independently of the Portico version.
-optics_pkg_version = '=0.0.143'
+optics_pkg_version = '=0.0.144'
 portico_pkg_version = '=' + meson.project_version()
 threads_dep = dependency('threads')
 fs = import('fs')

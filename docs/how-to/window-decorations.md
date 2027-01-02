@@ -41,23 +41,39 @@ styling or client-side titlebar controls), the acknowledgement travels
 with the new buffer. Hosts never need to acknowledge configure events
 themselves.
 
-## Publish a Win32 caption
+## Publish client caption regions (Win32 and Wayland)
 
-On each build, call `window_set_caption_regions(&drag, maximize)` in Rust
-or `portico_window_set_caption_regions` in C. Supply the logical,
-surface-local rectangles of the unoccupied header and the optional
-maximize or restore button. Exclude tabs, menus and text fields. Clear the
-regions with `window_set_caption_regions(&[], None)` when an overlay
-takes over. Win32 copies the geometry before returning.
+On each build, call `window_set_caption_regions(&drag, maximize)` (or
+`window_set_caption_regions_with_border(&drag, maximize, resize_border)`) in
+Rust, or `portico_window_set_caption_regions` in C
+([ADR-0007](../adr/0007-client-caption-regions.md)). Supply the logical,
+surface-local rectangles of the unoccupied header and the optional maximize or
+restore button. Exclude tabs, menus and text fields. Clear drag and maximize
+targets with `window_set_caption_regions(&[], None)` when an overlay takes over
+(keeping resize borders active), or call `window_clear_caption_regions()` /
+pass `nullptr` to opt out of framework-managed caption gestures completely.
+Portico copies the geometry before returning.
 
-The shell handles dragging, double-click, the system menu and resize
-edges directly. The maximize region returns `HTMAXBUTTON` for Windows 11
-[Snap Layouts](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu).
-The client still paints the button, receives hover and handles keyboard
-activation. Win32 consumes the non-client pointer press and sends one
-maximize or restore command if released over the same target. Dragging
-outside, losing capture or removing the region cancels the click. Other
-backends ignore this geometry, so keep the gesture handler below.
+Both Win32 and Wayland handle resize edges, drag-to-move, double-click
+maximize/restore, and secondary-click window menu natively once regions are
+published:
+
+- **Win32**: `WM_NCHITTEST` resolves resize borders (`resize_border > 0`
+  overrides the system frame metrics), drag strips, and the `maximize` region
+  (`HTMAXBUTTON` for Windows 11
+  [Snap Layouts](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)).
+  The client still paints the maximize button, receives hover and handles
+  keyboard activation. Win32 consumes the non-client pointer press and sends one
+  maximize or restore command if released over the same target. Dragging
+  outside, losing capture or removing the region cancels the click.
+- **Wayland**: Portico hit-tests the published regions in logical coordinates
+  (defaulting to a `6.0` px resize border when `resize_border <= 0` and masking
+  compositor `constrained` edges), updates the frame resize cursor without
+  clobbering UI or app cursor pins, and invokes `xdg_toplevel.resize`,
+  `xdg_toplevel.move`, double-click maximize/restore, and
+  `xdg_toplevel.show_window_menu` while consuming those presses before `on_event`
+  and UI folding. On Wayland, `maximize` passes clicks through to the client
+  button.
 
 Win32 fits the initial window to the destination monitor before showing it.
 Each axis keeps the requested logical length when it fits. Oversized axes
@@ -70,7 +86,7 @@ to maximize and restore, and right-click a free header area. Check the
 work area with taskbars on different edges. Fullscreen should occupy
 the monitor and remove caption hits until exit.
 
-## Wire controls and gestures
+## Wire controls and manual gestures
 
 | Control | Rust action |
 | --- | --- |
@@ -82,12 +98,14 @@ the monitor and remove caption hits until exit.
 | Drag the title area | `window_start_move()` |
 | Grab an edge outside maximized or fullscreen mode | `window_start_resize(edge)` |
 
-In a Portico app, handle move and resize in `AppBuilder::on_event`.
-Use `portico_window::event::primary_press(event)` to hit-test logical
-coordinates. Exclude interactive controls. Return false for a consumed
-grab so the same press cannot activate content underneath. For resize
-feedback, [select a cursor](set-pointer-cursors.md) and restore
-`Cursor::Default` when leaving the edge.
+Applications that publish caption regions with `window_set_caption_regions` do
+not need to wire move, resize, double-click, window-menu, or edge-cursor
+gestures manually on either Win32 or Wayland. Hosts that opt out (by never
+calling `window_set_caption_regions` or by calling
+`window_clear_caption_regions()`) can still drive custom gestures in
+`AppBuilder::on_event` using `portico_window::event::primary_press(event)` and
+`event::secondary_press(event)`, returning `false` for any consumed grab and
+[selecting a cursor](set-pointer-cursors.md) for custom resize handles.
 
 On Wayland, the first touch contact uses the same primary-press callback
 as a mouse click. Start the move or resize in that callback so the request

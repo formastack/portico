@@ -25,14 +25,15 @@ pub fn pick_folder(title: Option<&str>) -> Option<String> {
     .ok()
 }
 
-/// Convert a picker result (`file://` URI) into a local filesystem path.
+/// Convert a picker result (`file://` URI) into a native filesystem path.
+/// Windows uses backslashes and strips the slash before a drive letter.
 /// Returns `None` when the URI is malformed, names a remote authority, or
 /// decodes to a string containing a NUL or invalid UTF-8.
 ///
 /// ```
 /// # use portico_window::file_uri_to_path;
-/// assert_eq!(file_uri_to_path("file:///home/my%20docs/a.png").as_deref(),
-///            Some("/home/my docs/a.png"));
+/// let path = if cfg!(windows) { r"C:\my docs\a.png" } else { "/C:/my docs/a.png" };
+/// assert_eq!(file_uri_to_path("file:///C:/my%20docs/a.png").as_deref(), Some(path));
 /// assert_eq!(file_uri_to_path("file://server/share/x"), None);
 /// ```
 pub fn file_uri_to_path(uri: &str) -> Option<String> {
@@ -368,8 +369,9 @@ mod tests {
     use super::*;
     #[test]
     fn local_uri_decoding_is_bounded_by_the_input() {
-        let path = format!("/{}", "a".repeat(8192));
-        assert_eq!(file_uri_to_path(&format!("file://{path}")), Some(path));
+        let name = "a".repeat(8192);
+        let path = format!("{}{name}", std::path::MAIN_SEPARATOR);
+        assert_eq!(file_uri_to_path(&format!("file:///{name}")), Some(path));
         assert_eq!(file_uri_to_path("file:///a%00b"), None);
         assert_eq!(file_uri_to_path("file:///%ff"), None);
     }

@@ -30,14 +30,12 @@ impl Snapshot {
         Snapshot { raw }
     }
 
-    /// Execute this snapshot inside an open Canvas session.
-    ///
-    /// # Safety
-    /// `canvas` must be live, exclusively writable, and inside an open session
-    /// on the device that owns any GPU resources captured by this snapshot.
-    pub unsafe fn submit(&self, canvas: *mut sys::optics_gfx_canvas) -> Result<(), Error> {
-        // SAFETY: caller guarantees the canvas state; self retains the snapshot.
-        let rc = unsafe { sys::portico_ui_snapshot_submit(self.raw, canvas) };
+    /// Execute this snapshot inside an open Optics [`optics_gfx::CanvasSession`]
+    /// (via its [`optics_gfx::CanvasCommands`] capability, ADR-0008).
+    pub fn submit(&self, commands: &optics_gfx::CanvasCommands<'_>) -> Result<(), Error> {
+        // SAFETY: CanvasCommands statically proves an exclusively borrowed,
+        // live, open canvas session; self owns a live snapshot.
+        let rc = unsafe { sys::portico_ui_snapshot_submit(self.raw, commands.as_raw().cast()) };
         if rc != sys::optics_gfx_result::OPTICS_GFX_OK {
             return Err(Error::from_result(Error::Render, rc));
         }

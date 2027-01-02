@@ -108,9 +108,54 @@ static void test_tab_focus(void) {
     portico_ui_release(ui);
 }
 
+static void test_focused_role_persists_across_frames(void) {
+    portico_ui *ui = nullptr;
+    OT_EXPECT(portico_ui_create(&(portico_ui_desc){}, &ui) == OPTICS_GFX_OK);
+    OT_EXPECT(portico_ui_focused_role(ui) == PORTICO_UI_ROLE_NONE);
+
+    portico_ui_input in = {.display_size = {300, 200}, .dt_seconds = 0.016f};
+    char buf[32] = "hi";
+    float val = 0.5f;
+
+    portico_ui_begin(ui, &in);
+    portico_ui_id edit_id =
+        portico_ui_textedit(
+            ui, &(portico_ui_textedit_opts){.box = {.id = "search"}, .buf = buf, .cap = sizeof buf})
+            .id;
+    portico_ui_id slider_id =
+        portico_ui_slider(ui,
+                          &(portico_ui_slider_opts){
+                              .box = {.id = "vol"}, .value = &val, .min = 0.0f, .max = 1.0f})
+            .id;
+    portico_ui_test_end(ui);
+
+    portico_ui_set_focus(ui, edit_id);
+    OT_EXPECT(portico_ui_focused_role(ui) == PORTICO_UI_ROLE_TEXTFIELD);
+
+    /* Querying right after portico_ui_begin (before widgets rebuild) still reports
+     * the focused widget's role. */
+    portico_ui_begin(ui, &in);
+    OT_EXPECT(portico_ui_focused_role(ui) == PORTICO_UI_ROLE_TEXTFIELD);
+    portico_ui_textedit(
+        ui, &(portico_ui_textedit_opts){.box = {.id = "search"}, .buf = buf, .cap = sizeof buf});
+    portico_ui_slider(ui, &(portico_ui_slider_opts){
+                              .box = {.id = "vol"}, .value = &val, .min = 0.0f, .max = 1.0f});
+    portico_ui_test_end(ui);
+    OT_EXPECT(portico_ui_focused_role(ui) == PORTICO_UI_ROLE_TEXTFIELD);
+
+    portico_ui_set_focus(ui, slider_id);
+    OT_EXPECT(portico_ui_focused_role(ui) == PORTICO_UI_ROLE_SLIDER);
+
+    portico_ui_set_focus(ui, 0);
+    OT_EXPECT(portico_ui_focused_role(ui) == PORTICO_UI_ROLE_NONE);
+
+    portico_ui_release(ui);
+}
+
 int main(void) {
     test_hover_press_click();
     test_drag_outside_no_click();
     test_tab_focus();
+    test_focused_role_persists_across_frames();
     return OT_REPORT();
 }

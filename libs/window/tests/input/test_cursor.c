@@ -87,6 +87,12 @@ int main(void) {
     OT_EXPECT(last.shape == PORTICO_WINDOW_CURSOR_ZOOM_IN);
     portico_window_cursor_id stale = portico_window_cursor_create(&opts);
     OT_EXPECT(portico_window_set_custom_cursor(stale));
+    /* Frame resize cursor outranks custom tool, app pin, and UI hint. */
+    portico_window_cursor_frame(PORTICO_WINDOW_CURSOR_RESIZE_NWSE);
+    OT_EXPECT(last.shape == PORTICO_WINDOW_CURSOR_RESIZE_NWSE && !last.image);
+    portico_window_cursor_frame(PORTICO_WINDOW_CURSOR_DEFAULT);
+    OT_REQUIRE(last.image);
+    OT_EXPECT(last.image->pixel == 4);
     portico_window_set_cursor(PORTICO_WINDOW_CURSOR_DEFAULT);
     OT_EXPECT(last.shape == PORTICO_WINDOW_CURSOR_ZOOM_IN && !last.image);
     OT_EXPECT(portico_window_set_cursor_image(PORTICO_WINDOW_CURSOR_DEFAULT, &opts));

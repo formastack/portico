@@ -70,7 +70,7 @@ portico_window_headless_is_closed(const portico_window_headless *session);
 portico_window_headless_frame_count(const portico_window_headless *session);
 
 /* True when the most recent step produced a presented frame (false when
- * skipped via portico_window_record_mark_static or skip_render). */
+ * skipped via portico_window_set_frame_policy). */
 [[nodiscard]] PORTICO_WINDOW_API bool
 portico_window_headless_last_presented(const portico_window_headless *session);
 

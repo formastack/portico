@@ -50,7 +50,8 @@ typedef struct android_window {
     bool ui_started, started, closing, failed;
     bool resumed, focused, drawable, check_extent, resize, repaint, input_changed;
     bool keep_screen_on, immersive;
-    bool animate, skip, unchanged, pulse_pending;
+    bool animate, pulse_pending;
+    portico_window_frame_policy frame_policy;
     int64_t pulse_ns, last_ns, wake_ns;
 } android_window;
 
@@ -132,14 +133,17 @@ void portico_window_schedule_wake_ms_android(uint32_t delay_ms) {
             portico_window_wake_merge(active->wake_ns, portico_window_now_ns(), delay_ms);
 }
 
-void portico_window_record_mark_static_android(void) {
+void portico_window_set_frame_policy_android(portico_window_frame_policy policy) {
     if (active)
-        active->unchanged = true;
+        active->frame_policy = policy;
 }
 
-void portico_window_request_frame_skip_render_android(void) {
-    if (active)
-        active->animate = active->skip = true;
+bool portico_window_get_native_surface_android(portico_window_surface *out) {
+    if (!active || !active->presenter.attached || !active->presenter.native.window)
+        return false;
+    *out = active->presenter.native;
+    out->scale = active->scale;
+    return true;
 }
 
 void portico_window_close(void) {
@@ -597,17 +601,17 @@ static portico_window_result tick(android_window *w, int64_t *wait_ns) {
         .pulse_fired = w->pulse_ns != 0,
         .pulse_pending = w->pulse_pending,
         .have_pulse_source = w->clock != nullptr,
-        .input_active = w->input_changed,
+        .input_held = portico_window_input_held(&w->input),
         .host_animating = w->animate,
-        .host_skip_render = w->skip,
-        .host_static = w->unchanged,
+        .input_changed = w->input_changed,
+        .frame_policy = portico_window_take_frame_policy(&w->frame_policy),
         .has_host_content = output_content(cfg),
         .ui_animating = report.animating,
         .chrome_damaged = report.damaged,
         .caret_ticking = report.caret_ticking,
         .surface_needs_paint = w->repaint || w->input_changed,
     };
-    w->animate = w->skip = w->unchanged = w->input_changed = false;
+    w->animate = w->input_changed = false;
     const portico_window_pace_decision d = portico_window_pacer_tick(&w->pacer, &inputs);
     if (d.action == PORTICO_WINDOW_PACE_PAINT) {
         if (frame_only) {

@@ -429,12 +429,18 @@ static LRESULT frame_hit(w32_platform *pl, HWND hwnd, LPARAM pos) {
     if (!ScreenToClient(hwnd, &pt) || !GetClientRect(hwnd, &bounds))
         return HTCLIENT;
     w32_frame *frame = &pl->frame;
-    const UINT dpi = (UINT)lroundf(pl->scale * 96.0f);
-    const int extra = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
     frame->width = bounds.right;
     frame->height = bounds.bottom;
-    frame->border_x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + extra;
-    frame->border_y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + extra;
+    if (frame->resize_border > 0.0f) {
+        const int border = (int)lroundf(frame->resize_border * pl->scale);
+        frame->border_x = border > 0 ? border : 1;
+        frame->border_y = frame->border_x;
+    } else {
+        const UINT dpi = (UINT)lroundf(pl->scale * 96.0f);
+        const int extra = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        frame->border_x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + extra;
+        frame->border_y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + extra;
+    }
     frame->scale = pl->scale;
     frame->maximized = IsZoomed(hwnd) != 0;
     frame->fullscreen = pl->fullscreen;
@@ -625,8 +631,7 @@ LRESULT CALLBACK w32_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             ime_end(pl);
             /* Invalidate an abandoned preedit even if the host filtered
              * its final update. Already committed text stays queued. */
-            pl->acc.preedit[0] = '\0';
-            pl->acc.preedit_cursor = pl->acc.preedit_sel_lo = pl->acc.preedit_sel_hi = 0;
+            portico_window_clear_preedit(&pl->acc);
             if (pl->acc.mods)
                 portico_window_emit_modifiers(&pl->acc, 0);
             portico_window_clear_held_keys(&pl->acc.key_state, &pl->acc.mods);

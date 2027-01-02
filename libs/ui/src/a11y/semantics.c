@@ -14,6 +14,7 @@ void portico_ui__node_semantics(portico_ui *ui, portico_ui_node *n, portico_ui_r
     if (!n)
         return;
     n->semantics.role = role;
+    n->last_role = role;
     n->semantics.name = name ? portico_ui__arena_strndup(ui, name, strlen(name)) : nullptr;
     n->semantics.value = value ? portico_ui__arena_strndup(ui, value, strlen(value)) : nullptr;
     n->semantics.flags = flags;
@@ -38,8 +39,10 @@ void portico_ui_a11y(portico_ui *ui, const portico_ui_a11y_desc *desc) {
     if (!ui || !desc || !ui->last_node)
         return;
     portico_ui_node *n = ui->last_node;
-    if (desc->role)
+    if (desc->role) {
         n->semantics.role = desc->role;
+        n->last_role = desc->role;
+    }
     if (desc->name)
         n->semantics.name = portico_ui__arena_strndup(ui, desc->name, strlen(desc->name));
     if (desc->value)

@@ -22,7 +22,7 @@ extern "C" {
 
 #define PORTICO_RENDER_VERSION_MAJOR 0
 #define PORTICO_RENDER_VERSION_MINOR 0
-#define PORTICO_RENDER_VERSION_PATCH 8
+#define PORTICO_RENDER_VERSION_PATCH 9
 
 /* Version fields occupy bits 16–23, 8–15 and 0–7. */
 #define PORTICO_RENDER_VERSION_NUMBER                                                              \

@@ -69,9 +69,8 @@ static const portico_window_drag_actions cocoa_drag_actions = {
     bool resized;                   /* size or scale changed -> resize swap  */
     bool animation_frame_requested; /* host asked for active-rate follow-up */
     int64_t wake_deadline_ns;       /* earliest host-scheduled wake deadline; 0 = none */
-    bool record_static;             /* host declared this frame's canvas static */
-    bool frame_skip_render;         /* host asked to skip rendering but keep the active cadence */
-    int64_t refresh_ns;             /* learned display period; 0 = unknown   */
+    portico_window_frame_policy frame_policy;
+    int64_t refresh_ns; /* learned display period; 0 = unknown   */
     bool theme_watching;
     bool a11y_prefs_watching;
     bool a11y_running;

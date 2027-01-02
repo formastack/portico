@@ -52,7 +52,7 @@ portico_window_pace_decision portico_window_pacer_tick(portico_window_pacer *p,
 
     int64_t now = in->now_ns;
 
-    if (in->input_active) {
+    if (in->input_held || in->input_changed) {
         p->last_input_ns = now;
         p->have_input = true;
     }
@@ -74,7 +74,10 @@ portico_window_pace_decision portico_window_pacer_tick(portico_window_pacer *p,
 
     /* Conditions that override any "nothing changed" declaration: they alter
      * what is physically on screen, so a skip cannot hide them. */
-    bool forced = in->surface_needs_paint || in->chrome_damaged;
+    const bool forced = in->surface_needs_paint || in->chrome_damaged ||
+                        (in->has_host_content && in->input_changed);
+    const portico_window_frame_policy policy =
+        in->has_host_content ? in->frame_policy : PORTICO_WINDOW_FRAME_PRESENT;
 
     /* Latch the host's animation request. It is normally raised from
      * cfg->record, which a skip iteration never runs — so it must survive
@@ -88,10 +91,10 @@ portico_window_pace_decision portico_window_pacer_tick(portico_window_pacer *p,
      * excluded — a blinking caret does not justify a display-locked cadence.
      * A blink flip arrives as `chrome_damaged` (ui reports the transition),
      * which is why nothing here mentions the caret. */
-    bool cadence_active = grace || animating || in->host_skip_render || in->surface_needs_paint ||
-                          in->chrome_damaged || in->ui_animating;
+    bool cadence_active =
+        grace || animating || policy == PORTICO_WINDOW_FRAME_SKIP || forced || in->ui_animating;
 
-    /* Is a frame pending at all? Three terms keep the low idle tick alive:
+    /* Is a frame pending at all? Two terms keep the low idle tick alive:
      *   - `has_host_content`: such a host's content is opaque to ui, so
      *     running cfg->build is how it observes its own state changes;
      *   - `caret_ticking`: ui advances the blink clock by the frame delta,
@@ -111,13 +114,8 @@ portico_window_pace_decision portico_window_pacer_tick(portico_window_pacer *p,
         };
     }
 
-    /* Paint / skip derivation. Precedence is unchanged from the backends'
-     * pre-pacer behaviour, so only the schedule moved here. A pending
-     * animation request outranks a static declaration: a host that asked for
-     * the next frame has announced its content is about to change. */
-    bool skip_render = in->has_host_content && in->host_skip_render && !forced;
-    bool canvas_static = in->has_host_content && in->host_static && !animating && !forced;
-    bool paint = !skip_render && !canvas_static && (in->has_host_content || forced || animating);
+    const bool paint = (in->has_host_content || forced || animating) &&
+                       !portico_window_frame_can_skip(policy, animating, forced);
 
     if (cadence_active && in->have_pulse_source) {
         /* Pulse-driven (INV-PACE-01/02). The pacer never invents a period
@@ -146,7 +144,9 @@ portico_window_pace_decision portico_window_pacer_tick(portico_window_pacer *p,
      * deadline is a whole number of display intervals from *now* on the tick
      * that arms it, so it can never land in the past (INV-PACE-03). */
     int64_t period = cadence_active ? p->refresh_ns : idle_period_ns(p);
-    if (!p->idle_armed) {
+    /* A transition out of idle must not inherit a long idle deadline.
+     * Preserve earlier deadlines, including timers already due. */
+    if (!p->idle_armed || p->idle_next_ns - now > period) {
         p->idle_next_ns = now + period;
         p->idle_armed = true;
     }

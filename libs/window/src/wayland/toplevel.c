@@ -2,6 +2,7 @@
  * Keep the applied snapshot visible until that boundary, even when only
  * the frame owner changes and the swapchain stays the same size. */
 #include "wayland/internal.h"
+#include <math.h>
 
 PORTICO_WINDOW_API portico_window_state portico_window_get_state(void) {
     if (!g_active_pl || portico_window_headless__active())
@@ -50,6 +51,134 @@ PORTICO_WINDOW_API void portico_window_start_resize(portico_window_resize_edge e
         xdg_toplevel_resize(pl->toplevel, pl->seat, pl->press_serial, (uint32_t)edge);
         break;
     }
+}
+
+static bool wp_caption_active(const wp_platform *pl) {
+    return pl && pl->caption_managed && !pl->pointer_lock_active &&
+           pl->state.decoration == PORTICO_WINDOW_DECORATION_CLIENT && !pl->state.fullscreen &&
+           !portico_window_headless__active();
+}
+
+static portico_window_caption_hit wp_caption_hit_test(wp_platform *pl, float x, float y,
+                                                      portico_window_resize_edge *edge) {
+    portico_window_caption_frame *f = &pl->caption_frame;
+    const float border = pl->caption_resize_border > 0.0f ? pl->caption_resize_border
+                                                          : PORTICO_WINDOW_CAPTION_DEFAULT_BORDER;
+    f->width = (float)pl->width;
+    f->height = (float)pl->height;
+    f->border_x = border;
+    f->border_y = border;
+    f->scale = 1.0f;
+    f->constrained = pl->hints.constrained;
+    f->maximized = pl->state.maximized;
+    f->fullscreen = pl->state.fullscreen;
+    return portico_window_caption_hit_test(f, x, y, edge);
+}
+
+void wp_caption_update_cursor(wp_platform *pl) {
+    if (!pl)
+        return;
+    bool any_held = false;
+    for (unsigned i = 0; i < PORTICO_WINDOW_BUTTON_COUNT; ++i)
+        any_held |= (pl->held_by[i] != WP_SOURCE_NONE);
+    portico_window_cursor shape = PORTICO_WINDOW_CURSOR_DEFAULT;
+    if (wp_caption_active(pl) && pl->mouse.focused && !pl->state.maximized && !any_held) {
+        portico_window_resize_edge edge = {};
+        if (wp_caption_hit_test(pl, pl->mouse.position.x, pl->mouse.position.y, &edge) ==
+            PORTICO_WINDOW_CAPTION_RESIZE)
+            shape = portico_window_caption_resize_cursor(edge);
+    }
+    portico_window_cursor_frame(shape);
+}
+
+bool wp_caption_handle_primary_press(wp_platform *pl, wp_button_source source, float x, float y) {
+    if (!wp_caption_active(pl) || !pl->seat || !pl->toplevel)
+        return false;
+    portico_window_resize_edge edge = {};
+    const portico_window_caption_hit hit = wp_caption_hit_test(pl, x, y, &edge);
+    if (hit == PORTICO_WINDOW_CAPTION_RESIZE) {
+        pl->caption_last_click_ns = 0;
+        xdg_toplevel_resize(pl->toplevel, pl->seat, pl->press_serial, (uint32_t)edge);
+        return true;
+    }
+    if (hit == PORTICO_WINDOW_CAPTION_DRAG) {
+        const int64_t now_ns = portico_window_now_ns();
+        const float dx = x - pl->caption_last_click_x;
+        const float dy = y - pl->caption_last_click_y;
+        const bool is_double_click =
+            pl->caption_last_click_ns > 0 && pl->caption_last_click_source == source &&
+            now_ns >= pl->caption_last_click_ns &&
+            (now_ns - pl->caption_last_click_ns) <= PORTICO_WINDOW_CAPTION_DOUBLE_CLICK_NS &&
+            (dx * dx + dy * dy) <=
+                (PORTICO_WINDOW_CAPTION_DOUBLE_CLICK_PX * PORTICO_WINDOW_CAPTION_DOUBLE_CLICK_PX);
+        if (is_double_click && pl->state.can_maximize) {
+            pl->caption_last_click_ns = 0;
+            if (pl->state.maximized)
+                xdg_toplevel_unset_maximized(pl->toplevel);
+            else
+                xdg_toplevel_set_maximized(pl->toplevel);
+        } else {
+            pl->caption_last_click_ns = now_ns;
+            pl->caption_last_click_x = x;
+            pl->caption_last_click_y = y;
+            pl->caption_last_click_source = source;
+            xdg_toplevel_move(pl->toplevel, pl->seat, pl->press_serial);
+        }
+        return true;
+    }
+    /* Clicking client content or the maximize button breaks any pending double-click. */
+    pl->caption_last_click_ns = 0;
+    return false;
+}
+
+bool wp_caption_handle_secondary_press(wp_platform *pl, uint32_t serial, float x, float y) {
+    if (!wp_caption_active(pl) || !pl->seat || !pl->toplevel || !pl->hints.can_show_window_menu)
+        return false;
+    portico_window_resize_edge edge = {};
+    if (wp_caption_hit_test(pl, x, y, &edge) != PORTICO_WINDOW_CAPTION_DRAG)
+        return false;
+    pl->caption_last_click_ns = 0;
+    xdg_toplevel_show_window_menu(pl->toplevel, pl->seat, serial, (int32_t)x, (int32_t)y);
+    return true;
+}
+
+PORTICO_WINDOW_API void
+portico_window_set_caption_regions(const portico_window_set_caption_regions_opts *opts) {
+    wp_platform *pl = g_active_pl;
+    if (!pl || portico_window_headless__active())
+        return;
+    portico_window_caption_frame *f = &pl->caption_frame;
+    f->drag_count = 0;
+    f->maximize = (portico_window_rect){};
+    pl->caption_resize_border = 0.0f;
+    if (!opts) {
+        pl->caption_managed = false;
+        pl->caption_last_click_ns = 0;
+        wp_caption_update_cursor(pl);
+        return;
+    }
+    pl->caption_managed = true;
+    if (!pl->state.fullscreen) {
+        f->maximize = opts->maximize;
+        pl->caption_resize_border = (isfinite(opts->resize_border) && opts->resize_border > 0.0f)
+                                        ? opts->resize_border
+                                        : 0.0f;
+        if (opts->drag && opts->drag_count && opts->drag_count <= SIZE_MAX / sizeof *f->drag) {
+            const size_t bytes = opts->drag_count * sizeof *f->drag;
+            if (opts->drag_count > f->drag_capacity) {
+                portico_window_rect *next = realloc(f->drag, bytes);
+                if (next) {
+                    f->drag = next;
+                    f->drag_capacity = opts->drag_count;
+                }
+            }
+            if (opts->drag_count <= f->drag_capacity) {
+                memcpy(f->drag, opts->drag, bytes);
+                f->drag_count = opts->drag_count;
+            }
+        }
+    }
+    wp_caption_update_cursor(pl);
 }
 
 static int initial_size(int requested, int bound) {
@@ -172,11 +301,16 @@ static void surface_configure(void *data, struct xdg_surface *surface, uint32_t 
                                               });
         pl->width = w;
         pl->height = h;
+        /* Old logical drag rectangles cannot outlive a layout change. */
+        pl->caption_frame.drag_count = 0;
+        pl->caption_frame.maximize = (portico_window_rect){};
         atomic_store_explicit(&pl->resize_generation, pl->configure.generation,
                               memory_order_release);
         pl->resized = true;
         portico_window_emit_resize((uint32_t)w, (uint32_t)h);
     }
+    if (pl->caption_managed)
+        wp_caption_update_cursor(pl);
 }
 
 static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h,
@@ -323,6 +457,10 @@ bool wp_toplevel_init(wp_platform *pl, bool client_side_decorations) {
 }
 
 void wp_toplevel_destroy(wp_platform *pl) {
+    free(pl->caption_frame.drag);
+    pl->caption_frame.drag = nullptr;
+    pl->caption_frame.drag_count = 0;
+    pl->caption_frame.drag_capacity = 0;
     if (pl->deco)
         zxdg_toplevel_decoration_v1_destroy(pl->deco);
     if (pl->toplevel)

@@ -89,6 +89,89 @@ pub fn version_check(major: u32, minor: u32, patch: u32) -> bool {
     unsafe { sys::portico_app_version_check(major as i32, minor as i32, patch as i32) }
 }
 
+/// Runtime ABI version mismatch detected by [`verify_abi`] (ADR-0008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbiMismatch {
+    pub library: &'static str,
+    pub expected: (u32, u32, u32),
+    pub found: &'static str,
+}
+
+impl std::fmt::Display for AbiMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (maj, min, pat) = self.expected;
+        write!(
+            f,
+            "native library ABI mismatch for {}: headers expect {maj}.{min}.{pat}, loaded {}",
+            self.library, self.found
+        )
+    }
+}
+
+impl std::error::Error for AbiMismatch {}
+
+/// Verify that every linked native Portico and Optics library matches the exact
+/// header version used to compile these Rust bindings (ADR-0008).
+///
+/// Called automatically at the start of [`Application::run`]; applications may
+/// also invoke it during startup before constructing graphics resources.
+pub fn verify_abi() -> Result<(), AbiMismatch> {
+    if !version_matches_headers() {
+        return Err(AbiMismatch {
+            library: "libportico_app",
+            expected: HEADER_VERSION,
+            found: version(),
+        });
+    }
+    if !window::version_matches_headers() {
+        return Err(AbiMismatch {
+            library: "libportico_window",
+            expected: window::HEADER_VERSION,
+            found: window::version(),
+        });
+    }
+    if !ui::version_matches_headers() {
+        return Err(AbiMismatch {
+            library: "libportico_ui",
+            expected: ui::HEADER_VERSION,
+            found: ui::version(),
+        });
+    }
+    let render_expected = (
+        portico_render_sys::PORTICO_RENDER_VERSION_MAJOR,
+        portico_render_sys::PORTICO_RENDER_VERSION_MINOR,
+        portico_render_sys::PORTICO_RENDER_VERSION_PATCH,
+    );
+    // SAFETY: pure version query against the linked libportico_render.
+    if !unsafe {
+        portico_render_sys::portico_render_version_check(
+            render_expected.0 as i32,
+            render_expected.1 as i32,
+            render_expected.2 as i32,
+        )
+    } {
+        // SAFETY: portico_render_version_string returns a static NUL-terminated string.
+        let found = unsafe {
+            std::ffi::CStr::from_ptr(portico_render_sys::portico_render_version_string())
+                .to_str()
+                .unwrap_or("?")
+        };
+        return Err(AbiMismatch {
+            library: "libportico_render",
+            expected: render_expected,
+            found,
+        });
+    }
+    if !gfx::version_matches_headers() {
+        return Err(AbiMismatch {
+            library: "liboptics_gfx",
+            expected: gfx::HEADER_VERSION,
+            found: gfx::version(),
+        });
+    }
+    Ok(())
+}
+
 mod callbacks;
 pub mod headless;
 pub use headless::{HeadlessApp, HeadlessAppBuilder, HeadlessConfig, HeadlessError};
@@ -171,6 +254,13 @@ impl<'a> StartHost<'a> {
             "StartHost::optics_gfx_device called without a GPU device (CPU headless mode); use try_optics_gfx_device()",
         )
     }
+
+    /// Borrowed native surface handles for the active native window, or `None`
+    /// in headless sessions (ADR-0008).
+    #[must_use]
+    pub fn native_surface(&self) -> Option<window::NativeSurface> {
+        window::native_surface()
+    }
 }
 
 /// The stop callback borrows the same handles as [`StartHost`] after the
@@ -181,6 +271,9 @@ pub type StopHost<'a> = StartHost<'a>;
 /// Errors returned by [`Application::run`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunError {
+    /// A linked native Portico or Optics shared library did not match the
+    /// compiled Rust binding headers.
+    AbiMismatch(AbiMismatch),
     /// The platform returned a non-zero exit code.
     Platform(i32),
     /// The config contained a NULL byte in the title.
@@ -192,6 +285,7 @@ pub enum RunError {
 impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            RunError::AbiMismatch(err) => err.fmt(f),
             RunError::Platform(rc) => write!(f, "portico_app_run exited with code {rc}"),
             RunError::BadTitle => write!(f, "window title contains an interior NUL byte"),
             RunError::BadAppId => write!(f, "application ID contains an interior NUL byte"),
@@ -609,6 +703,7 @@ impl Application {
         F: FnMut(FeedbackEvent),
         A: FnMut(&str, AnnouncementPriority),
     {
+        verify_abi().map_err(RunError::AbiMismatch)?;
         let state = callbacks::State::new(
             config,
             callbacks::Callbacks {
@@ -787,6 +882,30 @@ mod tests {
         assert!(version_matches_headers());
         assert!(version_check(major, minor, patch));
         assert!(!version_check(major + 1, 0, 0));
+        assert_eq!(verify_abi(), Ok(()));
+    }
+
+    #[test]
+    fn abi_mismatch_display_and_headless_surface_is_none() {
+        let err = AbiMismatch {
+            library: "libportico_ui",
+            expected: (0, 0, 8),
+            found: "0.0.7",
+        };
+        assert!(err.to_string().contains("libportico_ui"));
+        assert!(err.to_string().contains("0.0.8"));
+        assert!(RunError::AbiMismatch(err).to_string().contains("0.0.7"));
+
+        let mut saw_surface = true;
+        let app = HeadlessApp::builder(Config::new("Surface").unwrap(), HeadlessConfig::cpu())
+            .on_start(|host| {
+                saw_surface = host.native_surface().is_some();
+                true
+            })
+            .start(|_, _| {})
+            .unwrap();
+        drop(app);
+        assert!(!saw_surface);
     }
 
     #[test]

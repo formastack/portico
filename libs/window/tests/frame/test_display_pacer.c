@@ -108,7 +108,7 @@ static void test_pulse_lockstep(void) {
             in.refresh_ns = refresh;
             in.host_animating = true;
             in.has_host_content = true;
-            in.input_active = (i == 0);
+            in.input_changed = (i == 0);
             in.pulse_fired = (i != 0);
             in.pulse_time_ns = (i != 0) ? t : 0;
             /* The prior subscription has just fired; a new one is requested
@@ -164,7 +164,7 @@ static void test_skip_render_storm_never_spins(void) {
         in.refresh_ns = HZ120_NS;
         /* The media-host pattern: the cadence must keep running, the canvas
          * content is declared unchanged, nothing is animating. */
-        in.host_skip_render = true;
+        in.frame_policy = PORTICO_WINDOW_FRAME_SKIP;
         in.has_host_content = true;
         in.have_pulse_source = true;
         in.pulse_pending = true; /* a subscription is outstanding */
@@ -338,7 +338,7 @@ static void test_quiescence(void) {
 
     /* Input wakes it back into a display-driven cadence. */
     in.now_ns += NS_PER_MS;
-    in.input_active = true;
+    in.input_changed = true;
     d = portico_window_pacer_tick(&p, &in);
     OT_EXPECT(d.action != PORTICO_WINDOW_PACE_QUIESCE);
     OT_EXPECT(d.request_pulse);
@@ -350,10 +350,10 @@ static void test_forced_paint_precedence(void) {
     portico_window_pacer p;
     portico_window_pacer_init(&p);
 
-    /* host_skip_render alone: skip honoured, cadence kept. */
+    /* SKIP alone: skip honoured, cadence kept. */
     portico_window_pace_inputs in = base_inputs(0);
     in.has_host_content = true;
-    in.host_skip_render = true;
+    in.frame_policy = PORTICO_WINDOW_FRAME_SKIP;
     in.host_animating = true; /* a stale request must not veto the skip  */
     in.pulse_fired = true;
     in.pulse_time_ns = 0;
@@ -384,7 +384,7 @@ static void test_forced_paint_precedence(void) {
     portico_window_pacer_init(&p2);
     portico_window_pace_inputs st = base_inputs(0);
     st.has_host_content = true;
-    st.host_static = true;
+    st.frame_policy = PORTICO_WINDOW_FRAME_STATIC;
     st.pulse_fired = true;
     st.pulse_pending = false;
     OT_EXPECT(portico_window_pacer_tick(&p2, &st).action == PORTICO_WINDOW_PACE_SKIP);
@@ -644,8 +644,8 @@ static void test_canvas_redraw_replaces_only_a_bufferless_grant(void) {
     portico_window_pacer_init(&pacer);
     portico_window_pace_inputs in = base_inputs(HZ120_NS);
     in.has_host_content = true;
-    in.host_static = true;
-    in.input_active = true;
+    in.frame_policy = PORTICO_WINDOW_FRAME_STATIC;
+    in.input_held = true;
     in.pulse_pending = true;
     in.pulse_without_buffer = true;
     portico_window_pace_decision d = portico_window_pacer_tick(&pacer, &in);
@@ -653,10 +653,10 @@ static void test_canvas_redraw_replaces_only_a_bufferless_grant(void) {
 
     in.now_ns++;
     in.host_animating = true;
-    in.host_skip_render = true;
+    in.frame_policy = PORTICO_WINDOW_FRAME_SKIP;
     d = portico_window_pacer_tick(&pacer, &in);
     OT_EXPECT(d.action == PORTICO_WINDOW_PACE_SKIP && !d.paint_deferred);
-    in.host_skip_render = false;
+    in.frame_policy = PORTICO_WINDOW_FRAME_STATIC;
     in.now_ns++;
     d = portico_window_pacer_tick(&pacer, &in);
     OT_EXPECT(d.action == PORTICO_WINDOW_PACE_PAINT && !d.paint_deferred && d.request_pulse);
@@ -667,14 +667,14 @@ static void test_canvas_redraw_replaces_only_a_bufferless_grant(void) {
     portico_window_pacer_init(&one_shot);
     portico_window_pace_inputs os_in = base_inputs(HZ120_NS);
     os_in.has_host_content = true;
-    os_in.host_skip_render = true;
+    os_in.frame_policy = PORTICO_WINDOW_FRAME_SKIP;
     os_in.pulse_pending = true;
     os_in.pulse_without_buffer = true;
     d = portico_window_pacer_tick(&one_shot, &os_in);
     OT_EXPECT(d.action == PORTICO_WINDOW_PACE_SKIP && !d.paint_deferred);
     os_in.now_ns++;
-    os_in.host_skip_render = false;
-    os_in.input_active = true;
+    os_in.frame_policy = PORTICO_WINDOW_FRAME_PRESENT;
+    os_in.input_held = true;
     d = portico_window_pacer_tick(&one_shot, &os_in);
     OT_EXPECT(d.action == PORTICO_WINDOW_PACE_PAINT && !d.paint_deferred && d.request_pulse);
 
@@ -693,7 +693,7 @@ static void test_canvas_redraw_replaces_only_a_bufferless_grant(void) {
 
 /* Win32 drains resize and UI damage once. Its timer must carry a deferred
  * repaint into the next build even if the application becomes static. */
-static void test_timer_deferred_resize(void) {
+static void check_timer_deferred_resize(portico_window_frame_policy policy) {
     portico_window_pacer pacer;
     portico_window_pacer_init(&pacer);
     portico_window_pace_inputs in = base_inputs(NS_PER_S);
@@ -705,8 +705,7 @@ static void test_timer_deferred_resize(void) {
     OT_REQUIRE(d.action == PORTICO_WINDOW_PACE_SKIP && d.paint_deferred);
     in.now_ns += d.wait_timeout_ns;
     in.surface_needs_paint = d.paint_deferred;
-    in.host_static = true;
-    in.host_skip_render = true;
+    in.frame_policy = policy;
     d = portico_window_pacer_tick(&pacer, &in);
     OT_EXPECT(d.action == PORTICO_WINDOW_PACE_PAINT && !d.paint_deferred);
     in.now_ns += d.wait_timeout_ns;
@@ -715,8 +714,58 @@ static void test_timer_deferred_resize(void) {
     OT_EXPECT(d.action == PORTICO_WINDOW_PACE_SKIP && !d.paint_deferred);
 }
 
+/* Only custom content can opt out of a paint. A held button keeps the
+ * cadence warm, while a new input edge must reach the display. */
+static void test_frame_policy(void) {
+    const portico_window_frame_policy policies[] = {PORTICO_WINDOW_FRAME_SKIP,
+                                                    PORTICO_WINDOW_FRAME_STATIC};
+    for (unsigned k = 0; k < 2; k++) {
+        portico_window_pacer p;
+        portico_window_pacer_init(&p);
+        portico_window_pace_inputs in = base_inputs(NS_PER_S);
+        portico_window_frame_policy slot = policies[k];
+        in.frame_policy = portico_window_take_frame_policy(&slot);
+        OT_EXPECT(in.frame_policy == policies[k]);
+        OT_EXPECT(portico_window_take_frame_policy(&slot) == PORTICO_WINDOW_FRAME_PRESENT);
+        OT_EXPECT(portico_window_pacer_tick(&p, &in).action == PORTICO_WINDOW_PACE_QUIESCE);
+        in.has_host_content = true;
+        in.input_held = true;
+        in.pulse_fired = true;
+        OT_EXPECT(portico_window_pacer_tick(&p, &in).action == PORTICO_WINDOW_PACE_SKIP);
+        in.input_changed = true;
+        OT_EXPECT(portico_window_pacer_tick(&p, &in).action == PORTICO_WINDOW_PACE_PAINT);
+        in.input_changed = false;
+        in.chrome_damaged = true;
+        OT_EXPECT(portico_window_pacer_tick(&p, &in).action == PORTICO_WINDOW_PACE_PAINT);
+    }
+}
+
+static void test_active_timer_wakes_from_static(void) {
+    portico_window_pacer p;
+    portico_window_pacer_init(&p);
+    portico_window_pace_inputs in = base_inputs(NS_PER_S);
+    in.has_host_content = true;
+    in.have_pulse_source = false;
+    in.refresh_ns = HZ60_NS;
+    in.frame_policy = PORTICO_WINDOW_FRAME_STATIC;
+    OT_REQUIRE(portico_window_pacer_tick(&p, &in).wait_timeout_ns > HZ60_NS);
+    in.now_ns += NS_PER_MS;
+    in.frame_policy = PORTICO_WINDOW_FRAME_SKIP;
+    portico_window_pace_decision d = portico_window_pacer_tick(&p, &in);
+    OT_EXPECT(d.action == PORTICO_WINDOW_PACE_SKIP && d.wait_timeout_ns == HZ60_NS);
+    in.now_ns += NS_PER_MS;
+    in.frame_policy = PORTICO_WINDOW_FRAME_PRESENT;
+    d = portico_window_pacer_tick(&p, &in);
+    OT_EXPECT(d.paint_deferred && d.wait_timeout_ns == HZ60_NS - NS_PER_MS);
+    in.now_ns += d.wait_timeout_ns;
+    OT_EXPECT(portico_window_pacer_tick(&p, &in).action == PORTICO_WINDOW_PACE_PAINT);
+}
+
 int main(void) {
-    test_timer_deferred_resize();
+    check_timer_deferred_resize(PORTICO_WINDOW_FRAME_STATIC);
+    check_timer_deferred_resize(PORTICO_WINDOW_FRAME_SKIP);
+    test_frame_policy();
+    test_active_timer_wakes_from_static();
     test_canvas_redraw_replaces_only_a_bufferless_grant();
     test_motion_coalescing_while_pulse_pending();
     test_time_source_is_named();

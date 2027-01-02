@@ -42,7 +42,8 @@ typedef struct wp_pace_trace_sample {
         struct {
             portico_window_pace_action action;
             bool request, pending, fired, damaged, forced, host_animation, ui_animation;
-            bool host_skip, host_static, has_content, input, caret, pulse_without_buffer;
+            portico_window_frame_policy frame_policy;
+            bool has_content, input, caret, pulse_without_buffer;
             int64_t build_ns;
         } decision;
         struct {

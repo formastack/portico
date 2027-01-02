@@ -1,6 +1,7 @@
 /* Headless platform state, event folding and main-thread wakeups. */
 #include <portico/window/headless.h>
 
+#include "frame/display_pacer.h"
 #include "input/event_internal.h"
 #include "input/platform_input.h"
 #include "input/platform_text.h"
@@ -39,8 +40,7 @@ struct portico_window_headless {
     bool need_full_damage;
     bool last_presented;
     bool anim_requested;
-    bool mark_static;
-    bool skip_render;
+    portico_window_frame_policy frame_policy;
     uint32_t last_clear_color;
     uint64_t frame_count;
     uint64_t event_sequence;
@@ -167,16 +167,9 @@ void portico_window_headless__request_animation_frame(void) {
         g_active_hl->anim_requested = true;
 }
 
-void portico_window_headless__record_mark_static(void) {
+void portico_window_headless__set_frame_policy(portico_window_frame_policy policy) {
     if (g_active_hl)
-        g_active_hl->mark_static = true;
-}
-
-void portico_window_headless__request_frame_skip_render(void) {
-    if (g_active_hl) {
-        g_active_hl->skip_render = true;
-        g_active_hl->anim_requested = true;
-    }
+        g_active_hl->frame_policy = policy;
 }
 
 static portico_window_headless *hl_find_live_locked(portico_window_headless *candidate) {
@@ -549,8 +542,7 @@ PORTICO_WINDOW_API bool portico_window_headless_step(portico_window_headless *s,
     }
 
     s->anim_requested = false;
-    s->mark_static = false;
-    s->skip_render = false;
+    s->frame_policy = PORTICO_WINDOW_FRAME_PRESENT;
 
     s->input.display_size = (portico_window_point){(float)s->width, (float)s->height};
     s->input.dt_seconds = (isfinite(dt_seconds) && dt_seconds > 0.0f) ? dt_seconds : HL_DEFAULT_DT;
@@ -560,13 +552,10 @@ PORTICO_WINDOW_API bool portico_window_headless_step(portico_window_headless *s,
     if (report.clear_color != s->last_clear_color)
         s->need_full_damage = true;
 
-    const bool had_input = s->has_input_delta;
-
-    const bool allow_static = s->mark_static && !s->anim_requested;
-    const bool can_skip = (allow_static || s->skip_render) && !s->need_full_damage && !had_input &&
-                          !had_posted && !report.damaged && s->hooks.allow_skip;
-    if (can_skip) {
-
+    const bool invalidated =
+        s->need_full_damage || s->has_input_delta || had_posted || report.damaged;
+    if (s->hooks.allow_skip &&
+        portico_window_frame_can_skip(s->frame_policy, s->anim_requested, invalidated)) {
         hl_clear_edge_input(s);
         s->last_presented = false;
         s->frame_count++;

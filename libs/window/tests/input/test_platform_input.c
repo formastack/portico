@@ -60,7 +60,7 @@ static void test_native_input(void) {
     unsigned events = 0;
     portico_window__event_seam_configure(rewrite_input, &events);
     portico_window_emit_pointer(&acc, PORTICO_WINDOW_EVENT_POINTER_MOVE, 8, 9);
-    OT_EXPECT(!portico_window_input_active(&acc, &x, &y));
+    OT_EXPECT(!portico_window_input_changed(&acc, &x, &y));
     portico_window_emit_button(
         &acc, (portico_window_event_button){
                   .button = PORTICO_WINDOW_BUTTON_LEFT, .pressed = true, .x = 6, .y = 7});
@@ -73,7 +73,7 @@ static void test_native_input(void) {
         &acc, (portico_window_event_preedit){.utf8 = "ime", .cursor = 5, .sel_lo = 1, .sel_hi = 7});
     portico_window__event_seam_clear();
     OT_EXPECT(events == 7);
-    OT_EXPECT(portico_window_input_active(&acc, &x, &y) && x == 12 && y == 7);
+    OT_EXPECT(portico_window_input_changed(&acc, &x, &y) && x == 12 && y == 7);
 
     portico_window_input_drain(&acc, &in, size, 0.25f);
     OT_EXPECT(in.display_size.x == 800 && in.display_size.y == 600 && in.dt_seconds == 0.25f);
@@ -91,9 +91,25 @@ static void test_native_input(void) {
     OT_EXPECT(in.scroll_pixels_x == 0 && in.scroll_pixels_y == 0);
     OT_EXPECT(in.key_count == 0 && portico_window_input_key_down(&in, 'b'));
     OT_EXPECT(in.text_utf8[0] == '\0' && strcmp(in.preedit_utf8, "ime") == 0);
+    OT_EXPECT(portico_window_input_held(&acc));
+    OT_EXPECT(!portico_window_input_changed(&acc, &x, &y));
     portico_window_emit_preedit(&acc, (portico_window_event_preedit){.utf8 = ""});
+    OT_EXPECT(portico_window_input_changed(&acc, &x, &y));
+    portico_window_input_drain(&acc, &in, size, 0.5f);
+    OT_EXPECT(!in.preedit_utf8[0] && !portico_window_input_discrete(&acc));
+    portico_window_emit_modifiers(&acc, PORTICO_WINDOW_MOD_SHIFT);
     OT_EXPECT(!portico_window_input_discrete(&acc));
-    OT_EXPECT(portico_window_input_active(&acc, &x, &y));
+    portico_window_emit_modifiers(&acc, 0);
+    OT_EXPECT(portico_window_input_changed(&acc, &x, &y));
+    portico_window_input_drain(&acc, &in, size, 0.5f);
+    OT_EXPECT(!in.mods && !portico_window_input_discrete(&acc));
+    portico_window_emit_preedit(&acc, (portico_window_event_preedit){.utf8 = "ime"});
+    portico_window_input_drain(&acc, &in, size, 0.5f);
+    portico_window_clear_preedit(&acc);
+    OT_EXPECT(portico_window_input_changed(&acc, &x, &y));
+    portico_window_input_drain(&acc, &in, size, 0.5f);
+    portico_window_clear_preedit(&acc);
+    OT_EXPECT(!in.preedit_utf8[0] && !portico_window_input_discrete(&acc));
 }
 
 /* Compare the bounded history against an independent, unbounded level model. */

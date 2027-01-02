@@ -85,7 +85,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_window_headless_pixel_size` | Query the current physical pixel dimensions of the backing canvas/surface. |
 | `portico_window_headless_is_closed` | True once CLOSE was delivered or portico_window_close() / portico_app_quit() was called during a step. |
 | `portico_window_headless_frame_count` | Number of frames stepped so far. |
-| `portico_window_headless_last_presented` | True when the most recent step produced a presented frame (false when skipped via portico_window_record_mark_static or skip_render). |
+| `portico_window_headless_last_presented` | True when the most recent step produced a presented frame (false when skipped via portico_window_set_frame_policy). |
 | `portico_window_headless_a11y_walk` | Walk the activated UI snapshot's semantic/accessibility tree. |
 | `portico_window_headless_a11y_activate` | Activate one semantic node (same verb as assistive technology). |
 | `portico_window_headless_a11y_focus` | Move keyboard focus to one semantic node without activating it. |
@@ -101,8 +101,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_window_now_ns` | Monotonic time in nanoseconds: the clock every pacing deadline and wake timer in this library uses (CLOCK_MONOTONIC on POSIX, QueryPerformanceCounter on Windows). |
 | `portico_window_request_animation_frame` | Request one more frame at the backend's active animation cadence. |
 | `portico_window_schedule_wake_ms` | Schedule a one-shot wake of the main event loop after at most `delay_ms` milliseconds (ADR-0178). |
-| `portico_window_record_mark_static` | Declare the current frame's recorded host canvas content static. |
-| `portico_window_request_frame_skip_render` | Zero-render skip for hosts with a record callback: after a build in which the host knows the canvas content is unchanged *and* it still wants the active-rate cadence to continue, call this instead of (not in addition to) portico_window_record_mark_static. |
+| `portico_window_set_frame_policy` | Declare the rendering and pacing policy for the current frame (ADR-0008). |
 | `portico_window_post_to_main_thread` | Post fn(user) to the window main thread. |
 | `portico_window_run` | Run one window loop on the calling thread. |
 
@@ -112,7 +111,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 |--------|-------------|
 | `portico_window_get_state` | Return the applied frame owner, state and available controls for the active window. |
 | `portico_window_get_frame_hints` | Return the active window's applied edge, suspension and control hints. |
-| `portico_window_set_caption_regions` | Publish the painted caption geometry on each build, or pass nullptr to clear it. |
+| `portico_window_set_caption_regions` | Publish the painted caption geometry on each build, or pass nullptr to clear it and opt out of framework-managed caption gestures. |
 | `portico_window_show_window_menu` | Only during a secondary pointer press, in surface-local logical pixels. |
 | `portico_window_start_resize` | Start a client-frame resize on a primary pointer press. |
 | `portico_window_minimize` | Minimize (iconify) the active window. |
@@ -128,6 +127,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_window_set_min_size` |  |
 | `portico_window_set_max_size` |  |
 | `portico_window_get_geometry` | Snapshot of the active window's logical geometry. |
+| `portico_window_get_native_surface` | Query the active window's borrowed native surface handles on the window event thread (ADR-0008). |
 | `portico_window_query_system_locale` | Query the user's preferred system locale as a NUL-terminated BCP-47 tag (e.g. "zh-CN", "en-US"). |
 | `portico_window_activate_with_token` | Submit a launcher-provided token to the active window on the event thread. |
 | `portico_window_create_activation_token` |  |
@@ -201,7 +201,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_render_headless_read_pixels` | Copy the most recently presented frame as tightly-packed RGBA8 bytes (width * height * 4 bytes) into `out_rgba`. |
 | `portico_render_headless_is_closed` | True once CLOSE was delivered or portico_window_close() / portico_app_quit() was called during a step. |
 | `portico_render_headless_frame_count` | Number of frames stepped so far. |
-| `portico_render_headless_last_presented` | True when the most recent step produced a presented frame (false when skipped via portico_window_record_mark_static or skip_render). |
+| `portico_render_headless_last_presented` | True when the most recent step produced a presented frame (false when skipped via portico_window_set_frame_policy). |
 | `portico_render_headless_a11y_walk` | Walk the activated UI snapshot's semantic/accessibility tree. |
 | `portico_render_headless_a11y_activate` | Activate one semantic node (same verb as assistive technology). |
 | `portico_render_headless_a11y_focus` | Move keyboard focus to one semantic node without activating it. |
@@ -339,6 +339,7 @@ sentence of its header comment. The headers remain the authoritative contract.
 | `portico_ui_get_response` |  |
 | `portico_ui_get_cursor_hint` | Resolved semantic cursor for the frame (authoritative after portico_ui_end). |
 | `portico_ui_focused` |  |
+| `portico_ui_focused_role` | Semantic role of the currently focused widget, or PORTICO_UI_ROLE_NONE when nothing is focused. |
 | `portico_ui_set_focus` |  |
 | `portico_ui_active` |  |
 | `portico_ui_caret_rect` | Caret rect of the focused text widget in UI-space, zero when none. |

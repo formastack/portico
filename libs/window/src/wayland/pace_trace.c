@@ -54,19 +54,21 @@ static int format_event(char *line, size_t capacity, const wp_pace_trace_sample 
     case WP_PACE_TRACE_DISCARDED:
         return snprintf(line, capacity, "discarded feedback=%" PRIu32, s->feedback_id);
     case WP_PACE_TRACE_DECISION:
-        return snprintf(
-            line, capacity,
-            "decision action=%s request=%d pending=%d fired=%d "
-            "damaged=%d forced=%d host_animation=%d ui_animation=%d host_skip=%d "
-            "host_static=%d has_content=%d input=%d caret=%d bufferless=%d build_ns=%" PRId64,
-            s->decision.action == PORTICO_WINDOW_PACE_PAINT  ? "paint"
-            : s->decision.action == PORTICO_WINDOW_PACE_SKIP ? "skip"
-                                                             : "quiesce",
-            s->decision.request, s->decision.pending, s->decision.fired, s->decision.damaged,
-            s->decision.forced, s->decision.host_animation, s->decision.ui_animation,
-            s->decision.host_skip, s->decision.host_static, s->decision.has_content,
-            s->decision.input, s->decision.caret, s->decision.pulse_without_buffer,
-            s->decision.build_ns);
+        return snprintf(line, capacity,
+                        "decision action=%s request=%d pending=%d fired=%d "
+                        "damaged=%d forced=%d host_animation=%d ui_animation=%d frame_policy=%s "
+                        "has_content=%d input=%d caret=%d bufferless=%d build_ns=%" PRId64,
+                        s->decision.action == PORTICO_WINDOW_PACE_PAINT  ? "paint"
+                        : s->decision.action == PORTICO_WINDOW_PACE_SKIP ? "skip"
+                                                                         : "quiesce",
+                        s->decision.request, s->decision.pending, s->decision.fired,
+                        s->decision.damaged, s->decision.forced, s->decision.host_animation,
+                        s->decision.ui_animation,
+                        s->decision.frame_policy == PORTICO_WINDOW_FRAME_SKIP     ? "skip"
+                        : s->decision.frame_policy == PORTICO_WINDOW_FRAME_STATIC ? "static"
+                                                                                  : "present",
+                        s->decision.has_content, s->decision.input, s->decision.caret,
+                        s->decision.pulse_without_buffer, s->decision.build_ns);
     }
     return -1;
 }

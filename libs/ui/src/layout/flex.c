@@ -358,7 +358,7 @@ optics_gfx_point portico_ui__flex_measure(portico_ui_node *n) {
      * actually be given. Reserving it only at arrange time clips the last
      * few pixels of every intrinsically sized row (a trailing badge, a right
      * aligned value) under the thumb. */
-    if (n->is_scroll) {
+    if (portico_ui__scroll_bar_visible(n)) {
         float view = (n->axis == PORTICO_UI_COLUMN) ? n->fixed_h : n->fixed_w;
         float view_inner = view - ((n->axis == PORTICO_UI_COLUMN) ? pv : ph);
         if (view > 0.0f && portico_ui__scroll_overflows(main, view_inner)) {
@@ -401,7 +401,8 @@ void portico_ui__flex_arrange(portico_ui_node *n, optics_gfx_rect inner) {
     /* Reserve trailing space for scrollbar + edge inset + content gap so
      * content never renders underneath or crowds the thumb. Trailing scroll
      * padding already counts toward this reservation. */
-    if (n->is_scroll && ax == PORTICO_UI_COLUMN && portico_ui__scroll_overflows(base, inner_main)) {
+    if (portico_ui__scroll_bar_visible(n) && ax == PORTICO_UI_COLUMN &&
+        portico_ui__scroll_overflows(base, inner_main)) {
         const float reserve = portico_ui__scrollbar_reserve(&n->ui->theme);
         n->scroll_gutter = reserve;
         inner.w -= fmaxf(0.0f, reserve - n->pad.right);

@@ -49,6 +49,20 @@ pub use pacing::*;
 pub use runner::*;
 pub use theme::*;
 
+/// Version of the native headers used to generate these bindings.
+pub const HEADER_VERSION: (u32, u32, u32) = (
+    sys::PORTICO_WINDOW_VERSION_MAJOR,
+    sys::PORTICO_WINDOW_VERSION_MINOR,
+    sys::PORTICO_WINDOW_VERSION_PATCH,
+);
+
+/// Check that the loaded `libportico_window` matches the compiled headers exactly.
+#[must_use]
+pub fn version_matches_headers() -> bool {
+    let (major, minor, patch) = HEADER_VERSION;
+    version_check(major, minor, patch)
+}
+
 /// Library version string returned by `libportico_window`.
 pub fn version() -> &'static str {
     unsafe {

@@ -274,7 +274,7 @@ pub fn package(component: &str, deps: &[&str]) -> Package {
     Package::Meson(build)
 }
 
-fn rpaths(paths: &str) {
+fn rpaths_inner(paths: &str, republish: bool) {
     let os = env::var("CARGO_CFG_TARGET_OS");
     // Android packages carry their own libraries. Keep build-host paths
     // out of the ELF and out of transitive DEP_*_RPATHS metadata.
@@ -283,7 +283,9 @@ fn rpaths(paths: &str) {
     } else {
         paths
     };
-    println!("cargo:rpaths={paths}");
+    if republish {
+        println!("cargo:rpaths={paths}");
+    }
     if paths.is_empty() || os.as_deref() == Ok("windows") {
         return;
     }
@@ -291,14 +293,43 @@ fn rpaths(paths: &str) {
         println!("cargo:rustc-link-arg=-Wl,--disable-new-dtags");
     }
     for dir in paths.split(';') {
-        println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+        if !dir.is_empty() {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+        }
     }
+}
+
+fn rpaths(paths: &str) {
+    rpaths_inner(paths, true);
+}
+
+fn merge_rpath_values<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
+    let mut dirs: Vec<&'a str> = Vec::new();
+    for raw in values {
+        for dir in raw.split(';').filter(|d| !d.is_empty()) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    dirs.join(";")
 }
 
 /// Relay runtime paths from a native dependency to a Rust wrapper and its tests.
 pub fn relay(component: &str) {
     println!("cargo:rerun-if-changed=build.rs");
     rpaths(&env::var(format!("DEP_PORTICO_{component}_RPATHS")).unwrap_or_default());
+}
+
+/// Relay runtime library search paths from one or more Cargo `DEP_*_RPATHS`
+/// environment variables into linker `-Wl,-rpath` arguments, deduplicated in
+/// order (ADR-0008). When `republish` is true, also emits `cargo:rpaths=...`
+/// for downstream crates that declare `links = ...`.
+pub fn relay_deps(deps: &[&str], republish: bool) {
+    println!("cargo:rerun-if-changed=build.rs");
+    let raw: Vec<String> = deps.iter().filter_map(|var| env::var(var).ok()).collect();
+    let merged = merge_rpath_values(raw.iter().map(String::as_str));
+    rpaths_inner(&merged, republish);
 }
 
 fn stage_windows_dll(lib: &Path, stem: &str, version: &str) {
@@ -522,5 +553,14 @@ mod tests {
             super::static_library("portico_audio", "linux"),
             "static:-bundle=portico_audio"
         );
+    }
+
+    #[test]
+    fn merge_rpath_values_deduplicates_preserving_order() {
+        assert_eq!(
+            super::merge_rpath_values(["/a;/b;;", "/b;/c", "", "/a;/d"]),
+            "/a;/b;/c;/d"
+        );
+        assert_eq!(super::merge_rpath_values(["", ";;"]), "");
     }
 }

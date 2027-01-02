@@ -15,16 +15,25 @@ void portico_window_schedule_wake_ms_cocoa(uint32_t delay_ms) {
         portico_window_wake_merge(pl->wake_deadline_ns, portico_window_now_ns(), delay_ms);
 }
 
-void portico_window_record_mark_static_cocoa(void) {
+void portico_window_set_frame_policy_cocoa(portico_window_frame_policy policy) {
     PorticoWindowPlatform *pl = cocoa_active_platform();
     if (pl)
-        pl->record_static = true;
+        pl->frame_policy = policy;
 }
 
-void portico_window_request_frame_skip_render_cocoa(void) {
+bool portico_window_get_native_surface_cocoa(portico_window_surface *out) {
     PorticoWindowPlatform *pl = cocoa_active_platform();
-    if (pl)
-        pl->frame_skip_render = true;
+    if (!pl || !pl->view || ![pl->view.layer isKindOfClass:[CAMetalLayer class]])
+        return false;
+    NSRect backing = [pl->view convertRectToBacking:[pl->view bounds]];
+    *out = (portico_window_surface){
+        .kind = PORTICO_WINDOW_SURFACE_COCOA,
+        .window = (__bridge void *)pl->view.layer,
+        .width = backing.size.width > 1.0 ? (uint32_t)backing.size.width : 1u,
+        .height = backing.size.height > 1.0 ? (uint32_t)backing.size.height : 1u,
+        .scale = pl->scale,
+    };
+    return true;
 }
 
 /* All portico_window_* APIs operate on cocoa_active_platform() — the platform the active

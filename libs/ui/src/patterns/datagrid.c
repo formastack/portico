@@ -217,7 +217,7 @@ portico_ui_datagrid_action portico_ui_datagrid(portico_ui *ui,
     portico_ui_scroll_begin(
         ui, &(portico_ui_scroll_opts){
                 .box = {.id = "grid_hdr_scroll", .width = total_table_w, .height = header_h},
-                .autohide = true,
+                .scrollbar = PORTICO_UI_SCROLLBAR_HIDDEN,
             });
     portico_ui_scroll_to(
         ui, &(portico_ui_scroll_to_opts){.id = "grid_hdr_scroll", .x = scroll_x, .y = 0.0f});
@@ -315,7 +315,7 @@ portico_ui_datagrid_action portico_ui_datagrid(portico_ui *ui,
     portico_ui_scroll_begin(
         ui, &(portico_ui_scroll_opts){
                 .box = {.id = "grid_scroll", .width = total_table_w, .height = body_h},
-                .autohide = true,
+                .scrollbar = PORTICO_UI_SCROLLBAR_AUTO,
             });
 
     portico_ui_column_begin(ui, &(portico_ui_layout_opts){

@@ -563,13 +563,22 @@ pub struct SelectableOpts {
     pub overflow: TextOverflow,
 }
 
-/// Orthogonal options for [`crate::Frame::slider_with`].
+/// Orthogonal options for [`crate::Frame::slider_with`] and
+/// [`crate::Frame::slider_response`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SliderOpts {
     /// Discrete step size (`0.0` = continuous).
     pub step: f32,
     /// Vertical slider orientation when `true`; horizontal when `false`.
     pub vertical: bool,
+    /// Knob diameter in logical px for drag-travel math and default skin:
+    /// `0.0` = theme default, `> 0.0` = explicit extent, `< 0.0` = zero inset
+    /// (ADR-0008).
+    pub knob_size: f32,
+    /// When `true`, run full layout, pointer/keyboard interaction, easing,
+    /// feedback, and `ROLE_SLIDER` semantics without emitting default skin
+    /// draw commands (ADR-0008).
+    pub custom_paint: bool,
 }
 
 /// Orthogonal options for [`crate::Frame::textedit`].

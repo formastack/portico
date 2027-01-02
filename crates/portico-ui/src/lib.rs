@@ -80,7 +80,7 @@ pub mod view;
 pub use a11y::{A11yNode, A11yRole, AnnouncementPriority, a11y_flags};
 pub use builders::{
     ButtonBuilder, ImageBuilder, ImageFit, LabelBuilder, ScrollAnchor, ScrollBuilder,
-    SelectableBuilder, SpanHit, TextEditBuilder, TextSpan, ViewportBuilder,
+    ScrollbarPolicy, SelectableBuilder, SpanHit, TextEditBuilder, TextSpan, ViewportBuilder,
 };
 pub use context::{Ui, UiContext};
 pub use error::{Error, GfxDiagnostic};
@@ -103,6 +103,20 @@ pub use types::{
     Rect, Response, SelectableOpts, SkinFn, SliderOpts, Stats, StyleResolved, TextEditOpts,
     TextLine, TextMetrics, WidgetContent, WidgetKind, WidgetRecord, WidgetState,
 };
+
+/// Version of the native headers used to generate these bindings.
+pub const HEADER_VERSION: (u32, u32, u32) = (
+    sys::PORTICO_UI_VERSION_MAJOR,
+    sys::PORTICO_UI_VERSION_MINOR,
+    sys::PORTICO_UI_VERSION_PATCH,
+);
+
+/// Check that the loaded `libportico_ui` matches the compiled headers exactly.
+#[must_use]
+pub fn version_matches_headers() -> bool {
+    let (major, minor, patch) = HEADER_VERSION;
+    version_check(major as i32, minor as i32, patch as i32)
+}
 
 /// The ui version string reported by the linked C library.
 pub fn version() -> &'static str {

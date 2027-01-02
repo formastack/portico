@@ -87,12 +87,15 @@ portico_window_pick_save_path(const portico_window_file_dialog_opts *opts);
 portico_window_pick_files(const portico_window_file_dialog_opts *opts);
 
 /* Convert a `file://` URI (as returned by the pickers above) into a local
- * filesystem path, percent-decoding %XX escapes. Returns 0 on success.
- * Returns -1 for invalid arguments or a URI that is not `file://`,
- * -2 for a non-empty authority component (`file://host/...` is a remote
- * resource, not a local path), -3 for a malformed escape or encoded NUL, and -4 when
- * out_cap is too small for the decoded path. Non-ASCII bytes pass through verbatim: the portal
- * emits percent-encoded ASCII, and a host supplying raw UTF-8 gets it back. */
+ * filesystem path in the host OS's native syntax, percent-decoding %XX escapes
+ * (ADR-0008). On Windows, RFC 8089 drive-letter URIs (`file:///C:/dir/a.txt`)
+ * strip the leading slash and normalize `/` to `\` (`C:\dir\a.txt`).
+ * Returns 0 on success, -1 for invalid arguments or a URI that is not
+ * `file://`, -2 for a non-empty authority component (`file://host/...` is a
+ * remote resource, not a local path), -3 for a malformed escape or encoded NUL,
+ * and -4 when out_cap is too small for the decoded path. Non-ASCII bytes pass
+ * through verbatim: the portal emits percent-encoded ASCII, and a host
+ * supplying raw UTF-8 gets it back. */
 typedef struct portico_window_file_uri_to_path_opts {
     const char *uri;
     char *out_path;

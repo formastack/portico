@@ -13,16 +13,24 @@ static struct wl_resource *seat, *pointer, *touch, *content;
 static struct wl_resource *tablet_seat, *tool, *tablet;
 static struct zwp_tablet_v2 *tablet_proxy;
 static uint32_t ack, requested, move_serial, resize_serial, edge;
-static unsigned resizes, acknowledgements;
+static unsigned resizes, acknowledgements, maximize_requests, unmaximize_requests;
 static uint32_t menu_serial;
 static int32_t menu_x, menu_y;
+static portico_window_cursor frame_cursor;
 static bool headless;
 
 bool portico_window_headless__active(void) {
     return headless;
 }
 /* No cursor surfaces or selection managers in this private connection. */
-void wp_cursor_focus(void *, struct zwp_tablet_tool_v2 *, uint32_t, bool) {}
+void wp_cursor_focus(void *user, struct zwp_tablet_tool_v2 *tool, uint32_t serial, bool focused) {
+    (void)serial;
+    if (!tool && user)
+        ((wp_platform *)user)->mouse.focused = focused;
+}
+void portico_window_cursor_frame(portico_window_cursor shape) {
+    frame_cursor = shape;
+}
 void wp_cursor_set_locked(wp_platform *, bool) {}
 void wp_cursor_reset(wp_cursor_target *) {}
 void wp_maybe_create_data_device(wp_platform *) {}
@@ -81,6 +89,10 @@ static int dispatch(const void *impl, void *object, uint32_t opcode, const struc
     } else if (!strcmp(msg->name, "resize")) {
         resize_serial = args[1].u;
         edge = args[2].u;
+    } else if (!strcmp(msg->name, "set_maximized")) {
+        ++maximize_requests;
+    } else if (!strcmp(msg->name, "unset_maximized")) {
+        ++unmaximize_requests;
     } else if (!strcmp(msg->name, "destroy"))
         wl_resource_destroy(resource);
     else
@@ -290,6 +302,79 @@ static void exercise_grabs(wp_platform *pl) {
         OT_EXPECT(!resize_serial && !pl->acc.down[PORTICO_WINDOW_BUTTON_LEFT] &&
                   !pl->acc.pressed[PORTICO_WINDOW_BUTTON_LEFT]);
     }
+
+    /* Declarative Wayland CSD caption regions (ADR-0007): resize cursors,
+     * interactive resize/move, double-click maximize, right-click window menu,
+     * pass-through on maximize/client rects, and clean opt-out via nullptr. */
+    const portico_window_rect drag[] = {{20.0f, 0.0f, 400.0f, 40.0f}};
+    portico_window_set_caption_regions(&(portico_window_set_caption_regions_opts){
+        .drag = drag,
+        .drag_count = 1,
+        .maximize = {440.0f, 8.0f, 32.0f, 24.0f},
+        .resize_border = 8.0f,
+    });
+    pl->acc = (portico_window_accum){};
+    frame_cursor = PORTICO_WINDOW_CURSOR_DEFAULT;
+    move_serial = resize_serial = edge = menu_serial = 0;
+    maximize_requests = unmaximize_requests = 0;
+    unsigned before_presses = presses;
+
+    /* Corner hover sets diagonal resize cursor; interior clears it. */
+    wl_pointer_send_enter(pointer, 80, content, wl_fixed_from_int(2), wl_fixed_from_int(2));
+    events();
+    OT_EXPECT(frame_cursor == PORTICO_WINDOW_CURSOR_RESIZE_NWSE);
+
+    /* Primary click on resize edge triggers xdg_toplevel.resize and is consumed. */
+    wl_pointer_send_button(pointer, 81, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+    wl_pointer_send_button(pointer, 82, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    events();
+    requests();
+    OT_EXPECT(resize_serial == 81 && edge == XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
+    OT_EXPECT(presses == before_presses && !pl->acc.pressed[PORTICO_WINDOW_BUTTON_LEFT] &&
+              !pl->acc.released[PORTICO_WINDOW_BUTTON_LEFT]);
+
+    /* Move onto drag strip: cursor returns to DEFAULT; single click moves;
+     * second click within double-click window maximizes. */
+    wl_pointer_send_motion(pointer, 0, wl_fixed_from_int(100), wl_fixed_from_int(20));
+    events();
+    OT_EXPECT(frame_cursor == PORTICO_WINDOW_CURSOR_DEFAULT);
+    wl_pointer_send_button(pointer, 83, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+    wl_pointer_send_button(pointer, 84, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    events();
+    requests();
+    OT_EXPECT(move_serial == 83 && maximize_requests == 0 && presses == before_presses);
+    wl_pointer_send_button(pointer, 85, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+    wl_pointer_send_button(pointer, 86, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    events();
+    requests();
+    OT_EXPECT(maximize_requests == 1 && presses == before_presses &&
+              !pl->acc.pressed[PORTICO_WINDOW_BUTTON_LEFT] &&
+              !pl->acc.released[PORTICO_WINDOW_BUTTON_LEFT]);
+
+    /* Secondary click on drag strip opens window menu and is consumed. */
+    wl_pointer_send_button(pointer, 87, 0, BTN_RIGHT, WL_POINTER_BUTTON_STATE_PRESSED);
+    wl_pointer_send_button(pointer, 88, 0, BTN_RIGHT, WL_POINTER_BUTTON_STATE_RELEASED);
+    events();
+    requests();
+    OT_EXPECT(menu_serial == 87 && menu_x == 100 && menu_y == 20 &&
+              !pl->acc.pressed[PORTICO_WINDOW_BUTTON_RIGHT]);
+
+    /* Click on maximize button passes through to UI on Wayland (client owns it). */
+    wl_pointer_send_motion(pointer, 0, wl_fixed_from_int(450), wl_fixed_from_int(16));
+    wl_pointer_send_button(pointer, 89, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+    wl_pointer_send_button(pointer, 90, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    events();
+    OT_EXPECT(presses == before_presses + 1 && pl->acc.pressed[PORTICO_WINDOW_BUTTON_LEFT]);
+
+    /* Pointer leave clears edge resize cursor; nullptr opts out completely. */
+    wl_pointer_send_motion(pointer, 0, wl_fixed_from_int(638), wl_fixed_from_int(100));
+    events();
+    OT_EXPECT(frame_cursor == PORTICO_WINDOW_CURSOR_RESIZE_EW);
+    wl_pointer_send_leave(pointer, 91, content);
+    events();
+    OT_EXPECT(frame_cursor == PORTICO_WINDOW_CURSOR_DEFAULT);
+    portico_window_set_caption_regions(nullptr);
+    OT_EXPECT(!pl->caption_managed);
 }
 
 static void configure(uint32_t serial) {

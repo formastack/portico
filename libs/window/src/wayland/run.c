@@ -89,10 +89,9 @@ static void wp_trace_decision(wp_pace_trace *trace, uint64_t token,
                                                    .forced = in->surface_needs_paint,
                                                    .host_animation = in->host_animating,
                                                    .ui_animation = in->ui_animating,
-                                                   .host_skip = in->host_skip_render,
-                                                   .host_static = in->host_static,
+                                                   .frame_policy = in->frame_policy,
                                                    .has_content = in->has_host_content,
-                                                   .input = in->input_active,
+                                                   .input = in->input_held || in->input_changed,
                                                    .caret = in->caret_ticking,
                                                    .pulse_without_buffer = in->pulse_without_buffer,
                                                    .build_ns = build_ns}});
@@ -227,7 +226,7 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
      * owns the whole decision: paint, skip, or quiesce — plus the poll budget.
      * Two properties are structural, not incidental:
      *
-     *   - A zero-render skip (portico_window_request_frame_skip_render) advances the
+     *   - A zero-render skip (PORTICO_WINDOW_FRAME_SKIP) advances the
      *     cadence exactly like a paint. The pulse train, not an arithmetic
      *     deadline derived from the last *paint*, is the schedule, so the
      *     deadline can never land in the past and spin a core.
@@ -398,14 +397,15 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
             continue;
         }
 
-        bool input_active = portico_window_input_active(&pl.acc, &prev_cx, &prev_cy);
+        const bool input_changed = portico_window_input_changed(&pl.acc, &prev_cx, &prev_cy);
+        const bool input_held = portico_window_input_held(&pl.acc);
 
         /* --- 3. Anything to do this iteration? -------------------------
          * Fully quiesced with no wake reason: no build, no GPU, straight back
          * to poll(). A non-input event (theme change, a11y, configure/scale)
          * or a due host deadline runs one build so ui/host see the new state. */
-        if (quiesced && !input_active && !pulse_fired && !woke_on_event && !host_wake_due &&
-            !pl.animation_frame_requested && !pl.configure_needs_build) {
+        if (quiesced && !input_held && !input_changed && !pulse_fired && !woke_on_event &&
+            !host_wake_due && !pl.animation_frame_requested && !pl.configure_needs_build) {
             if (pl.hints.suspended)
                 continue;
             portico_window_pace_inputs idle_in = {
@@ -523,7 +523,7 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
         /* --- 6. Pace ---------------------------------------------------
          * The pacer decides paint / skip / quiesce and the next budget. The
          * paint/skip precedence is unchanged from the previous loop; only the
-         * schedule moved into the pacer. Note that portico_window_request_frame_skip_render
+         * schedule moved into the pacer. Note that PORTICO_WINDOW_FRAME_SKIP
          * is the more specific promise and outranks a stale animation request,
          * while chrome damage, a resize, and the not-yet-presented latch still
          * force a real paint because they change what is on screen. */
@@ -550,21 +550,16 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
             .pulse_without_buffer = pl.frame_cb_pending && !pulse_from_paint,
             .have_pulse_source = true,
             .time_source = PORTICO_WINDOW_TIME_COMPOSITOR,
-            .input_active = input_active,
+            .input_held = input_held,
             .host_animating = host_animating,
-            .host_skip_render = pl.frame_skip_render && !(frame_only && input_active),
-            .host_static = pl.record_static && !(frame_only && input_active),
+            .input_changed = input_changed,
+            .frame_policy = portico_window_take_frame_policy(&pl.frame_policy),
             .has_host_content = has_host_content,
             .chrome_damaged = chrome_damaged,
             .caret_ticking = caret_ticking,
             .surface_needs_paint = surface_forced,
             .ui_animating = pl.ui_frame.animating,
         };
-        /* The declarations are consumed here and must be re-issued every
-         * frame, so a stale flag can never skip a frame the host wanted
-         * painted. */
-        pl.frame_skip_render = false;
-        pl.record_static = false;
 
         /* Keep servicing explicit host wakes and input while hidden. Map
          * the initial buffer and honour resizes, but park animation pulses
@@ -582,6 +577,11 @@ int portico_window_run_wayland(const portico_window_opts *cfg) {
             wp_trace_decision(pl.pace_trace, pl.pulse_token, &pace_in, &d, build_ns);
         quiesced = d.action == PORTICO_WINDOW_PACE_QUIESCE;
         wait_ns = d.wait_timeout_ns;
+
+        /* A pending real pulse can defer one-shot input or UI damage
+         * beyond the build that consumed it. Keep that invalidation. */
+        if (d.paint_deferred && (chrome_damaged || (has_host_content && input_changed)))
+            surface_needs_paint = true;
 
         /* A bufferless ack here would consume the worker's callback and
          * feedback. Retain the configure and any paint due on an idle tick

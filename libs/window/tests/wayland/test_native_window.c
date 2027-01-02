@@ -31,6 +31,11 @@ static bool attach(void *user, const portico_window_surface *surface) {
     fixture *f = user;
     OT_EXPECT(surface->kind == PORTICO_WINDOW_SURFACE_WAYLAND);
     OT_EXPECT(surface->display && surface->window && surface->scale > 0);
+    portico_window_surface queried = {};
+    OT_EXPECT(portico_window_get_native_surface(&queried));
+    OT_EXPECT(queried.kind == PORTICO_WINDOW_SURFACE_WAYLAND &&
+              queried.display == surface->display && queried.window == surface->window &&
+              queried.width == surface->width && queried.height == surface->height);
     /* A nested loop must leave the original event callbacks intact. */
     OT_EXPECT(portico_window_run(&(portico_window_opts){}) != 0);
     if (f->reject)
@@ -107,7 +112,7 @@ static bool frame(void *user, const portico_window_surface *s, const portico_win
         /* Only on the private compositor. Deliver edges after the current
          * input snapshot and before the next commit can grant another frame.
          * An early wake must leave them intact for the raw callback. */
-        portico_window_record_mark_static();
+        portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_STATIC);
         OT_REQUIRE(test_pointer_move());
         OT_REQUIRE(test_pointer_scroll_and_click());
         OT_REQUIRE(wl_display_roundtrip(s->display) >= 0);

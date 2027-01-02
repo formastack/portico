@@ -235,19 +235,25 @@ static optics_gfx_result capture_node(portico_ui *ui, portico_ui_scene_snapshot 
         const portico_ui_scroll_state *ss =
             n->state_bytes == sizeof(portico_ui_scroll_state) ? n->state : nullptr;
         if (ss) {
-            float width = ui->theme.scrollbar_width;
-            float edge = portico_ui__scrollbar_edge_inset(&ui->theme);
-            float track_y = 0.0f, track_h = 0.0f;
-            portico_ui__scrollbar_track_span(n->final_rect.h, edge, &track_y, &track_h);
-            float x = n->final_rect.x + fmaxf(n->final_rect.w - width - edge, 0.0f);
             entry->is_scroll = true;
-            entry->scroll = (portico_ui_scroll_geometry){
-                .thumb = {x, n->final_rect.y + ss->thumb_y, width, ss->thumb_h},
-                .track = {x, n->final_rect.y + track_y, width, track_h},
-                .offset_y = ss->offset_y,
-                .track_len = ss->track_len,
-                .scroll_range = ss->scroll_range,
-            };
+            if (portico_ui__scroll_bar_visible(n)) {
+                float width = ui->theme.scrollbar_width;
+                float edge = portico_ui__scrollbar_edge_inset(&ui->theme);
+                float track_y = 0.0f, track_h = 0.0f;
+                portico_ui__scrollbar_track_span(n->final_rect.h, edge, &track_y, &track_h);
+                float x = n->final_rect.x + fmaxf(n->final_rect.w - width - edge, 0.0f);
+                entry->scroll = (portico_ui_scroll_geometry){
+                    .thumb = {x, n->final_rect.y + ss->thumb_y, width, ss->thumb_h},
+                    .track = {x, n->final_rect.y + track_y, width, track_h},
+                    .offset_y = ss->offset_y,
+                    .track_len = ss->track_len,
+                    .scroll_range = ss->scroll_range,
+                };
+            } else {
+                entry->scroll = (portico_ui_scroll_geometry){
+                    .offset_y = ss->offset_y,
+                };
+            }
         }
     }
     if (!entry->hit_transparent &&

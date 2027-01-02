@@ -75,6 +75,7 @@ portico_ui_response portico_ui_image(portico_ui *ui, const portico_ui_image_opts
                                       .image = opts->image,
                                       .tint = opts->tint,
                                       .image_fit = opts->fit,
+                                      .image_revision = opts->revision,
                                   },
                           });
 

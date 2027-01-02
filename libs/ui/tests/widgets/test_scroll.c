@@ -1171,6 +1171,80 @@ static void test_scroll_to_cancels_touch_fling(void) {
     portico_ui_release(ui);
 }
 
+static void test_scrollbar_policy_hidden_and_overrides(void) {
+    portico_ui *ui = nullptr;
+    OT_EXPECT(portico_ui_create(&(portico_ui_desc){}, &ui) == OPTICS_GFX_OK);
+
+    portico_ui_theme theme = portico_ui_theme_dark();
+    theme.gap = 0.0f;
+    theme.scrollbar_width = 8.0f;
+    theme.scrollbar_radius = 0.0f;
+    theme.scrollbar_edge_inset = 0.0f;
+    theme.scrollbar_content_gap = 0.0f;
+    theme.color_scrollbar_track = 0;
+    theme.color_scrollbar_thumb = optics_gfx_color_rgba(0, 255, 0, 255);
+    theme.color_scrollbar_thumb_hover = theme.color_scrollbar_thumb;
+    theme.color_scrollbar_thumb_active = theme.color_scrollbar_thumb;
+    theme.scrollbar_auto_hide = false;
+    portico_ui_set_theme(ui, theme);
+
+    portico_ui_input in = {
+        .display_size = {120.0f, 120.0f}, .cursor = {40.0f, 40.0f}, .dt_seconds = 0.016f};
+
+    /* HIDDEN: zero gutter reserved, zero scrollbar chrome drawn, wheel still scrolls. */
+    for (int pass = 0; pass < 2; pass++) {
+        in.scroll_y = pass == 1 ? -1.0f : 0.0f;
+        portico_ui_begin(ui, &in);
+        portico_ui_scroll_begin(ui,
+                                &(portico_ui_scroll_opts){
+                                    .box = {.id = "hidden_sc", .width = 120.0f, .height = 60.0f},
+                                    .scrollbar = PORTICO_UI_SCROLLBAR_HIDDEN,
+                                });
+        portico_ui_column_begin(ui, &(portico_ui_layout_opts){.box = {.height = 200.0f}});
+        portico_ui_close(ui);
+        portico_ui_scroll_end(ui);
+        portico_ui_test_end(ui);
+    }
+    portico_ui_node *sc = portico_ui_node_first_child(portico_ui_root(ui));
+    portico_ui_node *child = sc ? portico_ui_node_first_child(sc) : nullptr;
+    OT_REQUIRE(sc && child);
+    OT_EXPECT_NEAR(portico_ui_node_bounds(child).w, 120.0f, 0.01f);
+    float sy = 0.0f;
+    OT_EXPECT(portico_ui_scroll_offset(
+        ui, &(portico_ui_scroll_offset_opts){.id = "hidden_sc", .out_y = &sy}));
+    OT_EXPECT(sy > 0.0f);
+    OT_EXPECT(!column_has_green(ui, 120, 120, 108, 120, 0, 60));
+
+    /* AUTO overrides theme.scrollbar_auto_hide = false (hidden at rest). */
+    in.scroll_y = 0.0f;
+    portico_ui_begin(ui, &in);
+    portico_ui_scroll_begin(ui, &(portico_ui_scroll_opts){
+                                    .box = {.id = "auto_sc", .width = 120.0f, .height = 60.0f},
+                                    .scrollbar = PORTICO_UI_SCROLLBAR_AUTO,
+                                });
+    portico_ui_column_begin(ui, &(portico_ui_layout_opts){.box = {.height = 200.0f}});
+    portico_ui_close(ui);
+    portico_ui_scroll_end(ui);
+    portico_ui_test_end(ui);
+    OT_EXPECT(!column_has_green(ui, 120, 120, 108, 120, 0, 60));
+
+    /* ALWAYS overrides theme.scrollbar_auto_hide = true (visible at rest). */
+    theme.scrollbar_auto_hide = true;
+    portico_ui_set_theme(ui, theme);
+    portico_ui_begin(ui, &in);
+    portico_ui_scroll_begin(ui, &(portico_ui_scroll_opts){
+                                    .box = {.id = "always_sc", .width = 120.0f, .height = 60.0f},
+                                    .scrollbar = PORTICO_UI_SCROLLBAR_ALWAYS,
+                                });
+    portico_ui_column_begin(ui, &(portico_ui_layout_opts){.box = {.height = 200.0f}});
+    portico_ui_close(ui);
+    portico_ui_scroll_end(ui);
+    portico_ui_test_end(ui);
+    OT_EXPECT(column_has_green(ui, 120, 120, 108, 120, 0, 60));
+
+    portico_ui_release(ui);
+}
+
 int main(void) {
     test_end_anchor_follows_growth_until_user_scrolls_away();
     test_scroll_offset();
@@ -1189,5 +1263,6 @@ int main(void) {
     test_touch_scroll_axis_lock_ignores_perpendicular_drag();
     test_touch_scroll_nested_claims_inner_only();
     test_scroll_to_cancels_touch_fling();
+    test_scrollbar_policy_hidden_and_overrides();
     return OT_REPORT();
 }

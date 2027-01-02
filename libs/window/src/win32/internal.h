@@ -114,19 +114,18 @@ typedef struct w32_platform {
     w32_caption_press *caption_press;
     w32_frame frame;
     bool running;
-    bool resized;                     /* size or scale changed -> resize swapchain */
-    bool minimized;                   /* SIZE_MINIMIZED: no valid render target    */
-    bool force_paint;                 /* WM_PAINT asked for a real frame      */
-    bool animation_frame_requested;   /* host asked for active-rate follow-up */
-    int64_t wake_deadline_ns;         /* earliest host-scheduled wake deadline; 0 = none */
-    bool record_static;               /* host declared this frame's canvas static */
-    bool frame_skip_render;           /* host asked to skip rendering but keep the active cadence */
-    int64_t refresh_ns;               /* learned display period; 0 = unknown   */
-    bool theme_watching;              /* backend theme watch registered       */
-    bool a11y_prefs_watching;         /* backend a11y-pref watch registered   */
-    bool a11y_running;                /* a11y bridge initialised (inert stub) */
-    const portico_window_ui_host *ui; /* live UI host; null before start / after teardown */
-    portico_window_ui_frame ui_frame; /* report of the most recent UI frame */
+    bool resized;                             /* size or scale changed -> resize swapchain */
+    bool minimized;                           /* SIZE_MINIMIZED: no valid render target    */
+    bool force_paint;                         /* WM_PAINT asked for a real frame      */
+    bool animation_frame_requested;           /* host asked for active-rate follow-up */
+    int64_t wake_deadline_ns;                 /* earliest host-scheduled wake deadline; 0 = none */
+    portico_window_frame_policy frame_policy; /* per-frame rendering/pacing policy */
+    int64_t refresh_ns;                       /* learned display period; 0 = unknown   */
+    bool theme_watching;                      /* backend theme watch registered       */
+    bool a11y_prefs_watching;                 /* backend a11y-pref watch registered   */
+    bool a11y_running;                        /* a11y bridge initialised (inert stub) */
+    const portico_window_ui_host *ui;         /* live UI host; null before start / after teardown */
+    portico_window_ui_frame ui_frame;         /* report of the most recent UI frame */
 
     bool cursor_inside;        /* pointer currently over the client area */
     bool tracking_leave;       /* TrackMouseEvent(TME_LEAVE) armed       */

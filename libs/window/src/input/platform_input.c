@@ -89,6 +89,7 @@ void portico_window_emit_modifiers(portico_window_accum *acc, uint32_t mods) {
     portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_MODIFIERS, .modifiers = {.mods = mods}};
     if (!portico_window__event_seam_emit(&ev))
         return;
+    acc->level_changed |= acc->mods != ev.modifiers.mods;
     acc->mods = ev.modifiers.mods;
 }
 
@@ -130,6 +131,7 @@ void portico_window_emit_preedit(portico_window_accum *acc, portico_window_event
     portico_window_event ev = {.type = PORTICO_WINDOW_EVENT_PREEDIT, .preedit = preedit};
     if (!portico_window__event_seam_emit(&ev))
         return;
+    acc->level_changed = true;
     preedit = portico_window_fold_preedit(acc->preedit, ev.preedit);
     acc->preedit_cursor = preedit.cursor;
     acc->preedit_sel_lo = preedit.sel_lo;
@@ -160,6 +162,7 @@ void portico_window_input_drain(portico_window_accum *acc, portico_window_input 
     in->preedit_cursor = acc->preedit_cursor;
     in->preedit_sel_lo = acc->preedit_sel_lo;
     in->preedit_sel_hi = acc->preedit_sel_hi;
+    acc->level_changed = false;
     in->key_state = acc->key_state;
     acc->key_state.overflowed = false;
     in->key_count = acc->key_count;
@@ -183,9 +186,8 @@ void portico_window_input_drain(portico_window_accum *acc, portico_window_input 
 }
 
 bool portico_window_input_discrete(const portico_window_accum *acc) {
-    if (acc->key_count != 0 || acc->text[0] != '\0' || acc->preedit[0] != '\0' ||
-        acc->scroll_x != 0.0 || acc->scroll_y != 0.0 || acc->scroll_px_x != 0.0 ||
-        acc->scroll_px_y != 0.0)
+    if (acc->key_count != 0 || acc->text[0] != '\0' || acc->level_changed || acc->scroll_x != 0.0 ||
+        acc->scroll_y != 0.0 || acc->scroll_px_x != 0.0 || acc->scroll_px_y != 0.0)
         return true;
     for (int i = 0; i < PORTICO_WINDOW_BUTTON_COUNT; i++) {
         if (acc->pressed[i] || acc->released[i])
@@ -194,12 +196,16 @@ bool portico_window_input_discrete(const portico_window_accum *acc) {
     return false;
 }
 
-bool portico_window_input_active(const portico_window_accum *acc, double *pcx, double *pcy) {
+bool portico_window_input_changed(const portico_window_accum *acc, double *pcx, double *pcy) {
     bool moved = (acc->cx != *pcx) || (acc->cy != *pcy);
     *pcx = acc->cx;
     *pcy = acc->cy;
-    bool edge = portico_window_input_discrete(acc);
+    return moved || portico_window_input_discrete(acc);
+}
+
+bool portico_window_input_held(const portico_window_accum *acc) {
     for (int i = 0; i < PORTICO_WINDOW_BUTTON_COUNT; i++)
-        edge = edge || acc->down[i];
-    return moved || edge;
+        if (acc->down[i])
+            return true;
+    return false;
 }

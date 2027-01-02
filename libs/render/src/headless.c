@@ -218,7 +218,8 @@ PORTICO_RENDER_API optics_gfx_result portico_render_headless_create(
                                                   .start = start,
                                                   .stop = stop,
                                                   .frame = frame,
-                                                  .allow_skip = s->opts.record != nullptr};
+                                                  .allow_skip = s->opts.record != nullptr ||
+                                                                s->opts.prepare != nullptr};
     s->result = OPTICS_GFX_ERROR_OUT_OF_MEMORY;
     if (!portico_window_headless_create(&options, &s->window) || s->result != OPTICS_GFX_OK) {
         res = s->result;

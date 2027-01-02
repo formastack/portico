@@ -5,8 +5,8 @@
 
 #include "optics_test.h"
 #include "picker.h"
+#include "uri_internal.h"
 #include <portico/window/file_dialog.h>
-#include <stdio.h>
 #include <string.h>
 
 static int uri_to_path(const char *uri, char *out_path, size_t out_cap) {
@@ -17,18 +17,29 @@ static int uri_to_path(const char *uri, char *out_path, size_t out_cap) {
     });
 }
 
-static int check_decodes(const char *uri, const char *want) {
-    char buf[512];
-    int rc = uri_to_path(uri, buf, sizeof buf);
-    if (rc != 0) {
-        fprintf(stderr, "uri %s: unexpected rc %d\n", uri, rc);
-        return 0;
-    }
-    if (strcmp(buf, want) != 0) {
-        fprintf(stderr, "uri %s: got \"%s\", want \"%s\"\n", uri, buf, want);
-        return 0;
-    }
-    return 1;
+static int uri_to_path_target(const char *uri, char *out_path, size_t out_cap, bool windows_paths) {
+    return portico_window__file_uri_to_path_target(
+        &(portico_window_file_uri_to_path_opts){
+            .uri = uri,
+            .out_path = out_path,
+            .out_cap = out_cap,
+        },
+        windows_paths);
+}
+
+/* Exercise both path syntaxes on every host and check the public OS dispatch. */
+static void check_decodes(const char *uri, const char *posix, const char *windows) {
+    char buf[512] = {};
+    OT_EXPECT(uri_to_path_target(uri, buf, sizeof buf, false) == 0);
+    OT_EXPECT_STR_EQ(buf, posix);
+    OT_EXPECT(uri_to_path_target(uri, buf, sizeof buf, true) == 0);
+    OT_EXPECT_STR_EQ(buf, windows);
+    OT_EXPECT(uri_to_path(uri, buf, sizeof buf) == 0);
+#ifdef _WIN32
+    OT_EXPECT_STR_EQ(buf, windows);
+#else
+    OT_EXPECT_STR_EQ(buf, posix);
+#endif
 }
 
 static void test_selection_buffers(void) {
@@ -65,20 +76,24 @@ int main(void) {
     test_selection_buffers();
     char buf[512];
 
-    /* Plain paths pass through. */
-    OT_EXPECT(check_decodes("file:///home/user/foo.txt", "/home/user/foo.txt"));
-    OT_EXPECT(check_decodes("file:///", "/"));
-    OT_EXPECT(check_decodes("file:///tmp", "/tmp"));
+    check_decodes("file:///home/user/foo.txt", "/home/user/foo.txt", "\\home\\user\\foo.txt");
+    check_decodes("file:///", "/", "\\");
+    check_decodes("file:///tmp", "/tmp", "\\tmp");
+    check_decodes("file:///home/my%20docs/a.png", "/home/my docs/a.png", "\\home\\my docs\\a.png");
+    check_decodes("file:///a%2Fb", "/a/b", "\\a\\b");
+    check_decodes("file:///caf%C3%A9.png", "/café.png", "\\café.png");
+    check_decodes("file:///café.png", "/café.png", "\\café.png");
+    check_decodes("file:///100%25.png", "/100%.png", "\\100%.png");
+    check_decodes("file:///a+b.txt", "/a+b.txt", "\\a+b.txt");
 
-    /* Percent escapes decode. */
-    OT_EXPECT(check_decodes("file:///home/my%20docs/a.png", "/home/my docs/a.png"));
-    OT_EXPECT(check_decodes("file:///a%2Fb", "/a/b")); /* %2F is a real slash after decode */
-    OT_EXPECT(check_decodes("file:///caf%C3%A9.png", "/café.png"));
-    OT_EXPECT(check_decodes("file:///100%25.png", "/100%.png"));
-
-    /* '+' is NOT a space in file URIs (that is the query-string convention);
-     * it must pass through literally. */
-    OT_EXPECT(check_decodes("file:///a+b.txt", "/a+b.txt"));
+    /* Only Windows removes the slash before a drive letter. */
+    check_decodes("file:///C:/Users/my%20docs/a.mp3", "/C:/Users/my docs/a.mp3",
+                  "C:\\Users\\my docs\\a.mp3");
+    check_decodes("file:///d%3A/music/caf%C3%A9.flac", "/d:/music/café.flac",
+                  "d:\\music\\café.flac");
+    check_decodes("file:///C:/", "/C:/", "C:\\");
+    check_decodes("file:///C:", "/C:", "C:");
+    check_decodes("file:///C%3A%2Fa", "/C:/a", "C:\\a");
 
     /* Non-empty authority is refused (a remote resource, not a local path). */
     OT_EXPECT(uri_to_path("file://server/share/x", buf, sizeof buf) == -2);
@@ -106,8 +121,13 @@ int main(void) {
     OT_EXPECT(strlen(buf) == 4); /* cap-1 usable bytes */
     OT_EXPECT(buf[4] == '\0');
 
-    /* Raw UTF-8 bytes (not percent-encoded) pass through verbatim. */
-    OT_EXPECT(check_decodes("file:///café.png", "/café.png"));
+    /* Exact output capacity after stripping leading slash on Windows. */
+    OT_EXPECT(uri_to_path_target("file:///C:/a", buf, 5, true) == 0);
+    OT_EXPECT(strcmp(buf, "C:\\a") == 0);
+    OT_EXPECT(uri_to_path_target("file:///C:/a", buf, 4, true) == -4);
+    /* Malformed escapes and remote authorities remain rejected on Windows. */
+    OT_EXPECT(uri_to_path_target("file:///C%zz/a", buf, sizeof buf, true) == -3);
+    OT_EXPECT(uri_to_path_target("file://server/share/x", buf, sizeof buf, true) == -2);
 
     return OT_REPORT();
 }

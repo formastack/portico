@@ -47,5 +47,30 @@ int main(void) {
     frame.fullscreen = true;
     OT_EXPECT(w32_frame_hit_test(&frame, 0, 0, &edge) == W32_FRAME_CLIENT);
     OT_EXPECT(w32_frame_hit_test(&frame, 120, 15, &edge) == W32_FRAME_CLIENT);
+
+    /* Shared caption frame: constrained edge masking and resize cursors (ADR-0007). */
+    portico_window_caption_frame cframe = {
+        .width = 400.0f,
+        .height = 300.0f,
+        .border_x = 6.0f,
+        .border_y = 6.0f,
+        .scale = 1.0f,
+        .constrained = PORTICO_WINDOW_RESIZE_TOP,
+        .drag = drag,
+        .drag_count = 2,
+    };
+    OT_EXPECT(portico_window_caption_hit_test(&cframe, 2.0f, 2.0f, &edge) ==
+              PORTICO_WINDOW_CAPTION_RESIZE);
+    OT_EXPECT(edge == PORTICO_WINDOW_RESIZE_LEFT);
+    OT_EXPECT(portico_window_caption_resize_cursor(edge) == PORTICO_WINDOW_CURSOR_RESIZE_EW);
+    /* Top edge constrained with drag strip underneath falls through to drag. */
+    OT_EXPECT(portico_window_caption_hit_test(&cframe, 50.0f, 2.0f, &edge) ==
+              PORTICO_WINDOW_CAPTION_DRAG);
+    OT_EXPECT(portico_window_caption_resize_cursor(PORTICO_WINDOW_RESIZE_TOP_LEFT) ==
+              PORTICO_WINDOW_CURSOR_RESIZE_NWSE);
+    OT_EXPECT(portico_window_caption_resize_cursor(PORTICO_WINDOW_RESIZE_TOP_RIGHT) ==
+              PORTICO_WINDOW_CURSOR_RESIZE_NESW);
+    OT_EXPECT(portico_window_caption_resize_cursor(PORTICO_WINDOW_RESIZE_BOTTOM) ==
+              PORTICO_WINDOW_CURSOR_RESIZE_NS);
     return OT_REPORT();
 }

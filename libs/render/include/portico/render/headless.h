@@ -94,7 +94,7 @@ portico_render_headless_is_closed(const portico_render_headless *session);
 portico_render_headless_frame_count(const portico_render_headless *session);
 
 /* True when the most recent step produced a presented frame (false when
- * skipped via portico_window_record_mark_static or skip_render). */
+ * skipped via portico_window_set_frame_policy). */
 [[nodiscard]] PORTICO_RENDER_API bool
 portico_render_headless_last_presented(const portico_render_headless *session);
 

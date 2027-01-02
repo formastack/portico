@@ -16,6 +16,7 @@ void portico_ui__node_reset_frame(portico_ui_node *n) {
 
     n->is_container = false;
     n->is_scroll = false;
+    n->scroll_bar_policy = PORTICO_UI_SCROLLBAR_THEME;
     n->has_frame_clip = false;
     n->cursor_hint = PORTICO_UI_CURSOR_DEFAULT;
     n->has_cursor_hint = false;

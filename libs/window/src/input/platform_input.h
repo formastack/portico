@@ -41,6 +41,7 @@ typedef struct portico_window_accum {
     uint32_t preedit_cursor;                  /* caret byte offset in preedit   */
     uint32_t preedit_sel_lo;                  /* active clause, byte range      */
     uint32_t preedit_sel_hi;
+    bool level_changed; /* modifier or composition updates since the last drain */
     portico_window_key_event keys[PORTICO_WINDOW_INPUT_MAX_KEYS];
     uint32_t key_count;
     portico_window_key_state key_state;
@@ -82,11 +83,19 @@ portico_window_fold_preedit(char dst[PORTICO_WINDOW_PREEDIT_MAX],
                             portico_window_event_preedit input);
 void portico_window_emit_preedit(portico_window_accum *acc, portico_window_event_preedit preedit);
 
+/* Cancel a composition when the native text input session ends. */
+static inline void portico_window_clear_preedit(portico_window_accum *acc) {
+    acc->level_changed |= acc->preedit[0] != '\0';
+    acc->preedit[0] = '\0';
+    acc->preedit_cursor = acc->preedit_sel_lo = acc->preedit_sel_hi = 0;
+}
+
 /* Motion coalescing distinguishes discrete input from a held button or a
- * change of pointer position. The activity check updates the last position. */
+ * change of pointer position. The change check updates the last position. */
 [[nodiscard]] bool portico_window_input_discrete(const portico_window_accum *acc);
-[[nodiscard]] bool portico_window_input_active(const portico_window_accum *acc, double *last_x,
-                                               double *last_y);
+[[nodiscard]] bool portico_window_input_held(const portico_window_accum *acc);
+[[nodiscard]] bool portico_window_input_changed(const portico_window_accum *acc, double *last_x,
+                                                double *last_y);
 void portico_window_input_drain(portico_window_accum *acc, portico_window_input *in,
                                 portico_window_point display_size, float dt);
 

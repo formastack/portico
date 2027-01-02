@@ -31,6 +31,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "fd_observe.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "frame/caption_frame.h"
 #include "frame/display_pacer.h"
 #include "frame/output.h"
 #include "frame/surface_geometry.h"
@@ -300,13 +301,20 @@ typedef struct wp_platform {
     bool ack_pending_commit;
     int normal_w, normal_h; /* floating size for a compositor-delegated restore */
     bool running;
-    bool configure_needs_paint;       /* includes a full repaint after suspension */
-    bool configure_needs_build;       /* state/hint configure awaiting a build pass */
-    bool resized;                     /* size or scale changed -> resize swap  */
-    bool animation_frame_requested;   /* host asked for active-rate follow-up */
-    int64_t wake_deadline_ns;         /* earliest host-scheduled wake deadline; 0 = none */
-    bool record_static;               /* host declared this frame's canvas content static */
-    bool frame_skip_render;           /* host asked to skip rendering but keep the active cadence */
+    bool configure_needs_paint;               /* includes a full repaint after suspension */
+    bool configure_needs_build;               /* state/hint configure awaiting a build pass */
+    bool resized;                             /* size or scale changed -> resize swap  */
+    bool animation_frame_requested;           /* host asked for active-rate follow-up */
+    int64_t wake_deadline_ns;                 /* earliest host-scheduled wake deadline; 0 = none */
+    portico_window_frame_policy frame_policy; /* per-frame rendering/pacing policy */
+    /* Declarative client-side caption regions (ADR-0007). */
+    bool caption_managed;
+    float caption_resize_border; /* logical px override; <= 0 uses default (6.0) */
+    portico_window_caption_frame caption_frame;
+    int64_t caption_last_click_ns;
+    float caption_last_click_x, caption_last_click_y;
+    wp_button_source caption_last_click_source;
+    bool caption_consumed_button[PORTICO_WINDOW_BUTTON_COUNT];
     const portico_window_ui_host *ui; /* live UI host; null before start / after teardown */
     portico_window_ui_frame ui_frame; /* report of the most recent UI frame   */
 
@@ -396,6 +404,9 @@ static inline bool wp_has_grab(const wp_platform *pl) {
 
 [[nodiscard]] bool wp_toplevel_init(wp_platform *pl, bool client_side_decorations);
 void wp_toplevel_destroy(wp_platform *pl);
+void wp_caption_update_cursor(wp_platform *pl);
+bool wp_caption_handle_primary_press(wp_platform *pl, wp_button_source source, float x, float y);
+bool wp_caption_handle_secondary_press(wp_platform *pl, uint32_t serial, float x, float y);
 void wp_ack_frame(wp_platform *pl, portico_window_frame_configure configure);
 [[nodiscard]] bool wp_ack_compatible_locked(wp_platform *pl,
                                             portico_window_frame_configure configure);

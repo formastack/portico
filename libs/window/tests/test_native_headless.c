@@ -139,8 +139,17 @@ static void build(void *user, const portico_window_input *in, portico_window_ui_
         OT_EXPECT(!in->mouse_pressed[0] && !in->mouse_down[0] && in->mouse_released[0]);
         OT_EXPECT(in->cursor.x < 0 && f->pastes == 1);
     } else {
-        portico_window_record_mark_static();
         out->clear_color = 0xff112233;
+        if (f->frames <= 3) {
+            portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_STATIC);
+        } else if (f->frames == 4) {
+            portico_window_request_animation_frame();
+            portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_SKIP);
+        } else if (f->frames == 6) {
+            portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_SKIP);
+            portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_STATIC);
+            portico_window_request_animation_frame();
+        }
     }
     ++f->frames;
     f->building = false;
@@ -173,7 +182,16 @@ static void check_input(void) {
     OT_REQUIRE(portico_window_headless_step(s, 0));
     OT_EXPECT(portico_window_headless_last_presented(s)); /* changed clear colour */
     OT_REQUIRE(portico_window_headless_step(s, 0));
-    OT_EXPECT(!portico_window_headless_last_presented(s));
+    OT_EXPECT(!portico_window_headless_last_presented(s)); /* STATIC skipped */
+    OT_REQUIRE(portico_window_headless_step(s, 0));
+    OT_EXPECT(!portico_window_headless_last_presented(s)); /* SKIP skipped despite RAF */
+    OT_REQUIRE(portico_window_headless_step(s, 0));
+    OT_EXPECT(portico_window_headless_last_presented(s)); /* default restored */
+    OT_REQUIRE(portico_window_headless_step(s, 0));
+    OT_EXPECT(
+        portico_window_headless_last_presented(s)); /* last policy wins, RAF overrides STATIC */
+    portico_window_surface surf = {};
+    OT_EXPECT(!portico_window_get_native_surface(&surf));
     OT_REQUIRE(portico_window_headless_push_event(
         s, &(portico_window_event){.type = PORTICO_WINDOW_EVENT_DND,
                                    .dnd = {.text = "abc", .len = 3}}));

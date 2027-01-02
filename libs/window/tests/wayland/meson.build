@@ -24,7 +24,7 @@ test('wayland_pulse', exe, suite : 'unit')
 wl_src = '../../src/wayland'
 exe = executable('test_wayland_pace_trace',
   'test_wayland_pace_trace.c', wl_src / 'pace_trace.c',
-  include_directories : src_inc,
+  include_directories : window_test_inc,
   dependencies : optics_test_dep,
 )
 test('test_wayland_pace_trace', exe, suite : 'unit')

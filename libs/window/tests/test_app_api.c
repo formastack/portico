@@ -68,9 +68,16 @@ int main(void) {
     portico_window_set_max_size(nullptr);
     OT_EXPECT(portico_window_get_state().decoration == PORTICO_WINDOW_DECORATION_NONE);
 
-    /* portico_window_record_mark_static: same headless contract — a no-op without an
-     * active app, and never a crash. */
-    portico_window_record_mark_static();
+    /* portico_window_set_frame_policy: no-op without an active app. */
+    portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_STATIC);
+    portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_SKIP);
+    portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_PRESENT);
+
+    /* portico_window_get_native_surface: false outside a native run. */
+    portico_window_surface surf = {.width = 99};
+    OT_EXPECT(!portico_window_get_native_surface(nullptr));
+    OT_EXPECT(!portico_window_get_native_surface(&surf));
+    OT_EXPECT(surf.width == 0 && !surf.window && !surf.display);
 
     /* DnD safety outside a running app (ADR-0086) */
     OT_EXPECT(!portico_window_dnd_is_active());

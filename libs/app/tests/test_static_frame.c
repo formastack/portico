@@ -14,7 +14,7 @@ static void static_host_build(portico_ui *ui, const portico_ui_input *in, void *
     static_host_ctx *ctx = user;
     portico_ui_label(ui, &(portico_ui_label_opts){.text = "Static Host"});
     if (ctx->mark_static)
-        portico_window_record_mark_static();
+        portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_STATIC);
 }
 
 static void static_host_record(optics_gfx_encoder *enc, float scale, void *user) {

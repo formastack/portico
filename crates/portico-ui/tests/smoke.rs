@@ -920,8 +920,7 @@ fn viewport_corner_radii_clips_display_list_corners() {
             },
         )
         .expect("begin cpu session");
-    // SAFETY: session is open on a live CPU canvas.
-    unsafe { snap.submit(session.as_raw() as *mut _) }.expect("submit snapshot");
+    snap.submit(&session).expect("submit snapshot");
     session.end().expect("end cpu session");
 
     let (_, _, stride, px) = canvas.read_pixels().expect("read pixels");
@@ -941,6 +940,62 @@ fn viewport_corner_radii_clips_display_list_corners() {
         center[0] > 220 && center[1] < 60 && center[2] < 60,
         "center (32,32) should show red display list content, got {center:?}"
     );
+}
+
+#[test]
+fn adr0008_frame_focus_slider_and_scrollbar_policy_apis() {
+    assert!(portico_ui::version_matches_headers());
+    let mut ui = Ui::headless().expect("headless ui");
+    let input = Input::new((320.0, 200.0), 1.0 / 60.0);
+
+    let mut slider_val = 0.5_f32;
+    let mut text_buf = portico_ui::TextBuf::new(64, "hello");
+
+    // Frame 1: build hidden scroll area, custom-painted slider, and textedit.
+    let mut text_scale_seen = 0.0_f32;
+    ui.frame(&input, |f| {
+        f.set_text_scale(1.25);
+        text_scale_seen = f.text_scale();
+        assert!(!f.place_hovered("missing-overlay"));
+        f.scroll_area("lyrics")
+            .width(200.0)
+            .height(60.0)
+            .scrollbar(portico_ui::ScrollbarPolicy::Hidden)
+            .show(|f| {
+                f.column().height(200.0).show(|_| {});
+            });
+        let r = f.slider_response(
+            "Gain",
+            &mut slider_val,
+            0.0,
+            1.0,
+            &portico_ui::SliderOpts {
+                step: 0.05,
+                vertical: false,
+                knob_size: 16.0,
+                custom_paint: true,
+            },
+        );
+        assert!(r.id != 0);
+        f.textedit(
+            "search",
+            &mut text_buf,
+            &portico_ui::TextEditOpts::default(),
+        );
+    });
+    assert!((text_scale_seen - 1.25).abs() < 0.001);
+    assert_eq!(ui.focused_role(), portico_ui::A11yRole::None);
+
+    // Focus slider, verify focused_role persists into start of next frame.
+    assert!(ui.focus("Gain"));
+    assert_eq!(ui.focused_role(), portico_ui::A11yRole::Slider);
+    ui.frame(&input, |f| {
+        assert_eq!(f.focused_role(), portico_ui::A11yRole::Slider);
+        assert!(f.is_focused("Gain"));
+        f.clear_focus();
+        assert!(!f.is_focused("Gain"));
+        assert_eq!(f.focused_role(), portico_ui::A11yRole::None);
+    });
 }
 
 #[test]

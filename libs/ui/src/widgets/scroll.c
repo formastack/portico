@@ -142,6 +142,7 @@ bool portico_ui_scroll_begin(portico_ui *ui, const portico_ui_scroll_opts *opts)
 
     n->is_container = true;
     n->is_scroll = true;
+    n->scroll_bar_policy = opts->scrollbar;
     n->scroll_anchor_end = opts->anchor == PORTICO_UI_SCROLL_ANCHOR_END;
     n->axis = PORTICO_UI_COLUMN;
     n->gap = t->gap;
@@ -163,8 +164,9 @@ bool portico_ui_scroll_begin(portico_ui *ui, const portico_ui_scroll_opts *opts)
         n, sizeof(portico_ui_scroll_state), nullptr);
     if (ss) {
         portico_ui_scroll_geometry presented = {};
-        bool have_bar =
-            portico_ui__snapshot_scroll_geometry(n, &presented) && presented.thumb.h > 0;
+        const bool show_bar = portico_ui__scroll_bar_visible(n);
+        bool have_bar = show_bar && portico_ui__snapshot_scroll_geometry(n, &presented) &&
+                        presented.thumb.h > 0;
         optics_gfx_rect thumb_rect = presented.thumb;
         optics_gfx_rect track_rect = presented.track;
         const bool is_touch = ui->input.pointer_kind == PORTICO_UI_POINTER_TOUCH;
@@ -202,7 +204,7 @@ bool portico_ui_scroll_begin(portico_ui *ui, const portico_ui_scroll_opts *opts)
                 ss->activity_hold_s = PORTICO_UI_SCROLLBAR_HOLD_S;
                 ui->input.mouse_pressed[L] = false;
             }
-        } else if (is_touch && ss->dragging) {
+        } else if ((is_touch || !show_bar) && ss->dragging) {
             if (ui->active_id == n->id)
                 ui->active_id = 0;
             ss->dragging = false;

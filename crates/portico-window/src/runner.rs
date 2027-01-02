@@ -77,7 +77,11 @@ pub enum Handles {
 #[derive(Debug, Clone, Copy)]
 pub struct Surface<'a>(&'a sys::portico_window_surface);
 
-impl Surface<'_> {
+impl<'a> Surface<'a> {
+    pub(crate) fn from_raw(raw: &'a sys::portico_window_surface) -> Self {
+        Self(raw)
+    }
+
     /// The platform continues to own these handles. Never destroy them or
     /// dereference a saved pointer after the corresponding detach.
     pub fn handles(self) -> Handles {

@@ -36,8 +36,8 @@ static void portico_ui__skin_scrollbar(portico_ui *ui, portico_ui_node *n) {
 
     if (ss->has_prev_offset && (fabsf(n->scroll_x - ss->prev_offset_x) > 0.001f ||
                                 fabsf(n->scroll_y - ss->prev_offset_y) > 0.001f)) {
-        if (fabsf(n->scroll_x - ss->prev_offset_x) > 0.5f ||
-            fabsf(n->scroll_y - ss->prev_offset_y) > 0.5f) {
+        if (portico_ui__scroll_bar_visible(n) && (fabsf(n->scroll_x - ss->prev_offset_x) > 0.5f ||
+                                                  fabsf(n->scroll_y - ss->prev_offset_y) > 0.5f)) {
             ss->activity_hold_s = PORTICO_UI_SCROLLBAR_HOLD_S;
         }
         /* Scroll offsets are applied at scroll_end and clamped after children
@@ -49,6 +49,16 @@ static void portico_ui__skin_scrollbar(portico_ui *ui, portico_ui_node *n) {
     ss->prev_offset_x = n->scroll_x;
     ss->prev_offset_y = n->scroll_y;
     ss->has_prev_offset = true;
+
+    if (!portico_ui__scroll_bar_visible(n)) {
+        ss->activity_hold_s = 0.0f;
+        ss->visibility = 0.0f;
+        ss->thumb_y = 0.0f;
+        ss->thumb_h = 0.0f;
+        ss->track_len = 0.0f;
+        ss->scroll_range = 0.0f;
+        return;
+    }
 
     /* Scrollbar geometry (used for both drawing and thumb hit-testing).
      * Every dimension and colour comes from the theme so a consumer can
@@ -76,7 +86,7 @@ static void portico_ui__skin_scrollbar(portico_ui *ui, portico_ui_node *n) {
         float radius = t->scrollbar_radius;
 
         float vis = 1.0f;
-        if (t->scrollbar_auto_hide) {
+        if (portico_ui__scroll_bar_auto_hide(n, t)) {
             /* Clamp dt so waking from a long static idle never burns through
              * the hold window or pops straight to full opacity in one frame. */
             const float raw_dt = ui->input.dt_seconds > 0.0f ? ui->input.dt_seconds : 0.0f;

@@ -21,16 +21,25 @@ void portico_window_schedule_wake_ms_win32(uint32_t delay_ms) {
         portico_window_wake_merge(pl->wake_deadline_ns, portico_window_now_ns(), delay_ms);
 }
 
-void portico_window_record_mark_static_win32(void) {
+void portico_window_set_frame_policy_win32(portico_window_frame_policy policy) {
     w32_platform *pl = w32_active_platform();
     if (pl)
-        pl->record_static = true;
+        pl->frame_policy = policy;
 }
 
-void portico_window_request_frame_skip_render_win32(void) {
+bool portico_window_get_native_surface_win32(portico_window_surface *out) {
     w32_platform *pl = w32_active_platform();
-    if (pl)
-        pl->frame_skip_render = true;
+    if (!pl || !pl->hwnd)
+        return false;
+    *out = (portico_window_surface){
+        .kind = PORTICO_WINDOW_SURFACE_WIN32,
+        .display = pl->hinstance,
+        .window = pl->hwnd,
+        .width = pl->pixel_width,
+        .height = pl->pixel_height,
+        .scale = pl->scale,
+    };
+    return true;
 }
 
 /* All portico_window_* APIs operate on w32_active_platform() — the platform the active
@@ -152,9 +161,12 @@ portico_window_set_caption_regions(const portico_window_set_caption_regions_opts
     w32_frame *f = &pl->frame;
     f->drag_count = 0;
     f->maximize = (portico_window_rect){};
+    f->resize_border = 0.0f;
     if (!opts || pl->fullscreen)
         return;
     f->maximize = opts->maximize;
+    f->resize_border =
+        (isfinite(opts->resize_border) && opts->resize_border > 0.0f) ? opts->resize_border : 0.0f;
     if (!opts->drag || !opts->drag_count || opts->drag_count > SIZE_MAX / sizeof *f->drag)
         return;
     const size_t bytes = opts->drag_count * sizeof *f->drag;

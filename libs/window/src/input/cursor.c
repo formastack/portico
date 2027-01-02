@@ -11,7 +11,7 @@ typedef struct cursor_tool {
 
 typedef struct cursor_state {
     cursor_backend backend;
-    portico_window_cursor pin, hint;
+    portico_window_cursor frame, pin, hint;
     cursor_resource *overrides[PORTICO_WINDOW_CURSOR_HIDDEN];
     cursor_tool *tools, *selected;
     cursor_selection current;
@@ -48,7 +48,11 @@ static portico_window_cursor normalize(portico_window_cursor c) {
 
 static void resolve(void) {
     cursor_selection next = {};
-    if (state.selected) {
+    if (state.frame != PORTICO_WINDOW_CURSOR_DEFAULT) {
+        next.shape = state.frame;
+        if (next.shape != PORTICO_WINDOW_CURSOR_HIDDEN)
+            next.image = state.overrides[next.shape];
+    } else if (state.selected) {
         next.image = state.selected->image;
     } else {
         next.shape = state.pin != PORTICO_WINDOW_CURSOR_DEFAULT ? state.pin : state.hint;
@@ -63,6 +67,13 @@ static void resolve(void) {
 
 void portico_window_cursor_follow(portico_window_cursor hint) {
     state.hint = normalize(hint);
+    resolve();
+}
+
+void portico_window_cursor_frame(portico_window_cursor shape) {
+    if (!state.backend.apply)
+        return;
+    state.frame = normalize(shape);
     resolve();
 }
 

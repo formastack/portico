@@ -1,5 +1,5 @@
 use crate::{
-    CursorHint, Error, FeedbackEvent, FontFaceDesc, FontFamily, Frame, IconId, Input,
+    A11yRole, CursorHint, Error, FeedbackEvent, FontFaceDesc, FontFamily, Frame, IconId, Input,
     KeyConvention, Rect, Stats, Theme, VectorIcon, cstr, sys,
 };
 use std::ffi::CString;
@@ -79,16 +79,14 @@ impl Ui {
         }
     }
 
-    /// Create a context bound to an existing gfx device. The device is
-    /// retained for the lifetime of the `Ui`. Use this to embed ui into
-    /// an app that already manages its own gfx/Vulkan setup; pair with
-    /// [`crate::Snapshot::submit`] inside your canvas envelope.
+    /// Create a context bound to an existing `optics_gfx::Device`.
     ///
-    /// # Safety
-    /// `device` must be a live `optics_gfx_device` obtained from the gfx API and
-    /// must remain valid until this `Ui` is dropped.
-    pub unsafe fn with_device(device: *mut sys::optics_gfx_device) -> Result<Ui, Error> {
-        Self::create(device)
+    /// C retains its own reference to `device` for the lifetime of the `Ui`,
+    /// so `device` may be dropped by the caller at any time after creation
+    /// (ADR-0008). Pair with [`crate::Snapshot::submit`] inside an open canvas
+    /// session.
+    pub fn with_device(device: &optics_gfx::Device) -> Result<Ui, Error> {
+        Self::create(device.as_raw().cast())
     }
 
     fn create(device: *mut sys::optics_gfx_device) -> Result<Ui, Error> {
@@ -437,6 +435,16 @@ impl UiContext<'_> {
     pub fn clear_focus(&mut self) {
         // SAFETY: raw is live; 0 is the documented "no widget" id.
         unsafe { sys::portico_ui_set_focus(self.raw, 0) };
+    }
+
+    /// Semantic role of the currently focused widget, or [`A11yRole::None`]
+    /// when nothing holds focus (ADR-0008).
+    #[must_use]
+    pub fn focused_role(&self) -> A11yRole {
+        // SAFETY: raw is a live context; read-only query.
+        A11yRole::from_raw(unsafe {
+            sys::portico_ui_focused_role(self.raw as *const sys::portico_ui)
+        })
     }
 
     /// Accessibility reduced-motion switch. While enabled, every eased value

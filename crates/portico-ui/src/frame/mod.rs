@@ -7,7 +7,7 @@ pub use textedit::TextBuf;
 
 use crate::context::register_font_family_raw;
 use crate::{
-    AnnouncementPriority, CursorHint, CursorPolicy, DndDropInfo, Error, FeedbackEvent,
+    A11yRole, AnnouncementPriority, CursorHint, CursorPolicy, DndDropInfo, Error, FeedbackEvent,
     FontFaceDesc, FontFamily, KeyConvention, NodeMotion, Rect, Response, TextMetrics, Theme, Ui,
     cstr, sys,
 };
@@ -77,6 +77,13 @@ impl<'frame> Frame<'frame> {
     pub fn set_text_scale(&mut self, factor: f32) {
         // SAFETY: ui is live inside a frame; the scalar is validated by C.
         unsafe { sys::portico_ui_set_text_scale(self.ui, factor) };
+    }
+
+    /// Current accessibility text-scale factor configured on this UI context.
+    #[must_use]
+    pub fn text_scale(&self) -> f32 {
+        // SAFETY: ui is live inside a frame; read-only query.
+        unsafe { sys::portico_ui_text_scale(self.ui as *const sys::portico_ui) }
     }
 
     /// Accessibility reduced-motion policy (same contract as
@@ -197,6 +204,31 @@ impl<'frame> Frame<'frame> {
         // SAFETY: the frame exclusively borrows this live context. The
         // temporary view is dropped before any further use of the frame.
         unsafe { Ui::borrow_raw(self.ui) }.focus(id)
+    }
+
+    /// Whether the widget built under `id` in the current ID scope currently
+    /// holds keyboard focus.
+    #[must_use]
+    pub fn is_focused(&self, id: &str) -> bool {
+        // SAFETY: ui is live inside a frame; read-only query.
+        unsafe { Ui::borrow_raw(self.ui) }.is_focused(id)
+    }
+
+    /// Release keyboard focus from whatever widget currently holds it.
+    pub fn clear_focus(&mut self) {
+        // SAFETY: ui is live inside a frame; 0 is the documented "no widget" id.
+        unsafe { sys::portico_ui_set_focus(self.ui, 0) };
+    }
+
+    /// Semantic role of the currently focused widget, or [`A11yRole::None`]
+    /// when nothing holds focus (ADR-0008). Persists across frame resets so
+    /// hosts can gate shortcuts before, during, or after widget build.
+    #[must_use]
+    pub fn focused_role(&self) -> A11yRole {
+        // SAFETY: ui is live inside a frame; read-only query.
+        A11yRole::from_raw(unsafe {
+            sys::portico_ui_focused_role(self.ui as *const sys::portico_ui)
+        })
     }
 
     /// Push an ID seed string onto the UI's ID generator stack.

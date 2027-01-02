@@ -30,11 +30,6 @@ static void im_commit(wp_ime_state *ime) {
     ++ime->serial;
 }
 
-static void im_clear_preedit(portico_window_accum *acc) {
-    acc->preedit[0] = '\0';
-    acc->preedit_cursor = acc->preedit_sel_lo = acc->preedit_sel_hi = 0;
-}
-
 static void im_deactivate(wp_platform *pl) {
     wp_ime_state *ime = &pl->ime;
     if (ime->active && ime->surface) {
@@ -45,7 +40,7 @@ static void im_deactivate(wp_platform *pl) {
     ime->cursor_valid = false;
     ime->delete_before = ime->delete_after = 0;
     memset(&ime->pending, 0, sizeof ime->pending);
-    im_clear_preedit(&pl->acc);
+    portico_window_clear_preedit(&pl->acc);
 }
 
 typedef struct {
@@ -296,6 +291,6 @@ void wp_ime_drain(wp_platform *pl, portico_window_input *in) {
 void wp_ime_detach(wp_platform *pl) {
     if (pl->ime.input)
         zwp_text_input_v3_destroy(pl->ime.input);
-    im_clear_preedit(&pl->acc);
+    portico_window_clear_preedit(&pl->acc);
     pl->ime = (wp_ime_state){.manager = pl->ime.manager};
 }

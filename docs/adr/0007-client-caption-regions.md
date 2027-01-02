@@ -1,66 +1,102 @@
 ---
 id: ADR-0007
-title: "Client caption regions and native window interaction"
-status: draft
-date: 2027-01-01
+title: "Unified client caption regions and cross-platform window frame interaction"
+status: accepted
+date: 2027-01-02
 scope: [window, app, rust]
-amends: []
+amends: [ADR-0002]
 superseded_by: null
-negative_knowledge: false
+negative_knowledge: true
 ---
 
-# 0007. Client caption regions and native window interaction
+# 0007. Unified client caption regions and cross-platform window frame interaction
 
-- Status: Draft
-- Date: 2027-01-01
-- Decider: Pending
-- Decision record: Pending
+- Status: Accepted
+- Date: 2027-01-02
+- Decider: Project maintainer
+- Decision record: Accepted on 2027-01-02 after cross-platform audit of Portico and Wavora client-side decoration boundaries.
 
 ## Context and problem statement
 
-A client-drawn header can include tabs, playback controls and an overlay.
-The application knows the layout. The Win32 shell needs a synchronous
-answer to a non-client hit test even between frames. Forwarding an ordinary
-button press to application code cannot provide that answer on hover.
+A client-drawn header can include tabs, playback controls, search fields and
+overlays. The application owns the layout and button painting, while the window
+backend owns native window management gestures and shell integration.
+
+Previously, `portico_window_set_caption_regions` was implemented only on Win32
+while Wayland ignored it. Every cross-platform client-decorated application was
+forced to maintain two divergent window-chrome implementations: publishing
+declarative rectangles for Win32 non-client hit testing while simultaneously
+reimplementing 8-edge resize borders, resize cursor tracking, double-click
+maximize timing, titlebar drag initiation, and right-click system menu handling
+in application `on_event` callbacks for Wayland.
 
 ## Decision
 
-Following [ADR-0002](0002-renderer-independent-platform.md#decision),
-keep rendering and layout in the application and native hit testing in
-the window backend. Expose a setter in C and Rust for the latest logical
-drag rectangles and optional maximize control. Copy the rectangles before
-returning. An empty set clears the targets.
+Amend [ADR-0002](0002-renderer-independent-platform.md#decision) to establish a
+single, declarative, cross-platform client-frame contract:
 
-On Win32, honor the existing client-decoration request and report the
-configured owner. Resolve resize edges before the caption. Suppress resize
-edges while maximized and all caption hits in fullscreen. Leave painting
-and keyboard activation with the client. Win32 tracks the maximize button
-press through capture and sends one system command on a matching release.
-Other backends can ignore the geometry and keep their existing gesture paths.
+1. **Shared pure caption geometry (`libs/window/src/frame/caption_frame.h`)**:
+   - One pure, OS-independent geometry helper evaluates resize edges (respecting
+     `fullscreen`, `maximized`, and per-edge `constrained` masks), optional
+     maximize button target, and non-interactive `drag` rectangles.
+   - `portico_window_set_caption_regions_opts` adds an optional logical
+     `resize_border` width (`<= 0` uses the platform default: system frame
+     metrics on Win32, `6.0` logical pixels on Wayland).
+2. **Win32 backend**:
+   - Honors `client_side_decorations` and answers `WM_NCHITTEST` synchronously
+     from the shared caption geometry helper.
+   - Resolves resize edges before maximize and drag targets, suppresses resize
+     edges while maximized and all caption hits in fullscreen, and tracks
+     `HTMAXBUTTON` clicks through capture to emit one `WM_SYSCOMMAND` while
+     mirroring hover for Snap Layouts and client rollover.
+3. **Wayland backend**:
+   - Stores the published caption regions when `portico_window_set_caption_regions`
+     is called (passing `nullptr` clears all regions and returns to manual
+     client handling; passing an empty `drag` slice clears drag targets while
+     keeping resize borders active for modal overlays).
+   - While `decoration == PORTICO_WINDOW_DECORATION_CLIENT`, `!fullscreen`, and
+     declarative caption handling is active:
+     - Updates a dedicated frame-cursor layer in `libs/window/src/input/cursor.c`
+       on pointer motion over resize edges so resize cursors take precedence
+       over UI cursor hints without clobbering application cursor pins.
+     - Intercepts primary pointer/touch presses on resize edges
+       (`xdg_toplevel_resize`) and `drag` rectangles (single click ->
+       `xdg_toplevel_move`, double-click within `400 ms` and `4.0` logical px
+       when `can_maximize` -> toggle maximize/restore) before `on_event` and UI
+       input folding.
+     - Intercepts secondary presses on `drag` rectangles when
+       `can_show_window_menu` -> `xdg_toplevel_show_window_menu`.
+4. **Manual opt-out**:
+   - Hosts that never call `portico_window_set_caption_regions` (or pass
+     `nullptr`) retain full manual control through `on_event`,
+     `portico_window_start_move`, `portico_window_start_resize`, and
+     `portico_window_show_window_menu`.
 
 ## Alternatives and evidence
 
-An application-specific window procedure would duplicate DPI and shell
-integration in every host. A fixed title strip would steal pointer
-input from arbitrary content. A callback into the layout tree would
-add reentrancy to native message handling. Forwarding non-client clicks
-to a frame-based input accumulator can lose the press position when a
-non-client leave arrives in the same frame.
+- *Keep Wayland CSD gestures in each application*: Rejected. Forces every CSD
+  application to duplicate 300-600 lines of platform-coupled border hit testing,
+  cursor tracking, double-click heuristics, and `on_event` interception while
+  still publishing identical geometry to Win32.
+- *Query the layout tree via callback during `WM_NCHITTEST`*: Rejected. Reentrant
+  callbacks into immediate-mode UI state from Win32 message dispatch are unsafe.
 
-Use [geometry tests](../../libs/window/tests/test_win32_frame.c) for
-hit precedence and [native tests](../../libs/window/tests/test_win32_geometry.c)
-for real windows and synthetic DPI messages. Check shell flyouts and
-mixed-monitor dragging on a desktop.
+Verified via pure cross-platform geometry tests
+(`libs/window/tests/test_win32_frame.c`), Wayland toplevel/caption tests
+(`libs/window/tests/wayland/test_wayland_toplevel.c`), and Win32 geometry tests
+(`libs/window/tests/test_win32_geometry.c`).
 
 ## Consequences
 
-The C entry point adds a symbol. Applications using it need a matching
-runtime library. Hosts must refresh regions after layout changes and
-clear them while overlays obscure those controls. Native frames remain
-the default.
+- Cross-platform CSD applications publish caption rectangles once per build and
+  render their window buttons; Portico owns native move, resize, edge cursors,
+  double-click maximize, system menu, and Windows 11 Snap Layouts uniformly.
+- `portico_window_set_caption_regions_opts` gains `float resize_border`
+  (zero-initialized to platform default).
 
 ## References
 
+- [ADR-0002](0002-renderer-independent-platform.md)
 - [Window decorations](../how-to/window-decorations.md)
 - [Windows Snap Layouts](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)
 - [Decision process](../governance.md#decisions)

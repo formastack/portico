@@ -21,6 +21,7 @@ typedef struct portico_ui__memo_node {
     /* Layout inputs */
     bool is_container;
     bool is_scroll;
+    portico_ui_scrollbar_policy scroll_bar_policy;
     bool scroll_anchor_end;
     bool is_grid;
     bool is_stack;
@@ -274,6 +275,7 @@ static bool memo_capture_node(portico_ui *ui, portico_ui__memo_cache *m, const p
         .parent_idx = parent_idx,
         .is_container = n->is_container,
         .is_scroll = n->is_scroll,
+        .scroll_bar_policy = n->scroll_bar_policy,
         .scroll_anchor_end = n->scroll_anchor_end,
         .is_grid = n->is_grid,
         .is_stack = n->is_stack,
@@ -452,6 +454,7 @@ static void memo_replay(portico_ui *ui, portico_ui_node *m_node, const portico_u
 
         n->is_container = src->is_container;
         n->is_scroll = src->is_scroll;
+        n->scroll_bar_policy = src->scroll_bar_policy;
         n->scroll_anchor_end = src->scroll_anchor_end;
         n->is_grid = src->is_grid;
         n->is_stack = src->is_stack;
@@ -501,6 +504,7 @@ static void memo_replay(portico_ui *ui, portico_ui_node *m_node, const portico_u
         n->measured = src->measured;
 
         n->semantics = src->semantics;
+        n->last_role = src->semantics.role;
         if (src->sem_name_off != PORTICO_UI_MEMO_STR_NONE) {
             const char *s = m->strings + src->sem_name_off;
             n->semantics.name = portico_ui__arena_strndup(ui, s, strlen(s));

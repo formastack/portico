@@ -28,7 +28,11 @@ void portico_ui__skin_slider(portico_ui *ui, portico_ui_node *n,
     /* track geometry from last frame's extent (one-frame latency, ADR-0029) */
     optics_gfx_rect rect = n->has_prev ? n->prev_rect : (optics_gfx_rect){0, 0, w, h};
     float track_thickness = t->slider_track_thickness;
-    float knob_extent = t->slider_knob_size;
+    float knob_extent = (isfinite(rec->content.knob_size) && rec->content.knob_size > 0.0f)
+                            ? rec->content.knob_size
+                            : ((isfinite(rec->content.knob_size) && rec->content.knob_size < 0.0f)
+                                   ? 0.0f
+                                   : t->slider_knob_size);
     float track_radius = track_thickness * 0.5f;
 
     /* Disabled sliders dim each layer proportionally rather than collapsing

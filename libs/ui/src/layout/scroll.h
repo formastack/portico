@@ -84,6 +84,27 @@ static inline float portico_ui__scrollbar_reserve(const portico_ui_theme *t) {
            portico_ui__scrollbar_content_gap(t);
 }
 
+[[nodiscard]] static inline bool portico_ui__scroll_bar_visible(const portico_ui_node *n) {
+    return n && n->is_scroll && n->scroll_bar_policy != PORTICO_UI_SCROLLBAR_HIDDEN;
+}
+
+[[nodiscard]] static inline bool portico_ui__scroll_bar_auto_hide(const portico_ui_node *n,
+                                                                  const portico_ui_theme *t) {
+    if (!n)
+        return t && t->scrollbar_auto_hide;
+    switch (n->scroll_bar_policy) {
+    case PORTICO_UI_SCROLLBAR_ALWAYS:
+        return false;
+    case PORTICO_UI_SCROLLBAR_AUTO:
+        return true;
+    case PORTICO_UI_SCROLLBAR_HIDDEN:
+        return false;
+    case PORTICO_UI_SCROLLBAR_THEME:
+    default:
+        return t && t->scrollbar_auto_hide;
+    }
+}
+
 /* Clip rect for a scrolling container: spans the full vertical and leading
  * bounds so content glides cleanly through scroll padding, trimmed on the
  * trailing edge by `scroll_gutter` so overflowing children never paint into

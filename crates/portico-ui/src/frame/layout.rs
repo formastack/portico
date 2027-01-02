@@ -246,6 +246,15 @@ impl<'frame> Frame<'frame> {
         unsafe { sys::portico_ui_place_is_open(self.ui as *const sys::portico_ui, c.as_ptr()) }
     }
 
+    /// True when the pointer currently hovers the placed overlay keyed by `id`
+    /// in the current ID scope.
+    #[must_use]
+    pub fn place_hovered(&self, id: &str) -> bool {
+        let c = cstr(id);
+        // SAFETY: ui is live inside a frame; read-only query.
+        unsafe { sys::portico_ui_place_hovered(self.ui as *const sys::portico_ui, c.as_ptr()) }
+    }
+
     pub fn place_close_all(&mut self) {
         unsafe { sys::portico_ui_place_close_all(self.ui) };
     }

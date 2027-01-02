@@ -14,6 +14,9 @@ fn version_string_matches_buildtime_macros() {
             .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
     );
     assert_eq!(runtime, env!("CARGO_PKG_VERSION"));
+    assert!(version_matches_headers());
+    let (maj, min, pat) = HEADER_VERSION;
+    assert!(version_check(maj, min, pat));
 }
 
 #[test]
@@ -115,6 +118,12 @@ fn window_calls_without_an_active_app_are_safe_noops() {
     window_close();
     window_start_move();
     window_set_caption_regions(&[], None);
+    window_set_caption_regions_with_border(&[], None, 6.0);
+    window_clear_caption_regions();
+    set_frame_policy(FramePolicy::Static);
+    set_frame_policy(FramePolicy::Skip);
+    set_frame_policy(FramePolicy::Present);
+    assert_eq!(native_surface(), None);
     window_start_resize(ResizeEdge::BottomRight);
     assert_eq!(window_state(), WindowState::default());
     window_minimize();

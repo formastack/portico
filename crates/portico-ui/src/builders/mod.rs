@@ -15,7 +15,7 @@ pub use action::{ButtonBuilder, SelectableBuilder};
 pub use image::{ImageBuilder, ImageFit};
 pub use label::{LabelBuilder, SpanHit, TextSpan};
 pub use textedit::TextEditBuilder;
-pub use viewport::{ScrollAnchor, ScrollBuilder, ViewportBuilder};
+pub use viewport::{ScrollAnchor, ScrollBuilder, ScrollbarPolicy, ViewportBuilder};
 
 use crate::layout::finite_pos;
 use crate::{CSTR_INLINE, NulTerminated, Style, sys};

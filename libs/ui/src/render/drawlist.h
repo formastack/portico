@@ -81,6 +81,7 @@ typedef struct portico_ui_draw_cmd {
      * caller's own reference may be dropped as soon as the build call returns. */
     optics_gfx_image *image;
     portico_ui_image_fit image_fit;
+    uint64_t image_revision; /* caller content revision; 0 = 64-bit pointer identity */
     const optics_gfx_display_list *display_list;
     uint64_t display_list_revision; /* caller content revision; 0 = pointer identity */
 } portico_ui_draw_cmd;

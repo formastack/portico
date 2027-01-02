@@ -161,13 +161,43 @@ pub enum ScrollAnchor {
     End,
 }
 
+/// Per-container scrollbar chrome policy (`portico_ui_scrollbar_policy`, ADR-0008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrollbarPolicy {
+    /// Inherit the active theme's `scrollbar_auto_hide` and metrics (default).
+    #[default]
+    Theme,
+    /// Always render scrollbar chrome and reserve its gutter when overflowing.
+    Always,
+    /// Overlay auto-hide scrollbar (fades on scroll/hover).
+    Auto,
+    /// Suppress scrollbar chrome, hit targets, and gutter reservation completely;
+    /// wheel, touchpad, touch drag, and programmatic scrolling still work.
+    Hidden,
+}
+
+impl ScrollbarPolicy {
+    fn raw(self) -> sys::portico_ui_scrollbar_policy {
+        match self {
+            ScrollbarPolicy::Theme => sys::portico_ui_scrollbar_policy::PORTICO_UI_SCROLLBAR_THEME,
+            ScrollbarPolicy::Always => {
+                sys::portico_ui_scrollbar_policy::PORTICO_UI_SCROLLBAR_ALWAYS
+            }
+            ScrollbarPolicy::Auto => sys::portico_ui_scrollbar_policy::PORTICO_UI_SCROLLBAR_AUTO,
+            ScrollbarPolicy::Hidden => {
+                sys::portico_ui_scrollbar_policy::PORTICO_UI_SCROLLBAR_HIDDEN
+            }
+        }
+    }
+}
+
 /// Fluent builder for `portico_ui_scroll_begin/end`.
 pub struct ScrollBuilder<'a, 'frame> {
     frame: &'a mut Frame<'frame>,
     id: &'a str,
     box_: sys::portico_ui_box,
     padding: Insets,
-    autohide: bool,
+    scrollbar: ScrollbarPolicy,
     anchor: ScrollAnchor,
 }
 
@@ -178,7 +208,7 @@ impl<'a, 'frame> ScrollBuilder<'a, 'frame> {
             id,
             box_: sys::portico_ui_box::default(),
             padding: Insets::ZERO,
-            autohide: false,
+            scrollbar: ScrollbarPolicy::Theme,
             anchor: ScrollAnchor::Start,
         }
     }
@@ -219,9 +249,11 @@ impl<'a, 'frame> ScrollBuilder<'a, 'frame> {
         self
     }
 
+    /// Set the scrollbar chrome policy for this scroll container; see
+    /// [`ScrollbarPolicy`].
     #[inline]
-    pub fn autohide(mut self, enabled: bool) -> Self {
-        self.autohide = enabled;
+    pub fn scrollbar(mut self, policy: ScrollbarPolicy) -> Self {
+        self.scrollbar = policy;
         self
     }
 
@@ -238,7 +270,7 @@ impl<'a, 'frame> ScrollBuilder<'a, 'frame> {
         let opts = sys::portico_ui_scroll_opts {
             box_: self.box_,
             padding: self.padding.to_raw(),
-            autohide: self.autohide,
+            scrollbar: self.scrollbar.raw(),
             anchor: match self.anchor {
                 ScrollAnchor::Start => {
                     sys::portico_ui_scroll_anchor::PORTICO_UI_SCROLL_ANCHOR_START

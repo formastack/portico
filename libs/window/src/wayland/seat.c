@@ -89,6 +89,7 @@ static void wp_pointer_lock_release(wp_platform *pl) {
     if (pl->pointer_lock_active) {
         pl->pointer_lock_active = false;
         wp_cursor_set_locked(pl, false);
+        wp_caption_update_cursor(pl);
     }
 }
 
@@ -118,6 +119,7 @@ static void locked_ptr_locked(void *data, struct zwp_locked_pointer_v1 *lp) {
         return;
     pl->pointer_lock_active = true;
     wp_cursor_set_locked(pl, true);
+    wp_caption_update_cursor(pl);
 }
 
 static void locked_ptr_unlocked(void *data, struct zwp_locked_pointer_v1 *lp) {
@@ -142,6 +144,7 @@ PORTICO_WINDOW_API bool portico_window_set_pointer_lock(bool locked) {
     if (pl->locked_pointer && pl->relative_pointer) {
         pl->pointer_lock_active = true;
         wp_cursor_set_locked(pl, true);
+        wp_caption_update_cursor(pl);
         return true;
     }
     wp_pointer_lock_release(pl);
@@ -160,6 +163,7 @@ PORTICO_WINDOW_API bool portico_window_set_pointer_lock(bool locked) {
     zwp_relative_pointer_v1_add_listener(pl->relative_pointer, &relative_pointer_listener, pl);
     pl->pointer_lock_active = true;
     wp_cursor_set_locked(pl, true);
+    wp_caption_update_cursor(pl);
     return true;
 }
 
@@ -192,6 +196,7 @@ static void cancel_buttons(wp_platform *pl, wp_button_source source) {
         if (pl->held_by[i] != source)
             continue;
         pl->held_by[i] = WP_SOURCE_NONE;
+        pl->caption_consumed_button[i] = false;
         pl->acc.down[i] = false;
         pl->acc.pressed[i] = false;
     }
@@ -203,6 +208,7 @@ static void mouse_position(wp_platform *pl, portico_window_event_type type, wl_f
                            wl_fixed_t y) {
     pl->mouse.position =
         (portico_window_point){(float)wl_fixed_to_double(x), (float)wl_fixed_to_double(y)};
+    wp_caption_update_cursor(pl);
     if (can_drive_pointer(pl, WP_SOURCE_POINTER))
         portico_window_emit_pointer(&pl->acc, type, pl->mouse.position.x, pl->mouse.position.y);
 }
@@ -221,6 +227,7 @@ static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct 
     wp_platform *pl = data;
     wp_pointer_lock_release(pl);
     wp_cursor_focus(pl, nullptr, serial, false);
+    wp_caption_update_cursor(pl);
     if (!can_drive_pointer(pl, WP_SOURCE_POINTER))
         return;
     cancel_buttons(pl, WP_SOURCE_POINTER);
@@ -246,8 +253,24 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32
     if (!button_transition(pl, WP_SOURCE_POINTER, i, down))
         return;
     pl->last_serial = serial;
-    if (down && button == BTN_LEFT)
+    if (down && button == BTN_LEFT) {
         pl->press_serial = serial;
+        if (wp_caption_handle_primary_press(pl, WP_SOURCE_POINTER, pl->mouse.position.x,
+                                            pl->mouse.position.y)) {
+            pl->caption_consumed_button[i] = true;
+            return;
+        }
+    }
+    if (down && button == BTN_RIGHT &&
+        wp_caption_handle_secondary_press(pl, serial, pl->mouse.position.x, pl->mouse.position.y)) {
+        pl->caption_consumed_button[i] = true;
+        return;
+    }
+    if (!down && pl->caption_consumed_button[i]) {
+        pl->caption_consumed_button[i] = false;
+        wp_caption_update_cursor(pl);
+        return;
+    }
     pl->menu_press = down && button == BTN_RIGHT;
     pl->menu_serial = serial;
     portico_window_emit_button(&pl->acc, (portico_window_event_button){.x = pl->mouse.position.x,
@@ -255,6 +278,8 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32
                                                                        .button = i,
                                                                        .pressed = down});
     pl->menu_press = false;
+    if (!down)
+        wp_caption_update_cursor(pl);
     if (down && button == BTN_MIDDLE)
         wp_primsel_paste(pl);
 }
@@ -345,10 +370,16 @@ static void touch_down(void *data, struct wl_touch *t, uint32_t serial, uint32_t
         return;
     pl->touch_active_id = id;
     pl->press_serial = serial;
+    const float lx = (float)wl_fixed_to_double(x);
+    const float ly = (float)wl_fixed_to_double(y);
+    if (wp_caption_handle_primary_press(pl, WP_SOURCE_TOUCH, lx, ly)) {
+        pl->caption_consumed_button[PORTICO_WINDOW_BUTTON_LEFT] = true;
+        return;
+    }
     portico_window_emit_button_with_kind(&pl->acc,
                                          (portico_window_event_button){
-                                             .x = (float)wl_fixed_to_double(x),
-                                             .y = (float)wl_fixed_to_double(y),
+                                             .x = lx,
+                                             .y = ly,
                                              .button = PORTICO_WINDOW_BUTTON_LEFT,
                                              .pressed = true,
                                          },
@@ -362,6 +393,10 @@ static void touch_up(void *data, struct wl_touch *t, uint32_t serial, uint32_t t
     if (pl->touch_active_id != id ||
         !button_transition(pl, WP_SOURCE_TOUCH, PORTICO_WINDOW_BUTTON_LEFT, false))
         return;
+    if (pl->caption_consumed_button[PORTICO_WINDOW_BUTTON_LEFT]) {
+        pl->caption_consumed_button[PORTICO_WINDOW_BUTTON_LEFT] = false;
+        return;
+    }
     if (pl->acc.down[PORTICO_WINDOW_BUTTON_LEFT]) {
         portico_window_emit_button_with_kind(&pl->acc,
                                              (portico_window_event_button){

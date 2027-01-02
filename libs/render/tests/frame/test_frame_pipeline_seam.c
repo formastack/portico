@@ -101,10 +101,13 @@ int main(void) {
 
     /* Simulate 40 display intervals:
      *   - frames 0..19: input + chrome damage -> paints published to mailbox
-     *   - frames 20..29: host_skip_render -> zero-render skip, no busy-spin
-     *   - frames 30..39: idle -> quiesces cleanly */
+     *   - frames 20..29: SKIP -> zero-render skip, no busy-spin
+     *   - frame 30: deliver the animation requested during SKIP
+     *   - frames 31..39: no content after input grace -> quiesce */
     for (int step = 0; step < 40; ++step) {
         now_ns += refresh_ns;
+        if (step == 31)
+            now_ns += pacer.grace_ns;
 
         /* Emit a droppable pointer event and an undroppable close/resize-style event. */
         portico_window_event droppable = {.type = PORTICO_WINDOW_EVENT_POINTER_BUTTON, .flags = 0};
@@ -118,17 +121,25 @@ int main(void) {
             .now_ns = now_ns,
             .pulse_time_ns = now_ns,
             .refresh_ns = refresh_ns,
-            .pulse_fired = (step < 30),
+            .pulse_fired = (step <= 30),
             .pulse_pending = false,
             .have_pulse_source = true,
-            .input_active = (step < 20),
+            .input_changed = (step < 20),
             .host_animating = (step < 30),
-            .host_skip_render = (step >= 20 && step < 30),
-            .has_host_content = true,
+            .frame_policy = (step >= 20 && step < 30) ? PORTICO_WINDOW_FRAME_SKIP
+                                                      : PORTICO_WINDOW_FRAME_PRESENT,
+            .has_host_content = (step <= 30),
             .chrome_damaged = (step < 20),
             .surface_needs_paint = (step == 0),
         };
         portico_window_pace_decision dec = portico_window_pacer_tick(&pacer, &pin);
+
+        if (step < 20 || step == 30)
+            OT_EXPECT(dec.action == PORTICO_WINDOW_PACE_PAINT);
+        else if (step < 30)
+            OT_EXPECT(dec.action == PORTICO_WINDOW_PACE_SKIP);
+        else
+            OT_EXPECT(dec.action == PORTICO_WINDOW_PACE_QUIESCE);
 
         if (dec.action == PORTICO_WINDOW_PACE_PAINT) {
             OT_EXPECT(dec.wait_timeout_ns >= 1);
@@ -154,8 +165,8 @@ int main(void) {
     }
 
     OT_EXPECT(ev_ctx.seen == 80);
-    OT_EXPECT(painted_frames >= 15);
-    OT_EXPECT(skipped_frames >= 5);
+    OT_EXPECT(painted_frames == 21);
+    OT_EXPECT(skipped_frames == 10);
 
     /* Stop presenter thread and drain all remaining wakeup completions. */
     atomic_store_explicit(&sim.stop, true, memory_order_release);

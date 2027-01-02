@@ -41,13 +41,13 @@ static void build(portico_ui *ui, const portico_ui_input *input, void *user) {
     if (p->skip_mode) {
         portico_window_request_animation_frame();
         if (p->tick % PAINT_EVERY != 0) {
-            portico_window_request_frame_skip_render();
+            portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_SKIP);
             s->skips++;
         }
     } else if (p->second % 2 == 0) {
         portico_window_request_animation_frame();
     } else {
-        portico_window_record_mark_static();
+        portico_window_set_frame_policy(PORTICO_WINDOW_FRAME_STATIC);
         const int64_t remaining = second_ns - elapsed % second_ns;
         portico_window_schedule_wake_ms((uint32_t)((remaining + 999'999) / 1'000'000));
     }

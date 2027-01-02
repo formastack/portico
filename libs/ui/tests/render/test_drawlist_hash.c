@@ -81,6 +81,26 @@ int main(void) {
     cmd.image = (optics_gfx_image *)(uintptr_t)0x2000u;
     OT_EXPECT(frame_with_cmd(ui, cmd) == true);
     OT_EXPECT(frame_with_cmd(ui, cmd) == false);
+    /* Upper 32 bits of 64-bit image pointers must not alias. */
+    if (sizeof(uintptr_t) >= 8) {
+        cmd.image = (optics_gfx_image *)(uintptr_t)0x0000000100002000ull;
+        OT_EXPECT(frame_with_cmd(ui, cmd) == true);
+        OT_EXPECT(frame_with_cmd(ui, cmd) == false);
+    }
+    /* Non-zero image_revision overrides pointer identity (ADR-0008): equal
+     * revision promises identical pixels; bumped revision invalidates even when
+     * the allocator reuses the exact same pointer address. */
+    cmd.image_revision = 42u;
+    OT_EXPECT(frame_with_cmd(ui, cmd) == true);
+    OT_EXPECT(frame_with_cmd(ui, cmd) == false);
+    cmd.image = (optics_gfx_image *)(uintptr_t)0x3000u;
+    OT_EXPECT(frame_with_cmd(ui, cmd) == false);
+    cmd.image_revision = 43u;
+    OT_EXPECT(frame_with_cmd(ui, cmd) == true);
+    OT_EXPECT(frame_with_cmd(ui, cmd) == false);
+    cmd.image_revision = 0u;
+    OT_EXPECT(frame_with_cmd(ui, cmd) == true);
+    OT_EXPECT(frame_with_cmd(ui, cmd) == false);
     cmd.image_fit = PORTICO_UI_IMAGE_CONTAIN;
     OT_EXPECT(frame_with_cmd(ui, cmd) == true);
     OT_EXPECT(frame_with_cmd(ui, cmd) == false);

@@ -29,53 +29,45 @@ pub fn schedule_wake_ms(delay_ms: u32) {
     unsafe { sys::portico_window_schedule_wake_ms(delay_ms) };
 }
 
-/// Declare the current frame's host canvas content static.
-///
-/// Recorded host content is opaque to ui, so the backend normally
-/// keeps painting every scheduled frame — including a full clear to the
-/// theme background. When the host knows its scene is pixel-identical to
-/// what is already on screen (a paused animation, a settled audio
-/// visualizer), this call lets the backend skip the entire
-/// record → clear → submit → present cycle: no swapchain image is
-/// committed and the GPU does no host work, unloading the compositor
-/// exactly like a host without a record callback.
-///
-/// The declaration covers one frame only and must be re-issued every frame
-/// it applies to — call it from the **build** callback (build runs on every
-/// scheduled frame, including skipped ones; a declaration made in record is
-/// cleared with the first skipped frame and the cadence bounces back).
-/// Any user input, a resize or buffer-scale change, a following
-/// [`request_animation_frame`], or ui-reported chrome damage forces the
-/// next frame to present again.
-///
-/// While static, the backend keeps a low idle tick (~4 Hz) so build (and
-/// record, when it chooses) still run and the host can resume animating on
-/// its own. No-op without an active app or without a record callback.
-pub fn record_mark_static() {
-    unsafe { sys::portico_window_record_mark_static() };
+/// Per-frame rendering and pacing policy for hosts with custom frame content
+/// (ADR-0008). Consumed once per frame and reset to [`FramePolicy::Present`];
+/// re-issue on every frame that should skip rendering. Any user input, resize
+/// or scale change, or UI damage overrides `Skip` and `Static` and forces a
+/// real present.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FramePolicy {
+    /// Render and present this frame normally (default).
+    #[default]
+    Present,
+    /// Skip rendering and presentation for this frame while keeping the
+    /// active-rate pacing cadence alive (for hosts pacing on an external
+    /// cadence without dropping to idle). A fresh [`request_animation_frame`]
+    /// does not veto `Skip`.
+    Skip,
+    /// Skip rendering and presentation for this frame and allow the pacer to
+    /// decay toward idle / quiescent pacing. A fresh [`request_animation_frame`]
+    /// overrides `Static`.
+    Static,
 }
 
-/// Skips this frame's render/present while keeping the active-rate cadence.
+impl FramePolicy {
+    fn raw(self) -> sys::portico_window_frame_policy {
+        match self {
+            FramePolicy::Present => sys::portico_window_frame_policy::PORTICO_WINDOW_FRAME_PRESENT,
+            FramePolicy::Skip => sys::portico_window_frame_policy::PORTICO_WINDOW_FRAME_SKIP,
+            FramePolicy::Static => sys::portico_window_frame_policy::PORTICO_WINDOW_FRAME_STATIC,
+        }
+    }
+}
+
+/// Declare the rendering and pacing policy for the current frame (ADR-0008).
 ///
-/// The host promises the canvas content is unchanged from the last
-/// *presented* frame but is still streaming — the media-cadence pattern:
-/// a 30 fps visualizer on a 60 Hz display renders on its stage ticks and
-/// declares skip on the in-between frames while calling
-/// [`request_animation_frame`] as usual. Only the begin → clear → record →
-/// present work for this frame is suppressed; the next deadline stays armed
-/// at the active rate (no decay to the ~4 Hz idle tick).
-///
-/// Mutually exclusive per frame with [`record_mark_static`] (skip wins for
-/// rendering only when the static path would also have skipped; prefer
-/// declaring exactly one). Unlike [`record_mark_static`], a fresh
-/// [`request_animation_frame`] does **not** veto this declaration — the two
-/// together are precisely the streaming shape. Any user input, a resize or
-/// buffer-scale change, or ui-reported chrome damage still forces a real
-/// present. Call from the **build** callback; consumed once, re-issue every
-/// frame it applies to. No-op without an active app or without a record
-/// callback.
-pub fn request_frame_skip_render() {
-    unsafe { sys::portico_window_request_frame_skip_render() };
+/// Call from the **build** callback; consumed once and reset to
+/// [`FramePolicy::Present`]. Thread-affine to the active window loop; no-op
+/// outside an active app or for hosts without custom frame content.
+pub fn set_frame_policy(policy: FramePolicy) {
+    // SAFETY: thread-affine value setter; safe no-op outside an active loop.
+    unsafe { sys::portico_window_set_frame_policy(policy.raw()) };
 }
 
 // =====================================================================

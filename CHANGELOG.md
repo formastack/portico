@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+## [0.0.9] - 2027-01-02
+
+- Graphics builds use [Optics 0.0.144](https://github.com/formastack/optics/releases/tag/v0.0.144)
+  with the Direct3D 12 shader fix for Windows ARM64 WARP. Rebuild native
+  libraries and Rust bindings together. Standalone platform services
+  continue to build without Optics.
+- New input, UI damage and surface changes take precedence over frame
+  skipping. Held buttons and ongoing text composition no longer force
+  custom content to repaint on every tick. Media hosts can skip a frame
+  while keeping the display cadence active.
+- Unified client-side caption regions (`portico_window_set_caption_regions`,
+  [ADR-0007](docs/adr/0007-client-caption-regions.md)) across Win32 and Wayland
+  with optional logical `resize_border`.
+- Replaced `portico_window_record_mark_static` and
+  `portico_window_request_frame_skip_render` with typed
+  `portico_window_set_frame_policy` (`PRESENT` / `SKIP` / `STATIC`), added
+  Win32 `app_id` (AUMID), `portico_window_get_native_surface`, cross-platform
+  `portico_window_file_uri_to_path`, `portico_ui_scrollbar_policy`,
+  `portico_ui_slider_opts.{knob_size, custom_paint}`,
+  `portico_ui_image_opts.revision` with 64-bit pointer hashing,
+  `portico_ui_focused_role`, safe `Ui::with_device` / `Snapshot::submit`,
+  `portico_app::verify_abi`, and `portico_build::relay_deps`
+  ([ADR-0008](docs/adr/0008-framework-application-boundary-and-primitives.md)).
+
+Physical display timing, audio and controller hardware, Android devices
+and macOS Metal 4 were not verified for this release.
+
 ## [0.0.8] - 2027-01-02
 
 - Split continuous integration into repository checks, Linux, Windows,
@@ -25,7 +52,7 @@ and macOS Metal 4 remain unverified for this release.
 - Win32 now honors the client-decoration request. Applications that
   already request it should draw their own window controls. Native frames
   remain the default.
-- Publish [caption regions](docs/how-to/window-decorations.md#publish-a-win32-caption)
+- Publish [caption regions](docs/how-to/window-decorations.md#publish-client-caption-regions-win32-and-wayland)
   with `portico_window_set_caption_regions` in C or
   `window_set_caption_regions` in Rust. Win32 handles dragging, resize
   edges, the system menu, double-click and Windows 11 Snap Layouts.

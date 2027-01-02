@@ -117,9 +117,15 @@ static uint32_t hash_cmd(const portico_ui_draw_cmd *c) {
             h = h * 31 + (unsigned char)*p++;
     }
     h = h * 31 + (uint32_t)c->icon_id;
-    /* The borrowed image pointer shapes the pixels too; without it an
-     * image-only change left cmd_hash (and so subtree_changed) stale. */
-    h = h * 31 + (uint32_t)(uintptr_t)c->image;
+    /* Image identity: prefer caller-owned monotonic revision (mirroring
+     * PORTICO_UI_DRAW_DISPLAY_LIST), falling back to full 64-bit pointer
+     * identity so allocator address reuse never aliases stale hashes. */
+    if (c->kind == PORTICO_UI_DRAW_IMAGE || c->image != nullptr) {
+        uint64_t key = c->image_revision != 0 ? c->image_revision : (uint64_t)(uintptr_t)c->image;
+        h = h * 31 + (uint32_t)key;
+        h = h * 31 + (uint32_t)(key >> 32);
+        h = h * 31 + (uint32_t)(c->image != nullptr);
+    }
     h = h * 31 + (uint32_t)c->image_fit;
     h = h * 31 + (uint32_t)c->text_overflow;
     h = h * 31 + hash_f32(c->text_fit_inset);

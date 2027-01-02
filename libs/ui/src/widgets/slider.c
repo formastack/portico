@@ -107,7 +107,8 @@ portico_ui_response portico_ui_slider(portico_ui *ui, const portico_ui_slider_op
     float dt = ui->input.dt_seconds;
     portico_ui_style_resolved rs = portico_ui__style_resolve(ui, &eff, t, r.state);
     bool reveal_knob = !disabled && (r.hovered || r.focused || r.pressed);
-    if (portico_ui__tracks_hover(ui, PORTICO_UI_WIDGET_SLIDER, &rs) || n->motion_observed) {
+    if (portico_ui__tracks_hover(ui, PORTICO_UI_WIDGET_SLIDER, &rs) || n->motion_observed ||
+        opts->custom_paint) {
         n->hover_t = portico_ui__approach(ui, n->hover_t, reveal_knob ? 1.0f : 0.0f, dt, 12.0f);
     } else {
         n->hover_t = 0.0f;
@@ -135,7 +136,11 @@ portico_ui_response portico_ui_slider(portico_ui *ui, const portico_ui_slider_op
             r.state |= PORTICO_UI_STATE_DRAGGED;
             portico_ui_set_cursor_hint(ui, PORTICO_UI_CURSOR_POINTER);
             float axis_pad = (eff.fields & PORTICO_UI_STYLE_PADDING) != 0 ? padding : 0.0f;
-            float knob_extent = t->slider_knob_size;
+            float knob_extent =
+                (isfinite(opts->knob_size) && opts->knob_size > 0.0f)
+                    ? opts->knob_size
+                    : ((isfinite(opts->knob_size) && opts->knob_size < 0.0f) ? 0.0f
+                                                                             : t->slider_knob_size);
             float knob_r = knob_extent * 0.5f;
             float ratio;
             if (is_vert) {
@@ -171,24 +176,27 @@ portico_ui_response portico_ui_slider(portico_ui *ui, const portico_ui_slider_op
         (r.focused ? PORTICO_UI_A11Y_FOCUSED : 0) | (disabled ? PORTICO_UI_A11Y_DISABLED : 0);
     portico_ui__node_semantics(ui, n, PORTICO_UI_ROLE_SLIDER, label, val_str, sem_flags);
 
-    portico_ui__skin_emit(ui, n,
-                          &(portico_ui_widget_record){
-                              .kind = PORTICO_UI_WIDGET_SLIDER,
-                              .state = r.state,
-                              .bounds = {0, 0, w, h},
-                              .last_bounds = n->prev_rect,
-                              .style = rs,
-                              .style_fields = eff.fields,
-                              .hover_t = n->hover_t,
-                              .active_t = n->active_t,
-                              .content =
-                                  {
-                                      .label = label,
-                                      .ratio = ratio,
-                                      .vertical = is_vert,
-                                      .error = error,
-                                  },
-                          });
+    if (!opts->custom_paint) {
+        portico_ui__skin_emit(ui, n,
+                              &(portico_ui_widget_record){
+                                  .kind = PORTICO_UI_WIDGET_SLIDER,
+                                  .state = r.state,
+                                  .bounds = {0, 0, w, h},
+                                  .last_bounds = n->prev_rect,
+                                  .style = rs,
+                                  .style_fields = eff.fields,
+                                  .hover_t = n->hover_t,
+                                  .active_t = n->active_t,
+                                  .content =
+                                      {
+                                          .label = label,
+                                          .ratio = ratio,
+                                          .vertical = is_vert,
+                                          .error = error,
+                                          .knob_size = opts->knob_size,
+                                      },
+                              });
+    }
 
     ui->last_response = r;
     return r;

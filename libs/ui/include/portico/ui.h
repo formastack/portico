@@ -47,7 +47,7 @@ extern "C" {
 
 #define PORTICO_UI_VERSION_MAJOR 0
 #define PORTICO_UI_VERSION_MINOR 0
-#define PORTICO_UI_VERSION_PATCH 8
+#define PORTICO_UI_VERSION_PATCH 9
 
 /* Expand macro arguments before stringification. */
 #define PORTICO_UI_STRINGIFY_(x) #x
@@ -905,8 +905,13 @@ typedef struct portico_ui_widget_content {
      * it is supposed to sit beside. */
     optics_gfx_point icon_origin;
 
-    /* IMAGE: aspect-ratio fit policy (PORTICO_UI_IMAGE_FILL = 0 default). */
+    /* IMAGE: aspect-ratio fit policy (PORTICO_UI_IMAGE_FILL = 0 default) and
+     * optional monotonic content revision (0 = pointer identity, ADR-0008). */
     portico_ui_image_fit image_fit;
+    uint64_t image_revision;
+
+    /* SLIDER: optional knob diameter override (0 = theme default, < 0 = 0). */
+    float knob_size;
 } portico_ui_widget_content;
 
 /* Everything a skin needs to draw one widget for one frame.
@@ -1452,10 +1457,23 @@ typedef enum portico_ui_scroll_anchor : uint32_t {
     PORTICO_UI_SCROLL_ANCHOR_END = 1,
 } portico_ui_scroll_anchor;
 
+/* Per-container scrollbar chrome policy (ADR-0008). */
+typedef enum portico_ui_scrollbar_policy : uint32_t {
+    /* Inherit the active theme's scrollbar_auto_hide and metrics (default). */
+    PORTICO_UI_SCROLLBAR_THEME = 0,
+    /* Always render scrollbar chrome and reserve its gutter when overflowing. */
+    PORTICO_UI_SCROLLBAR_ALWAYS = 1,
+    /* Overlay auto-hide scrollbar (fades on scroll/hover). */
+    PORTICO_UI_SCROLLBAR_AUTO = 2,
+    /* Suppress scrollbar chrome, hit targets, and gutter reservation completely;
+     * wheel, touchpad, touch drag, and programmatic scrolling still work. */
+    PORTICO_UI_SCROLLBAR_HIDDEN = 3,
+} portico_ui_scrollbar_policy;
+
 typedef struct portico_ui_scroll_opts {
     portico_ui_box box;
     portico_ui_insets padding; /* inside the scroll viewport, per-edge logical px */
-    bool autohide;
+    portico_ui_scrollbar_policy scrollbar;
     portico_ui_scroll_anchor anchor;
 } portico_ui_scroll_opts;
 
@@ -1633,10 +1651,14 @@ PORTICO_UI_API portico_ui_response portico_ui_icon(portico_ui *ui,
 /* 3. Image — raster texture. `image` is retained by ui for as long as the
  * frame's commands live; the caller may release it once the call returns.
  * Leaving `width` and `height` zero uses the image's intrinsic dimensions;
- * specifying only one axis derives the other from the image's aspect ratio. */
+ * specifying only one axis derives the other from the image's aspect ratio.
+ * `revision` identifies the content for damage/cache hashing: equal non-zero
+ * revisions on consecutive frames promise identical pixels; 0 falls back to
+ * 64-bit `image` pointer identity (ADR-0008). */
 typedef struct portico_ui_image_opts {
     portico_ui_box box;
     optics_gfx_image *image;
+    uint64_t revision; /* content revision; 0 = image pointer identity */
     float width;
     float height;
     optics_gfx_color tint;
@@ -1729,6 +1751,15 @@ typedef struct portico_ui_slider_opts {
     float step;
     portico_ui_axis axis;
     const char *format;
+    /* Knob diameter in logical px for pointer travel math and default skin:
+     * 0 = theme.slider_knob_size, > 0 = explicit extent, < 0 = zero inset
+     * (ADR-0008). */
+    float knob_size;
+    /* When true, run full slider layout, pointer/keyboard interaction, easing,
+     * feedback, and accessibility (ROLE_SLIDER) without emitting default skin
+     * draw commands, allowing custom-painted controls without opaque masking
+     * (ADR-0008). */
+    bool custom_paint;
 } portico_ui_slider_opts;
 
 PORTICO_UI_API portico_ui_response portico_ui_slider(portico_ui *ui,
@@ -1883,6 +1914,10 @@ PORTICO_UI_API portico_ui_response portico_ui_get_response(const portico_ui *ui)
 /* Resolved semantic cursor for the frame (authoritative after portico_ui_end). */
 PORTICO_UI_API portico_ui_cursor_hint portico_ui_get_cursor_hint(const portico_ui *ui);
 PORTICO_UI_API bool portico_ui_focused(const portico_ui *ui, portico_ui_id id);
+/* Semantic role of the currently focused widget, or PORTICO_UI_ROLE_NONE when
+ * nothing is focused. Persists across frame resets so hosts can gate keyboard
+ * shortcuts cleanly before, during, or after build (ADR-0008). */
+PORTICO_UI_NODISCARD PORTICO_UI_API portico_ui_role portico_ui_focused_role(const portico_ui *ui);
 PORTICO_UI_API void portico_ui_set_focus(portico_ui *ui, portico_ui_id id);
 PORTICO_UI_API portico_ui_id portico_ui_active(const portico_ui *ui);
 

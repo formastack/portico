@@ -122,7 +122,7 @@ static char *path_to_file_uri(const WCHAR *wpath) {
     return uri;
 }
 
-/* Reuse the public URI decoder before normalizing Windows drive paths. */
+/* portico_window_file_uri_to_path already produces native Windows paths (ADR-0008). */
 static WCHAR *initial_folder(const char *uri) {
     const size_t cap = strlen(uri) + 1;
     char *path = malloc(cap);
@@ -134,12 +134,7 @@ static WCHAR *initial_folder(const char *uri) {
         free(path);
         return nullptr;
     }
-    for (char *p = path; *p; ++p)
-        if (*p == '/')
-            *p = '\\';
-    /* file:///C:/dir has a leading separator before the drive letter. */
-    const bool drive = path[0] == '\\' && isalpha((unsigned char)path[1]) && path[2] == ':';
-    WCHAR *wide = wide_from_utf8(drive ? path + 1 : path);
+    WCHAR *wide = wide_from_utf8(path);
     free(path);
     return wide;
 }

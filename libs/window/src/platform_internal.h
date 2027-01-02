@@ -119,36 +119,35 @@ bool portico_window_headless__active(void);
 void portico_window_headless__close(void);
 bool portico_window_headless__get_geometry(int32_t *out_width, int32_t *out_height);
 void portico_window_headless__request_animation_frame(void);
-void portico_window_headless__record_mark_static(void);
-void portico_window_headless__request_frame_skip_render(void);
+void portico_window_headless__set_frame_policy(portico_window_frame_policy policy);
 int portico_window_headless__post_to_main_thread(portico_window_main_thread_fn fn, void *user);
 
-/* Wayland — implemented by wayland/run.c (Linux). */
+/* Wayland — implemented by wayland/run.c / wayland/state.c (Linux). */
 int portico_window_run_wayland(const portico_window_opts *cfg);
 void portico_window_request_animation_frame_wayland(void);
 void portico_window_schedule_wake_ms_wayland(uint32_t delay_ms);
-void portico_window_record_mark_static_wayland(void);
-void portico_window_request_frame_skip_render_wayland(void);
+void portico_window_set_frame_policy_wayland(portico_window_frame_policy policy);
+bool portico_window_get_native_surface_wayland(portico_window_surface *out);
 
 /* Android NativeActivity — implemented by android/run.c. */
 int portico_window_run_android(const portico_window_opts *cfg, bool admitted);
 void portico_window_request_animation_frame_android(void);
 void portico_window_schedule_wake_ms_android(uint32_t delay_ms);
-void portico_window_record_mark_static_android(void);
-void portico_window_request_frame_skip_render_android(void);
+void portico_window_set_frame_policy_android(portico_window_frame_policy policy);
+bool portico_window_get_native_surface_android(portico_window_surface *out);
 
-/* Win32 — implemented by win32/run.c (ADR-0056). */
+/* Win32 — implemented by win32/run.c / win32/state.c (ADR-0056). */
 int portico_window_run_win32(const portico_window_opts *cfg);
 void portico_window_request_animation_frame_win32(void);
 void portico_window_schedule_wake_ms_win32(uint32_t delay_ms);
-void portico_window_record_mark_static_win32(void);
-void portico_window_request_frame_skip_render_win32(void);
+void portico_window_set_frame_policy_win32(portico_window_frame_policy policy);
+bool portico_window_get_native_surface_win32(portico_window_surface *out);
 
-/* Cocoa — implemented by cocoa/run.m (ADR-0056). */
+/* Cocoa — implemented by cocoa/run.m / cocoa/state.m (ADR-0056). */
 int portico_window_run_cocoa(const portico_window_opts *cfg);
 void portico_window_request_animation_frame_cocoa(void);
 void portico_window_schedule_wake_ms_cocoa(uint32_t delay_ms);
-void portico_window_record_mark_static_cocoa(void);
-void portico_window_request_frame_skip_render_cocoa(void);
+void portico_window_set_frame_policy_cocoa(portico_window_frame_policy policy);
+bool portico_window_get_native_surface_cocoa(portico_window_surface *out);
 
 #endif /* PORTICO_WINDOW_PLATFORM_INTERNAL_H */

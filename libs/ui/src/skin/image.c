@@ -26,5 +26,6 @@ void portico_ui__skin_image(portico_ui *ui, portico_ui_node *n,
                                   .corner_radii = {radius, radius, radius, radius},
                                   .image = rec->content.image,
                                   .image_fit = rec->content.image_fit,
+                                  .image_revision = rec->content.image_revision,
                               });
 }

@@ -247,7 +247,7 @@ portico_ui_tree_action portico_ui_tree_view(portico_ui *ui, const portico_ui_tre
     if (scrollable) {
         (void)portico_ui_scroll_begin(ui, &(portico_ui_scroll_opts){
                                               .box = {.id = "tree_scroll", .height = opts->height},
-                                              .autohide = true,
+                                              .scrollbar = PORTICO_UI_SCROLLBAR_AUTO,
                                           });
     }
     portico_ui_column_begin(ui, &(portico_ui_layout_opts){.cross = PORTICO_UI_STRETCH});
