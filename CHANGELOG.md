@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.11] - 2027-01-02
+
+- Graphics builds use [Optics 0.0.146](https://github.com/formastack/optics/releases/tag/v0.0.146),
+  restoring Rust 1.85 MSRV compatibility in `optics-gfx` and exporting
+  `gfx_root` Cargo metadata for downstream Slang shader compilation.
+
+Physical display timing, audio and controller hardware, Android devices
+and macOS Metal 4 were not verified for this release.
+
 ## [0.0.10] - 2027-01-02
 
 - Graphics builds use [Optics 0.0.145](https://github.com/formastack/optics/releases/tag/v0.0.145),

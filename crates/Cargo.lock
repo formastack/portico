@@ -146,8 +146,8 @@ dependencies = [
 
 [[package]]
 name = "optics-build"
-version = "0.0.145"
-source = "git+https://github.com/formastack/optics?rev=a04f9d7744348533fdbe6df527d505fb8919be22#a04f9d7744348533fdbe6df527d505fb8919be22"
+version = "0.0.146"
+source = "git+https://github.com/formastack/optics?rev=551195a7f59d0383700dfb23c7564b291566f87b#551195a7f59d0383700dfb23c7564b291566f87b"
 dependencies = [
  "bindgen",
  "pkg-config",
@@ -155,8 +155,8 @@ dependencies = [
 
 [[package]]
 name = "optics-gfx"
-version = "0.0.145"
-source = "git+https://github.com/formastack/optics?rev=a04f9d7744348533fdbe6df527d505fb8919be22#a04f9d7744348533fdbe6df527d505fb8919be22"
+version = "0.0.146"
+source = "git+https://github.com/formastack/optics?rev=551195a7f59d0383700dfb23c7564b291566f87b#551195a7f59d0383700dfb23c7564b291566f87b"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
@@ -164,8 +164,8 @@ dependencies = [
 
 [[package]]
 name = "optics-gfx-sys"
-version = "0.0.145"
-source = "git+https://github.com/formastack/optics?rev=a04f9d7744348533fdbe6df527d505fb8919be22#a04f9d7744348533fdbe6df527d505fb8919be22"
+version = "0.0.146"
+source = "git+https://github.com/formastack/optics?rev=551195a7f59d0383700dfb23c7564b291566f87b#551195a7f59d0383700dfb23c7564b291566f87b"
 dependencies = [
  "optics-build",
 ]
@@ -178,7 +178,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "portico-android"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "cc",
  "portico-platform",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "portico-app"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "optics-build",
  "optics-gfx",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "portico-app-sys"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "portico-build"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "bindgen",
  "pkg-config",
@@ -220,11 +220,11 @@ dependencies = [
 
 [[package]]
 name = "portico-platform"
-version = "0.0.10"
+version = "0.0.11"
 
 [[package]]
 name = "portico-render"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "optics-build",
  "optics-gfx",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "portico-render-sys"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "portico-ui"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "optics-build",
  "optics-gfx",
@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "portico-ui-sys"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "optics-build",
  "optics-gfx-sys",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "portico-window"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "portico-build",
  "portico-window-sys",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "portico-window-sys"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "portico-build",
 ]
