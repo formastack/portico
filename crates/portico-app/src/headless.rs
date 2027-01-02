@@ -239,6 +239,7 @@ impl<'a> HeadlessApp<'a> {
                 start,
                 stop,
                 record,
+                prepare: None,
                 on_event,
                 on_feedback,
                 on_announce,

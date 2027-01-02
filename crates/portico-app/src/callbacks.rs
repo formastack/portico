@@ -1,7 +1,7 @@
 //! One callback boundary for native and headless app sessions.
 use crate::{
-    AnnouncementPriority, Config, DevtoolsMode, FeedbackEvent, Frame, Input, RecordHost, StartHost,
-    StopHost, key_convention_raw, sys, window,
+    AnnouncementPriority, Config, DevtoolsMode, FeedbackEvent, Frame, Input, PrepareHost,
+    RecordHost, StartHost, StopHost, key_convention_raw, sys, window,
 };
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_void};
@@ -12,6 +12,7 @@ pub(super) type BuildFn<'a> = Box<dyn FnMut(&mut Frame<'_>, &Input) + 'a>;
 pub(super) type StartFn<'a> = Box<dyn FnMut(StartHost<'_>) -> bool + 'a>;
 pub(super) type StopFn<'a> = Box<dyn FnMut(StopHost<'_>) + 'a>;
 pub(super) type RecordFn<'a> = Box<dyn FnMut(RecordHost<'_>) + 'a>;
+pub(super) type PrepareFn<'a> = Box<dyn FnMut(PrepareHost<'_>) + 'a>;
 pub(super) type EventFn<'a> = Box<dyn FnMut(&window::Event) -> bool + 'a>;
 pub(super) type FeedbackFn<'a> = Box<dyn FnMut(FeedbackEvent) + 'a>;
 pub(super) type AnnounceFn<'a> = Box<dyn FnMut(&str, AnnouncementPriority) + 'a>;
@@ -21,6 +22,7 @@ pub(super) struct Callbacks<'a> {
     pub start: Option<StartFn<'a>>,
     pub stop: Option<StopFn<'a>>,
     pub record: Option<RecordFn<'a>>,
+    pub prepare: Option<PrepareFn<'a>>,
     pub on_event: Option<EventFn<'a>>,
     pub on_feedback: Option<FeedbackFn<'a>>,
     pub on_announce: Option<AnnounceFn<'a>>,
@@ -62,7 +64,7 @@ impl<'a> State<'a> {
             stop: hooks.stop.is_some().then_some(stop),
             build: Some(build),
             record: hooks.record.is_some().then_some(record),
-            prepare: None,
+            prepare: hooks.prepare.is_some().then_some(prepare),
             user: std::ptr::from_ref(self).cast_mut().cast(),
             devtools: match config.devtools {
                 DevtoolsMode::Off => sys::portico_app_devtools_mode::PORTICO_APP_DEVTOOLS_OFF,
@@ -191,6 +193,25 @@ unsafe extern "C" fn record(enc: *mut sys::optics_gfx_encoder, scale: f32, user:
     };
 }
 
+unsafe extern "C" fn prepare(
+    frame: *mut crate::gfx::sys::optics_gfx_frame,
+    _canvas: *mut crate::gfx::sys::optics_gfx_canvas,
+    device: *mut sys::optics_gfx_device,
+    scale: f32,
+    user: *mut c_void,
+) {
+    if frame.is_null() || device.is_null() || user.is_null() {
+        return;
+    }
+    unsafe {
+        State::call(user, (), |hooks| {
+            if let Some(f) = &mut hooks.prepare {
+                f(PrepareHost::from_raw(frame, device, scale));
+            }
+        })
+    };
+}
+
 unsafe extern "C" fn feedback(ev: *const sys::portico_ui_feedback_event, user: *mut c_void) {
     if ev.is_null() || user.is_null() {
         return;
@@ -241,6 +262,7 @@ mod tests {
             start: None,
             stop: None,
             record: None,
+            prepare: None,
             on_event: Some(Box::new(|_| {
                 count.set(count.get() + 1);
                 let mut nested = wsys::portico_window_event::default();

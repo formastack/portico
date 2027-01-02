@@ -207,10 +207,10 @@ process restart, use [Android qualification](android-qualification.md).
 #### macOS verification status
 
 [macOS](../../../.github/workflows/ci-macos.yml) runs only by manual
-dispatch. Obtain the repository owner's explicit permission for each run
-as required by `AGENTS.md`, then select the revision and confirm
-`owner_approved` (off by default). Retries require a new dispatch.
-Pushes, pull requests and tags never schedule a macOS runner.
+dispatch. Obtain the repository owner's explicit permission for each run,
+then select the revision and confirm `owner_approved` (off by default).
+Retries require a new dispatch. Pushes, pull requests and tags never
+schedule a macOS runner.
 
 The macOS 26 arm64 job builds the locked Optics revision and Portico,
 checks Cocoa linkage and runs headless suites. Record both revisions

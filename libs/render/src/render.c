@@ -137,6 +137,15 @@ static portico_window_result configure(void *user, const portico_window_surface 
         d.presentation = native.kind;
         d.frames_in_flight = 2;
         d.validation = OPTICS_GFX_VALIDATION_AUTO;
+#if defined(__linux__) && !defined(__ANDROID__)
+        optics_gfx_device_features_desc feat = {
+            .type = OPTICS_GFX_TYPE_DEVICE_FEATURES_DESC,
+            .next = nullptr,
+            .required = 0,
+            .optional = OPTICS_GFX_DEVICE_FEATURE_DMABUF,
+        };
+        d.next = &feat;
+#endif
         d.log = log_message;
         optics_gfx_result r = optics_gfx_device_create(&d, &p->device);
         if (r != OPTICS_GFX_OK)

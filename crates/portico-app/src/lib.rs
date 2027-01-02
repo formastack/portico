@@ -426,10 +426,52 @@ pub struct Application;
 /// the event before ui folds it into the frame input (ADR-0107); this is the
 /// only place a host can claim a global shortcut before a focused text field
 /// sees it.
+/// Pre-canvas GPU frame context passed to [`AppBuilder::on_prepare`].
+///
+/// Runs on the GPU presentation thread after frame acquisition and before canvas
+/// replay, allowing applications to dispatch bindless Optics compute passes
+/// directly into the recording frame with zero CPU readback.
+pub struct PrepareHost<'a> {
+    frame: gfx::Frame<'a>,
+    device: gfx::Device,
+    scale: f32,
+}
+
+impl<'a> PrepareHost<'a> {
+    /// # Safety
+    /// `frame` and `device` must be valid non-null Optics pointers alive for `'a`.
+    pub(crate) unsafe fn from_raw(
+        frame: *mut gfx::sys::optics_gfx_frame,
+        device: *mut sys::optics_gfx_device,
+        scale: f32,
+    ) -> Self {
+        Self {
+            frame: unsafe { gfx::Frame::borrow_raw(frame.cast()) },
+            device: unsafe { gfx::Device::borrow_raw(device.cast()) },
+            scale,
+        }
+    }
+
+    pub fn frame(&mut self) -> &mut gfx::Frame<'a> {
+        &mut self.frame
+    }
+
+    #[must_use]
+    pub fn device(&self) -> &gfx::Device {
+        &self.device
+    }
+
+    #[must_use]
+    pub const fn scale(&self) -> f32 {
+        self.scale
+    }
+}
+
 pub struct AppBuilder<
     S = fn(StartHost<'_>) -> bool,
     T = fn(StopHost<'_>),
     R = fn(RecordHost<'_>),
+    P = fn(PrepareHost<'_>),
     E = fn(&window::Event) -> bool,
     F = fn(FeedbackEvent),
     A = fn(&str, AnnouncementPriority),
@@ -438,6 +480,7 @@ pub struct AppBuilder<
     start: Option<S>,
     stop: Option<T>,
     record: Option<R>,
+    prepare: Option<P>,
     event: Option<E>,
     feedback: Option<F>,
     announce: Option<A>,
@@ -450,6 +493,7 @@ impl AppBuilder {
             start: None,
             stop: None,
             record: None,
+            prepare: None,
             event: None,
             feedback: None,
             announce: None,
@@ -457,8 +501,8 @@ impl AppBuilder {
     }
 }
 
-impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
-    pub fn on_start<S2>(self, start: S2) -> AppBuilder<S2, T, R, E, F, A>
+impl<S, T, R, P, E, F, A> AppBuilder<S, T, R, P, E, F, A> {
+    pub fn on_start<S2>(self, start: S2) -> AppBuilder<S2, T, R, P, E, F, A>
     where
         S2: FnMut(StartHost<'_>) -> bool,
     {
@@ -467,13 +511,14 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
             start: Some(start),
             stop: self.stop,
             record: self.record,
+            prepare: self.prepare,
             event: self.event,
             feedback: self.feedback,
             announce: self.announce,
         }
     }
 
-    pub fn on_stop<T2>(self, stop: T2) -> AppBuilder<S, T2, R, E, F, A>
+    pub fn on_stop<T2>(self, stop: T2) -> AppBuilder<S, T2, R, P, E, F, A>
     where
         T2: FnMut(StopHost<'_>),
     {
@@ -482,13 +527,14 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
             start: self.start,
             stop: Some(stop),
             record: self.record,
+            prepare: self.prepare,
             event: self.event,
             feedback: self.feedback,
             announce: self.announce,
         }
     }
 
-    pub fn on_record<R2>(self, record: R2) -> AppBuilder<S, T, R2, E, F, A>
+    pub fn on_record<R2>(self, record: R2) -> AppBuilder<S, T, R2, P, E, F, A>
     where
         R2: FnMut(RecordHost<'_>),
     {
@@ -497,6 +543,26 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
             start: self.start,
             stop: self.stop,
             record: Some(record),
+            prepare: self.prepare,
+            event: self.event,
+            feedback: self.feedback,
+            announce: self.announce,
+        }
+    }
+
+    /// Install a pre-canvas GPU frame preparation callback (`portico_app_opts.prepare`).
+    /// Runs inline on GPU sessions before UI canvas replay so compute passes can
+    /// produce textures consumed directly by the UI in the same frame.
+    pub fn on_prepare<P2>(self, prepare: P2) -> AppBuilder<S, T, R, P2, E, F, A>
+    where
+        P2: FnMut(PrepareHost<'_>),
+    {
+        AppBuilder {
+            config: self.config,
+            start: self.start,
+            stop: self.stop,
+            record: self.record,
+            prepare: Some(prepare),
             event: self.event,
             feedback: self.feedback,
             announce: self.announce,
@@ -510,7 +576,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
     /// event to the UI fold, or `false` to drop it. Undroppable events
     /// (`PORTICO_WINDOW_EVENT_F_UNDROPPABLE`) are still observed by the
     /// callback but window ignores a drop for them.
-    pub fn on_event<E2>(self, event: E2) -> AppBuilder<S, T, R, E2, F, A>
+    pub fn on_event<E2>(self, event: E2) -> AppBuilder<S, T, R, P, E2, F, A>
     where
         E2: FnMut(&window::Event) -> bool,
     {
@@ -519,6 +585,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
             start: self.start,
             stop: self.stop,
             record: self.record,
+            prepare: self.prepare,
             event: Some(event),
             feedback: self.feedback,
             announce: self.announce,
@@ -528,7 +595,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
     /// Install a semantic interaction feedback sink (ADR-0213), called once per
     /// drained UI interaction cue after each frame build (click, toggle, hover
     /// enter, focus move, value change, submit, disabled rejection, or custom).
-    pub fn on_feedback<F2>(self, feedback: F2) -> AppBuilder<S, T, R, E, F2, A>
+    pub fn on_feedback<F2>(self, feedback: F2) -> AppBuilder<S, T, R, P, E, F2, A>
     where
         F2: FnMut(FeedbackEvent),
     {
@@ -537,6 +604,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
             start: self.start,
             stop: self.stop,
             record: self.record,
+            prepare: self.prepare,
             event: self.event,
             feedback: Some(feedback),
             announce: self.announce,
@@ -545,7 +613,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
 
     /// Install a live-region announcement sink (ADR-0191), called once per
     /// drained UI announcement after each frame build.
-    pub fn on_announce<A2>(self, announce: A2) -> AppBuilder<S, T, R, E, F, A2>
+    pub fn on_announce<A2>(self, announce: A2) -> AppBuilder<S, T, R, P, E, F, A2>
     where
         A2: FnMut(&str, AnnouncementPriority),
     {
@@ -554,6 +622,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
             start: self.start,
             stop: self.stop,
             record: self.record,
+            prepare: self.prepare,
             event: self.event,
             feedback: self.feedback,
             announce: Some(announce),
@@ -566,6 +635,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
         S: FnMut(StartHost<'_>) -> bool,
         T: FnMut(StopHost<'_>),
         R: FnMut(RecordHost<'_>),
+        P: FnMut(PrepareHost<'_>),
         E: FnMut(&window::Event) -> bool,
         F: FnMut(FeedbackEvent),
         A: FnMut(&str, AnnouncementPriority),
@@ -576,6 +646,7 @@ impl<S, T, R, E, F, A> AppBuilder<S, T, R, E, F, A> {
             self.stop,
             build,
             self.record,
+            self.prepare,
             self.event,
             self.feedback,
             self.announce,
@@ -602,6 +673,7 @@ impl Application {
             None::<fn(StopHost<'_>)>,
             build,
             None::<fn(RecordHost<'_>)>,
+            None::<fn(PrepareHost<'_>)>,
             None::<fn(&window::Event) -> bool>,
             None::<fn(FeedbackEvent)>,
             None::<fn(&str, AnnouncementPriority)>,
@@ -622,6 +694,7 @@ impl Application {
             None::<fn(StopHost<'_>)>,
             build,
             None::<fn(RecordHost<'_>)>,
+            None::<fn(PrepareHost<'_>)>,
             None::<fn(&window::Event) -> bool>,
             None::<fn(FeedbackEvent)>,
             None::<fn(&str, AnnouncementPriority)>,
@@ -651,6 +724,7 @@ impl Application {
             stop,
             build,
             record,
+            None::<fn(PrepareHost<'_>)>,
             None::<fn(&window::Event) -> bool>,
             None::<fn(FeedbackEvent)>,
             None::<fn(&str, AnnouncementPriority)>,
@@ -677,6 +751,7 @@ impl Application {
             None::<fn(StopHost<'_>)>,
             build,
             record,
+            None::<fn(PrepareHost<'_>)>,
             None::<fn(&window::Event) -> bool>,
             None::<fn(FeedbackEvent)>,
             None::<fn(&str, AnnouncementPriority)>,
@@ -684,12 +759,13 @@ impl Application {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_impl<B, S, T, R, E, F, A>(
+    fn run_impl<B, S, T, R, P, E, F, A>(
         config: Config,
         start: Option<S>,
         stop: Option<T>,
         build: B,
         record: Option<R>,
+        prepare: Option<P>,
         event: Option<E>,
         feedback: Option<F>,
         announce: Option<A>,
@@ -699,6 +775,7 @@ impl Application {
         S: FnMut(StartHost<'_>) -> bool,
         T: FnMut(StopHost<'_>),
         R: FnMut(RecordHost<'_>),
+        P: FnMut(PrepareHost<'_>),
         E: FnMut(&window::Event) -> bool,
         F: FnMut(FeedbackEvent),
         A: FnMut(&str, AnnouncementPriority),
@@ -711,6 +788,7 @@ impl Application {
                 start: start.map(|f| Box::new(f) as callbacks::StartFn<'_>),
                 stop: stop.map(|f| Box::new(f) as callbacks::StopFn<'_>),
                 record: record.map(|f| Box::new(f) as callbacks::RecordFn<'_>),
+                prepare: prepare.map(|f| Box::new(f) as callbacks::PrepareFn<'_>),
                 on_event: event.map(|f| Box::new(f) as callbacks::EventFn<'_>),
                 on_feedback: feedback.map(|f| Box::new(f) as callbacks::FeedbackFn<'_>),
                 on_announce: announce.map(|f| Box::new(f) as callbacks::AnnounceFn<'_>),
